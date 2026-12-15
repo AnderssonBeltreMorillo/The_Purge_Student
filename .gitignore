@@ -1,0 +1,44 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+
+# Builds
+dist/
+build/
+*.tsbuildinfo
+
+# Entorno (secretos) — los .env.example sí se versionan
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Caches y temporales
+.cache/
+.vite/
+.turbo/
+coverage/
+.temp/
+tmp/
+
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Firebase
+# Firebase credentials (no versionar)
+*firebase-adminsdk*.json
+*serviceAccount*.json
+service-account*.json
+
+.firebase/
+firebase-debug.log

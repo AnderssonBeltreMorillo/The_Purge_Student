@@ -1,0 +1,95 @@
+import { ArraySchema, Schema, type } from "@colyseus/schema";
+import { BASE_HEALTH, DEFAULT_CHARACTER_APPEARANCE, getSpawnPoint } from "@purge/shared";
+
+/**
+ * Estado autoritativo de un jugador sincronizado por Colyseus.
+ * Fase 1-3: identidad, lobby, transform, apariencia, inventario y combate.
+ */
+export class PlayerState extends Schema {
+  @type("string") sessionId = "";
+  /** ID persistente (localStorage/Firestore). "" si no autenticado. */
+  @type("string") userId = "";
+  @type("string") displayName = "";
+  /** "" = sin equipo (jugador individual). */
+  @type("string") teamId = "";
+  /** "" = sin asiento asignado. */
+  @type("string") seatId = "";
+  @type("boolean") isReady = false;
+
+  @type("number") x = 0;
+  @type("number") y = 0;
+  @type("number") z = 0;
+  /** Yaw en radianes. */
+  @type("number") rotY = 0;
+
+  /** Zona de audio/ubicación actual (ej. AUDIO_ZONE_EXTERIOR). */
+  @type("string") zoneId = "AUDIO_ZONE_BUS";
+
+  /** True si está dentro de ZONE_INFIRMARY_ED2. */
+  @type("boolean") inInfirmary = false;
+
+  // ---- Apariencia (Fase 2) ----
+  @type("string") outfitId: string = DEFAULT_CHARACTER_APPEARANCE.outfitId;
+  @type("string") bodyType: string = DEFAULT_CHARACTER_APPEARANCE.bodyType;
+  @type("string") hairstyleId: string = DEFAULT_CHARACTER_APPEARANCE.hairstyleId;
+  @type("string") skinColor: string = DEFAULT_CHARACTER_APPEARANCE.skinColor;
+  @type("string") beardId: string = DEFAULT_CHARACTER_APPEARANCE.beardId;
+
+  // ---- Inventario (Fase 2) ----
+  @type("string") handItemId: string = "";
+  @type("string") pocketItemId: string = "";
+  @type("boolean") hasBackpack = false;
+  @type(["string"]) backpackWeapons = new ArraySchema<string>();
+  @type("number") backpackMedkits = 0;
+
+  // ---- Combate (Fase 3) ----
+  @type("number") hp: number = BASE_HEALTH;
+  @type("number") maxHp: number = BASE_HEALTH;
+  @type("boolean") isAlive = true;
+  @type("number") lastAttackAt = 0;
+  @type("number") healingUntil = 0;
+  @type("number") kills = 0;
+  @type("number") deaths = 0;
+  @type(["string"]) uniqueToolsUsed = new ArraySchema<string>();
+
+  // ---- Fase 4 ----
+  @type("number") pointsEarned = 0;
+  @type("number") revivesDone = 0;
+  @type("number") teamsFormedCount = 0;
+  @type("number") immunityUntil = 0;
+  @type("number") xpGained = 0;
+
+  // ---- Persistencia / Progresión (Fase 5A) ----
+  @type("number") level = 1;
+  @type("number") totalXp = 0;
+  @type("number") xpIntoCurrentLevel = 0;
+  @type("number") xpForNextLevel = 200;
+
+  /** Velocidad vertical interna (no se sincroniza; usada por MovementService). */
+  velocityY = 0;
+  /** True si está apoyado en el suelo (no se sincroniza). */
+  grounded = true;
+  /** Última secuencia de input procesada (no se sincroniza). */
+  lastProcessedSeq = 0;
+  /** Posición al iniciar canalización de botiquín (server-only). */
+  healingStartX = 0;
+  healingStartZ = 0;
+
+  constructor(sessionId: string, displayName: string) {
+    super();
+    this.sessionId = sessionId;
+    this.displayName = displayName;
+  }
+
+  /** Coloca al jugador en un punto de spawn del campus mirando hacia el Edificio 2 (+Z). */
+  applySpawn(index: number): void {
+    const p = getSpawnPoint(index);
+    this.x = p.x;
+    this.y = p.y;
+    this.z = p.z;
+    // yaw=Math.PI => forward = +Z (hacia la fachada/entrada del Edificio 2)
+    this.rotY = Math.PI;
+    this.velocityY = 0;
+    this.grounded = true;
+  }
+}

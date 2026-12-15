@@ -1,0 +1,166 @@
+import { useEffect, useState } from "react";
+import {
+  BEARD_OPTIONS,
+  BODY_TYPE_OPTIONS,
+  DEFAULT_CHARACTER_APPEARANCE,
+  HAIRSTYLE_OPTIONS,
+  OUTFIT_OPTIONS,
+  SKIN_COLORS,
+  type CharacterAppearance,
+} from "@purge/shared";
+import { purgeRoomClient } from "../../network/ColyseusClient";
+
+interface Props {
+  readonly open: boolean;
+  readonly initial: CharacterAppearance;
+  readonly onClose: () => void;
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div>
+      <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-400">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+export function CharacterEditorModal({ open, initial, onClose }: Props): React.JSX.Element | null {
+  const [draft, setDraft] = useState<CharacterAppearance>(initial);
+
+  useEffect(() => {
+    if (open) setDraft(initial);
+  }, [open, initial]);
+
+  if (!open) return null;
+
+  const update = (patch: Partial<CharacterAppearance>) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    purgeRoomClient.sendUpdateAppearance(next);
+  };
+
+  return (
+    <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-2xl border border-slate-700/70 bg-slate-950/95 p-5 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-sky-400">Lobby Bus</p>
+            <h2 className="mt-1 text-xl font-black text-white">Personalizar personaje</h2>
+            <p className="mt-1 text-xs text-slate-400">Los cambios se sincronizan en tiempo real para todos.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700"
+          >
+            Cerrar
+          </button>
+        </div>
+
+        <div className="mt-5 grid gap-5 sm:grid-cols-2">
+          <Section title="Outfit">
+            <div className="grid gap-2">
+              {OUTFIT_OPTIONS.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => update({ outfitId: o.id })}
+                  className={`flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm transition ${
+                    draft.outfitId === o.id ? "border-sky-400 bg-sky-500/10 text-sky-100" : "border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800"
+                  }`}
+                >
+                  <span className="inline-block h-4 w-4 rounded" style={{ backgroundColor: o.primary }} />
+                  <span className="inline-block h-4 w-4 rounded" style={{ backgroundColor: o.secondary }} />
+                  <span>{o.label}</span>
+                </button>
+              ))}
+            </div>
+          </Section>
+
+          <Section title="Tipo de cuerpo">
+            <div className="flex flex-wrap gap-2">
+              {BODY_TYPE_OPTIONS.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => update({ bodyType: b.id })}
+                  className={`rounded-lg border px-3 py-2 text-sm ${
+                    draft.bodyType === b.id ? "border-sky-400 bg-sky-500/10 text-sky-100" : "border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800"
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </Section>
+
+          <Section title="Peinado">
+            <div className="flex flex-wrap gap-2">
+              {HAIRSTYLE_OPTIONS.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => update({ hairstyleId: h.id })}
+                  className={`rounded-lg border px-3 py-2 text-sm ${
+                    draft.hairstyleId === h.id ? "border-sky-400 bg-sky-500/10 text-sky-100" : "border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800"
+                  }`}
+                >
+                  {h.label}
+                </button>
+              ))}
+            </div>
+          </Section>
+
+          <Section title="Barba">
+            <div className="flex flex-wrap gap-2">
+              {BEARD_OPTIONS.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => update({ beardId: b.id })}
+                  className={`rounded-lg border px-3 py-2 text-sm ${
+                    draft.beardId === b.id ? "border-sky-400 bg-sky-500/10 text-sky-100" : "border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800"
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </Section>
+
+          <Section title="Color de piel">
+            <div className="flex flex-wrap gap-3">
+              {SKIN_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  onClick={() => update({ skinColor: color })}
+                  className={`h-10 w-10 rounded-full border-2 transition ${
+                    draft.skinColor === color ? "border-sky-400 scale-110" : "border-slate-600 hover:border-slate-300"
+                  }`}
+                  style={{ backgroundColor: color }}
+                  aria-label={`Color de piel ${color}`}
+                  title={color}
+                />
+              ))}
+            </div>
+          </Section>
+
+          <Section title="Vista previa">
+            <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-300">
+              <p>Tu avatar se actualiza en el bus/campus en tiempo real.</p>
+              <div className="mt-3 flex items-center gap-3">
+                <div className="h-10 w-10 rounded-md border border-slate-600" style={{ backgroundColor: draft.skinColor }} />
+                <div>
+                  <p className="font-semibold text-slate-100">{OUTFIT_OPTIONS.find((o) => o.id === draft.outfitId)?.label ?? DEFAULT_CHARACTER_APPEARANCE.outfitId}</p>
+                  <p className="text-slate-400">{BODY_TYPE_OPTIONS.find((b) => b.id === draft.bodyType)?.label} · {HAIRSTYLE_OPTIONS.find((h) => h.id === draft.hairstyleId)?.label} · {BEARD_OPTIONS.find((b) => b.id === draft.beardId)?.label}</p>
+                </div>
+              </div>
+            </div>
+          </Section>
+        </div>
+      </div>
+    </div>
+  );
+}

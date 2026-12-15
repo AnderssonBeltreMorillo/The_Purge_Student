@@ -1,0 +1,246 @@
+{
+  "generatedAt": "2026-12-15T03:01:42.941Z",
+  "project": "The Purge Student ITLA",
+  "scale": "1u=1m",
+  "duxmap": {
+    "source": "duxmap",
+    "base": "https://itladuxmap.lat",
+    "fetchedAt": "2026-12-15T03:01:10.941Z",
+    "edificiosPage": {
+      "url": "https://itladuxmap.lat/edificios/",
+      "status": 200,
+      "ok": true,
+      "bytes": 234863
+    },
+    "homePage": {
+      "url": "https://itladuxmap.lat/",
+      "status": 500,
+      "ok": false,
+      "bytes": 1771
+    },
+    "jsJsonAssets": [
+      {
+        "url": "https://itladuxmap.lat/wp-content/themes/astra/assets/js/minified/flexibility.min.js?ver=4.12.4",
+        "status": 200,
+        "ok": true,
+        "bytes": 15525
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-includes/js/jquery/jquery.min.js?ver=3.7.1",
+        "status": 200,
+        "ok": true,
+        "bytes": 87553
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-includes/js/jquery/jquery-migrate.min.js?ver=3.4.1",
+        "status": 200,
+        "ok": true,
+        "bytes": 13577
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/marquee-addons-for-elementor/assets/js/marquee-track-fill.min.js?ver=3.9.44",
+        "status": 200,
+        "ok": true,
+        "bytes": 2679
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/marquee-addons-for-elementor/assets/js/handle-animation-duration.min.js?ver=3.9.44",
+        "status": 200,
+        "ok": true,
+        "bytes": 675
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/marquee-addons-for-elementor/assets/js/initTextLengthToggle.min.js?ver=3.9.44",
+        "status": 200,
+        "ok": true,
+        "bytes": 1394
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/cookieadmin-pro/assets/js/consent.js?ver=1.1.7",
+        "status": 200,
+        "ok": true,
+        "bytes": 5525
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/cookieadmin/assets/js/consent.js?ver=1.1.7",
+        "status": 200,
+        "ok": true,
+        "bytes": 20872
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/themes/astra/assets/js/minified/frontend.min.js?ver=4.12.4",
+        "status": 200,
+        "ok": true,
+        "bytes": 27177
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/elementskit-lite/widgets/init/assets/js/widget-scripts.js?ver=3.8.2",
+        "status": 200,
+        "ok": true,
+        "bytes": 54847
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/elementor/assets/js/webpack.runtime.min.js?ver=4.2.4",
+        "status": 200,
+        "ok": true,
+        "bytes": 5819
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/elementor/assets/js/frontend-modules.min.js?ver=4.2.4",
+        "status": 200,
+        "ok": true,
+        "bytes": 50601
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-includes/js/jquery/ui/core.min.js?ver=1.14.2",
+        "status": 200,
+        "ok": true,
+        "bytes": 18674
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/elementor/assets/js/frontend.min.js?ver=4.2.4",
+        "status": 200,
+        "ok": true,
+        "bytes": 32098
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/elementor/assets/lib/swiper/v8/swiper.min.js?ver=8.4.5",
+        "status": 200,
+        "ok": true,
+        "bytes": 143709
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/header-footer-elementor/inc/js/frontend.js?ver=2.8.7",
+        "status": 200,
+        "ok": true,
+        "bytes": 31555
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/elementskit-lite/widgets/init/assets/js/elementor.js?ver=3.8.2",
+        "status": 200,
+        "ok": true,
+        "bytes": 20773
+      },
+      {
+        "url": "https://itladuxmap.lat/wp-content/plugins/elementskit/widgets/init/assets/js/elementor.js?ver=4.1.1",
+        "status": 200,
+        "ok": true,
+        "bytes": 44185
+      }
+    ],
+    "extractedBuildings": [
+      "¿ESTÁS PERDIDO?",
+      "¡No te preocupes, ya estamos aquí para orientarte!",
+      "AULAS",
+      "LABORATORIOS",
+      "Páginas",
+      "Desarrolladores​",
+      "Información",
+      "EDIFICIO 1",
+      "EDIFICIO 2",
+      "EDIFICIO 3",
+      "EDIFICIO 4",
+      "edificio 1, nivel 2, aula B). Existen aulas dedicadas a la",
+      "edificio 3.",
+      "aulas",
+      "Aulas",
+      "Aula 1-2B",
+      "aula B",
+      "Laboratorio de redes",
+      "Laboratorio de electrónica",
+      "Laboratorio de prototipado 3D",
+      "Enfermería",
+      "Biblioteca",
+      "'+i.dateEkitDay+'",
+      "'+i.dateEkitHour+'",
+      "'+i.dateEkitMinute+'",
+      "'+i.dateEkitSecond+\""
+    ],
+    "extractedAreas": [
+      "aulas y laboratorios hasta áreas administrativas y espacios recr",
+      "Aulas",
+      "Enfermería",
+      "Laboratorio de redes",
+      "Laboratorio de electrónica",
+      "Laboratorio de prototipado 3D",
+      "Biblioteca",
+      "AULAS",
+      "aulas, estás se clasifican primero por su edificio, en el nivel",
+      "Aula 1-2B",
+      "aula B). Existen aulas dedicadas a la",
+      "LABORATORIOS",
+      "aulas más especializadas para sus carreras, está siendo la funci",
+      "laboratorios, lugares amplios donde los estudiantes aplican sus conocim",
+      "laboratorios es el"
+    ],
+    "sceneGraphHints": {
+      "nodes": [],
+      "edges": [],
+      "ids": []
+    },
+    "errors": []
+  },
+  "osm": {
+    "source": "osm-overpass",
+    "endpoint": "https://overpass-api.de/api/interpreter",
+    "fetchedAt": "2026-12-15T03:01:27.927Z",
+    "query": "\n[out:json][timeout:15];\n(\n  way[\"building\"](around:250,18.451,-69.662);\n  relation[\"building\"](around:250,18.451,-69.662);\n  way[\"name\"~\"Instituto Tecnol.*gico de las Am.*ricas|ITLA\",i](around:500,18.451,-69.662);\n  relation[\"name\"~\"Instituto Tecnol.*gico de las Am.*ricas|ITLA\",i](around:500,18.451,-69.662);\n);\nout tags center;\n",
+    "buildings": [],
+    "errors": [
+      {
+        "stage": "overpass",
+        "message": "Error: timeout 15000ms"
+      }
+    ]
+  },
+  "fallbackModel": {
+    "generatedAt": "2026-12-15T03:01:42.941Z",
+    "scale": "1_unit_=_1_meter",
+    "sources": {
+      "duxmap": {
+        "ok": true,
+        "buildingsFound": 26,
+        "areasFound": 15,
+        "errors": []
+      },
+      "osm": {
+        "ok": false,
+        "buildingsFound": 0,
+        "errors": [
+          {
+            "stage": "overpass",
+            "message": "Error: timeout 15000ms"
+          }
+        ]
+      }
+    },
+    "notes": [
+      "Layout unificado para gameplay (low-poly). Huella/posiciones aproximadas ITLA La Caleta.",
+      "Edificio 2 incluye Enfermería (ZONE_INFIRMARY_ED2) obligatoria.",
+      "Incluye Edificio 1,2,3, áreas administrativas y plazoleta."
+    ]
+  },
+  "log": [
+    "GET https://itladuxmap.lat/edificios/",
+    "GET asset https://itladuxmap.lat/wp-content/themes/astra/assets/js/minified/flexibility.min.js?ver=4.12.4",
+    "GET asset https://itladuxmap.lat/wp-includes/js/jquery/jquery.min.js?ver=3.7.1",
+    "GET asset https://itladuxmap.lat/wp-includes/js/jquery/jquery-migrate.min.js?ver=3.4.1",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/marquee-addons-for-elementor/assets/js/marquee-track-fill.min.js?ver=3.9.44",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/marquee-addons-for-elementor/assets/js/handle-animation-duration.min.js?ver=3.9.44",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/marquee-addons-for-elementor/assets/js/initTextLengthToggle.min.js?ver=3.9.44",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/cookieadmin-pro/assets/js/consent.js?ver=1.1.7",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/cookieadmin/assets/js/consent.js?ver=1.1.7",
+    "GET asset https://itladuxmap.lat/wp-content/themes/astra/assets/js/minified/frontend.min.js?ver=4.12.4",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/elementskit-lite/widgets/init/assets/js/widget-scripts.js?ver=3.8.2",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/elementor/assets/js/webpack.runtime.min.js?ver=4.2.4",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/elementor/assets/js/frontend-modules.min.js?ver=4.2.4",
+    "GET asset https://itladuxmap.lat/wp-includes/js/jquery/ui/core.min.js?ver=1.14.2",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/elementor/assets/js/frontend.min.js?ver=4.2.4",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/elementor/assets/lib/swiper/v8/swiper.min.js?ver=8.4.5",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/header-footer-elementor/inc/js/frontend.js?ver=2.8.7",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/elementskit-lite/widgets/init/assets/js/elementor.js?ver=3.8.2",
+    "GET asset https://itladuxmap.lat/wp-content/plugins/elementskit/widgets/init/assets/js/elementor.js?ver=4.1.1",
+    "GET https://itladuxmap.lat/",
+    "POST https://overpass-api.de/api/interpreter"
+  ]
+}

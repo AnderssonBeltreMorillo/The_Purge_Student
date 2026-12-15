@@ -1,0 +1,2750 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-15T03:03:15.005Z",
+  "sourceRaw": "assets-src/duxmap-data/campus-raw.json",
+  "scale": "1u=1m",
+  "mapBounds": {
+    "id": "COLLIDER_MAP_BOUNDS",
+    "min": {
+      "x": -60,
+      "y": -1,
+      "z": -55
+    },
+    "max": {
+      "x": 60,
+      "y": 8,
+      "z": 70
+    }
+  },
+  "spawnPlayerPoints": [
+    {
+      "x": -3,
+      "y": 0,
+      "z": -30
+    },
+    {
+      "x": -1,
+      "y": 0,
+      "z": -30
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": -30
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": -30
+    },
+    {
+      "x": -3,
+      "y": 0,
+      "z": -32
+    },
+    {
+      "x": -1,
+      "y": 0,
+      "z": -32
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": -32
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": -32
+    },
+    {
+      "x": -3,
+      "y": 0,
+      "z": -34
+    },
+    {
+      "x": -1,
+      "y": 0,
+      "z": -34
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": -34
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": -34
+    }
+  ],
+  "spawnBackpackPoints": [
+    {
+      "x": -44,
+      "y": 0.2,
+      "z": 0,
+      "id": "ED1_AULA1_BP_0",
+      "roomId": "ED1_AULA1",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -26,
+      "y": 0.2,
+      "z": 0,
+      "id": "ED1_OFICINA_BP_0",
+      "roomId": "ED1_OFICINA",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -7,
+      "y": 0.2,
+      "z": 1,
+      "id": "ED2_AULA_BP_0",
+      "roomId": "ED2_AULA",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 7,
+      "y": 0.2,
+      "z": 1,
+      "id": "ED2_OFFICE_BP_0",
+      "roomId": "ED2_OFFICE",
+      "buildingId": "ED2"
+    },
+    {
+      "x": -8,
+      "y": 0.2,
+      "z": 17,
+      "id": "ED2_BATH_BP_0",
+      "roomId": "ED2_BATH",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 7,
+      "y": 0.2,
+      "z": 18,
+      "id": "ED2_INFIRMARY_BP_0",
+      "roomId": "ED2_INFIRMARY",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 27,
+      "y": 0.2,
+      "z": 1,
+      "id": "ED3_LAB1_BP_0",
+      "roomId": "ED3_LAB1",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 45,
+      "y": 0.2,
+      "z": 15,
+      "id": "ED3_BANO_BP_0",
+      "roomId": "ED3_BANO",
+      "buildingId": "ED3"
+    },
+    {
+      "x": -6,
+      "y": 0.2,
+      "z": 46,
+      "id": "ADM_BIB_BP_0",
+      "roomId": "ADM_BIB",
+      "buildingId": "ADM"
+    },
+    {
+      "x": -10,
+      "y": 0.2,
+      "z": -18,
+      "id": "EXT_BP_0",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 10,
+      "y": 0.2,
+      "z": -18,
+      "id": "EXT_BP_1",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 0,
+      "y": 0.2,
+      "z": 35,
+      "id": "EXT_BP_2",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    }
+  ],
+  "spawnLootPoints": [
+    {
+      "x": -46,
+      "y": 0.2,
+      "z": -2,
+      "id": "ED1_AULA1_LOOT_0",
+      "roomId": "ED1_AULA1",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -41,
+      "y": 0.2,
+      "z": 2,
+      "id": "ED1_AULA1_LOOT_1",
+      "roomId": "ED1_AULA1",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -46,
+      "y": 0.2,
+      "z": 12,
+      "id": "ED1_AULA2_LOOT_0",
+      "roomId": "ED1_AULA2",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -41,
+      "y": 0.2,
+      "z": 16,
+      "id": "ED1_AULA2_LOOT_1",
+      "roomId": "ED1_AULA2",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -28,
+      "y": 0.2,
+      "z": -2,
+      "id": "ED1_OFICINA_LOOT_0",
+      "roomId": "ED1_OFICINA",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -24,
+      "y": 0.2,
+      "z": 2,
+      "id": "ED1_OFICINA_LOOT_1",
+      "roomId": "ED1_OFICINA",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -28,
+      "y": 0.2,
+      "z": 12,
+      "id": "ED1_BANO_LOOT_0",
+      "roomId": "ED1_BANO",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -24,
+      "y": 0.2,
+      "z": 15,
+      "id": "ED1_BANO_LOOT_1",
+      "roomId": "ED1_BANO",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -35,
+      "y": 0.2,
+      "z": 0,
+      "id": "ED1_HALL_LOOT_0",
+      "roomId": "hallway",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -35,
+      "y": 0.2,
+      "z": 10,
+      "id": "ED1_HALL_LOOT_1",
+      "roomId": "hallway",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -35,
+      "y": 0.2,
+      "z": 20,
+      "id": "ED1_HALL_LOOT_2",
+      "roomId": "hallway",
+      "buildingId": "ED1"
+    },
+    {
+      "x": -9,
+      "y": 0.2,
+      "z": -2,
+      "id": "ED2_AULA_LOOT_0",
+      "roomId": "ED2_AULA",
+      "buildingId": "ED2"
+    },
+    {
+      "x": -6,
+      "y": 0.2,
+      "z": 4,
+      "id": "ED2_AULA_LOOT_1",
+      "roomId": "ED2_AULA",
+      "buildingId": "ED2"
+    },
+    {
+      "x": -8,
+      "y": 0.2,
+      "z": 6,
+      "id": "ED2_AULA_LOOT_2",
+      "roomId": "ED2_AULA",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 6,
+      "y": 0.2,
+      "z": -2,
+      "id": "ED2_OFFICE_LOOT_0",
+      "roomId": "ED2_OFFICE",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 9,
+      "y": 0.2,
+      "z": 4,
+      "id": "ED2_OFFICE_LOOT_1",
+      "roomId": "ED2_OFFICE",
+      "buildingId": "ED2"
+    },
+    {
+      "x": -9,
+      "y": 0.2,
+      "z": 15,
+      "id": "ED2_BATH_LOOT_0",
+      "roomId": "ED2_BATH",
+      "buildingId": "ED2"
+    },
+    {
+      "x": -6,
+      "y": 0.2,
+      "z": 19,
+      "id": "ED2_BATH_LOOT_1",
+      "roomId": "ED2_BATH",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 5,
+      "y": 0.2,
+      "z": 15,
+      "id": "ED2_INFIRMARY_LOOT_0",
+      "roomId": "ED2_INFIRMARY",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 9,
+      "y": 0.2,
+      "z": 20,
+      "id": "ED2_INFIRMARY_LOOT_1",
+      "roomId": "ED2_INFIRMARY",
+      "buildingId": "ED2"
+    },
+    {
+      "x": -1,
+      "y": 0.2,
+      "z": 6,
+      "id": "ED2_HALL_LOOT_0",
+      "roomId": "hallway",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 1,
+      "y": 0.2,
+      "z": 15,
+      "id": "ED2_HALL_LOOT_1",
+      "roomId": "hallway",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 0,
+      "y": 0.2,
+      "z": 24,
+      "id": "ED2_HALL_LOOT_2",
+      "roomId": "hallway",
+      "buildingId": "ED2"
+    },
+    {
+      "x": 24,
+      "y": 0.2,
+      "z": -2,
+      "id": "ED3_LAB1_LOOT_0",
+      "roomId": "ED3_LAB1",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 30,
+      "y": 0.2,
+      "z": 4,
+      "id": "ED3_LAB1_LOOT_1",
+      "roomId": "ED3_LAB1",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 24,
+      "y": 0.2,
+      "z": 14,
+      "id": "ED3_LAB2_LOOT_0",
+      "roomId": "ED3_LAB2",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 30,
+      "y": 0.2,
+      "z": 20,
+      "id": "ED3_LAB2_LOOT_1",
+      "roomId": "ED3_LAB2",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 42,
+      "y": 0.2,
+      "z": -2,
+      "id": "ED3_AULA1_LOOT_0",
+      "roomId": "ED3_AULA1",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 48,
+      "y": 0.2,
+      "z": 4,
+      "id": "ED3_AULA1_LOOT_1",
+      "roomId": "ED3_AULA1",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 42,
+      "y": 0.2,
+      "z": 13,
+      "id": "ED3_BANO_LOOT_0",
+      "roomId": "ED3_BANO",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 48,
+      "y": 0.2,
+      "z": 17,
+      "id": "ED3_BANO_LOOT_1",
+      "roomId": "ED3_BANO",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 36,
+      "y": 0.2,
+      "z": 0,
+      "id": "ED3_HALL_LOOT_0",
+      "roomId": "hallway",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 36,
+      "y": 0.2,
+      "z": 12,
+      "id": "ED3_HALL_LOOT_1",
+      "roomId": "hallway",
+      "buildingId": "ED3"
+    },
+    {
+      "x": 36,
+      "y": 0.2,
+      "z": 22,
+      "id": "ED3_HALL_LOOT_2",
+      "roomId": "hallway",
+      "buildingId": "ED3"
+    },
+    {
+      "x": -8,
+      "y": 0.2,
+      "z": 44,
+      "id": "ADM_BIB_LOOT_0",
+      "roomId": "ADM_BIB",
+      "buildingId": "ADM"
+    },
+    {
+      "x": -4,
+      "y": 0.2,
+      "z": 48,
+      "id": "ADM_BIB_LOOT_1",
+      "roomId": "ADM_BIB",
+      "buildingId": "ADM"
+    },
+    {
+      "x": 10,
+      "y": 0.2,
+      "z": 44,
+      "id": "ADM_OFICINA_LOOT_0",
+      "roomId": "ADM_OFICINA",
+      "buildingId": "ADM"
+    },
+    {
+      "x": 16,
+      "y": 0.2,
+      "z": 48,
+      "id": "ADM_OFICINA_LOOT_1",
+      "roomId": "ADM_OFICINA",
+      "buildingId": "ADM"
+    },
+    {
+      "x": -6,
+      "y": 0.2,
+      "z": 56,
+      "id": "ADM_BANO_LOOT_0",
+      "roomId": "ADM_BANO",
+      "buildingId": "ADM"
+    },
+    {
+      "x": 4,
+      "y": 0.2,
+      "z": 46,
+      "id": "ADM_HALL_LOOT_0",
+      "roomId": "hallway",
+      "buildingId": "ADM"
+    },
+    {
+      "x": 4,
+      "y": 0.2,
+      "z": 54,
+      "id": "ADM_HALL_LOOT_1",
+      "roomId": "hallway",
+      "buildingId": "ADM"
+    },
+    {
+      "x": -15,
+      "y": 0.2,
+      "z": -20,
+      "id": "EXT_LOOT_0",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 15,
+      "y": 0.2,
+      "z": -20,
+      "id": "EXT_LOOT_1",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 0,
+      "y": 0.2,
+      "z": -15,
+      "id": "EXT_LOOT_2",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": -25,
+      "y": 0.2,
+      "z": 35,
+      "id": "EXT_LOOT_3",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 25,
+      "y": 0.2,
+      "z": 35,
+      "id": "EXT_LOOT_4",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 0,
+      "y": 0.2,
+      "z": 35,
+      "id": "EXT_LOOT_5",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": -45,
+      "y": 0.2,
+      "z": -15,
+      "id": "EXT_LOOT_6",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 45,
+      "y": 0.2,
+      "z": -15,
+      "id": "EXT_LOOT_7",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": -30,
+      "y": 0.2,
+      "z": 35,
+      "id": "EXT_LOOT_8",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    },
+    {
+      "x": 30,
+      "y": 0.2,
+      "z": 35,
+      "id": "EXT_LOOT_9",
+      "roomId": "exterior",
+      "buildingId": "EXTERIOR"
+    }
+  ],
+  "zoneInfirmaryEd2": {
+    "id": "ZONE_INFIRMARY_ED2",
+    "min": {
+      "x": 2.8,
+      "y": 0,
+      "z": 12.3
+    },
+    "max": {
+      "x": 11.7,
+      "y": 3,
+      "z": 23.7
+    }
+  },
+  "campusColliders": [
+    {
+      "id": "COLLIDER_PERIMETER_N",
+      "min": {
+        "x": -60,
+        "y": 0,
+        "z": -55
+      },
+      "max": {
+        "x": 60,
+        "y": 5,
+        "z": -54.5
+      }
+    },
+    {
+      "id": "COLLIDER_PERIMETER_S",
+      "min": {
+        "x": -60,
+        "y": 0,
+        "z": 70
+      },
+      "max": {
+        "x": 60,
+        "y": 5,
+        "z": 70.5
+      }
+    },
+    {
+      "id": "COLLIDER_PERIMETER_W",
+      "min": {
+        "x": -60.5,
+        "y": 0,
+        "z": -55
+      },
+      "max": {
+        "x": -60,
+        "y": 5,
+        "z": 70
+      }
+    },
+    {
+      "id": "COLLIDER_PERIMETER_E",
+      "min": {
+        "x": 60,
+        "y": 0,
+        "z": -55
+      },
+      "max": {
+        "x": 60.5,
+        "y": 5,
+        "z": 70
+      }
+    },
+    {
+      "id": "ED1_FACADE_N_L",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": -37,
+        "y": 4,
+        "z": -9.7
+      }
+    },
+    {
+      "id": "ED1_FACADE_N_R",
+      "min": {
+        "x": -33,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": -9.7
+      }
+    },
+    {
+      "id": "ED1_WALL_S",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": 29.7
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED1_WALL_W",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": -49.7,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED1_WALL_E",
+      "min": {
+        "x": -20.3,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED1_AULA1_N",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": -5.75
+      }
+    },
+    {
+      "id": "ED1_AULA1_S",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": 5.75
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": 6
+      }
+    },
+    {
+      "id": "ED1_AULA1_W",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -49.75,
+        "y": 4,
+        "z": 6
+      }
+    },
+    {
+      "id": "ED1_AULA1_E_A",
+      "min": {
+        "x": -37.75,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": -0.8
+      }
+    },
+    {
+      "id": "ED1_AULA1_E_B",
+      "min": {
+        "x": -37.75,
+        "y": 0,
+        "z": 0.8
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": 6
+      }
+    },
+    {
+      "id": "ED1_AULA2_N",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": 8
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": 8.25
+      }
+    },
+    {
+      "id": "ED1_AULA2_S",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": 19.75
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": 20
+      }
+    },
+    {
+      "id": "ED1_AULA2_W",
+      "min": {
+        "x": -50,
+        "y": 0,
+        "z": 8
+      },
+      "max": {
+        "x": -49.75,
+        "y": 4,
+        "z": 20
+      }
+    },
+    {
+      "id": "ED1_AULA2_E_A",
+      "min": {
+        "x": -37.75,
+        "y": 0,
+        "z": 8
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": 13.2
+      }
+    },
+    {
+      "id": "ED1_AULA2_E_B",
+      "min": {
+        "x": -37.75,
+        "y": 0,
+        "z": 14.8
+      },
+      "max": {
+        "x": -37.5,
+        "y": 4,
+        "z": 20
+      }
+    },
+    {
+      "id": "ED1_OFICINA_N",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": -5.75
+      }
+    },
+    {
+      "id": "ED1_OFICINA_S",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": 5.75
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": 6
+      }
+    },
+    {
+      "id": "ED1_OFICINA_W_A",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -32.25,
+        "y": 4,
+        "z": -0.8
+      }
+    },
+    {
+      "id": "ED1_OFICINA_W_B",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": 0.8
+      },
+      "max": {
+        "x": -32.25,
+        "y": 4,
+        "z": 6
+      }
+    },
+    {
+      "id": "ED1_OFICINA_E",
+      "min": {
+        "x": -20.25,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": 6
+      }
+    },
+    {
+      "id": "ED1_BANO_N",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": 8
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": 8.25
+      }
+    },
+    {
+      "id": "ED1_BANO_S",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": 17.75
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": 18
+      }
+    },
+    {
+      "id": "ED1_BANO_W_A",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": 8
+      },
+      "max": {
+        "x": -32.25,
+        "y": 4,
+        "z": 12.2
+      }
+    },
+    {
+      "id": "ED1_BANO_W_B",
+      "min": {
+        "x": -32.5,
+        "y": 0,
+        "z": 13.8
+      },
+      "max": {
+        "x": -32.25,
+        "y": 4,
+        "z": 18
+      }
+    },
+    {
+      "id": "ED1_BANO_E",
+      "min": {
+        "x": -20.25,
+        "y": 0,
+        "z": 8
+      },
+      "max": {
+        "x": -20,
+        "y": 4,
+        "z": 18
+      }
+    },
+    {
+      "id": "ED2_FACADE_N_L",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": -2,
+        "y": 4,
+        "z": -9.7
+      }
+    },
+    {
+      "id": "ED2_FACADE_N_R",
+      "min": {
+        "x": 2,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": -9.7
+      }
+    },
+    {
+      "id": "ED2_WALL_S",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 29.7
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED2_WALL_W",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": -11.7,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED2_WALL_E",
+      "min": {
+        "x": 11.7,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED2_AULA_N",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": -5.75
+      }
+    },
+    {
+      "id": "ED2_AULA_S",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 7.75
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED2_AULA_W",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -11.75,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED2_AULA_E_A",
+      "min": {
+        "x": -2.75,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": 0.19999999999999996
+      }
+    },
+    {
+      "id": "ED2_AULA_E_B",
+      "min": {
+        "x": -2.75,
+        "y": 0,
+        "z": 1.8
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED2_OFFICE_N",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": -5.75
+      }
+    },
+    {
+      "id": "ED2_OFFICE_S",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": 7.75
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED2_OFFICE_W_A",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 2.75,
+        "y": 4,
+        "z": 0.19999999999999996
+      }
+    },
+    {
+      "id": "ED2_OFFICE_W_B",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": 1.8
+      },
+      "max": {
+        "x": 2.75,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED2_OFFICE_E",
+      "min": {
+        "x": 11.75,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED2_BATH_N",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 12
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": 12.25
+      }
+    },
+    {
+      "id": "ED2_BATH_S",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 21.75
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": 22
+      }
+    },
+    {
+      "id": "ED2_BATH_W",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 12
+      },
+      "max": {
+        "x": -11.75,
+        "y": 4,
+        "z": 22
+      }
+    },
+    {
+      "id": "ED2_BATH_E_A",
+      "min": {
+        "x": -2.75,
+        "y": 0,
+        "z": 12
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": 16.2
+      }
+    },
+    {
+      "id": "ED2_BATH_E_B",
+      "min": {
+        "x": -2.75,
+        "y": 0,
+        "z": 17.8
+      },
+      "max": {
+        "x": -2.5,
+        "y": 4,
+        "z": 22
+      }
+    },
+    {
+      "id": "ED2_INFIRMARY_N",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": 12
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": 12.25
+      }
+    },
+    {
+      "id": "ED2_INFIRMARY_S",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": 23.75
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": 24
+      }
+    },
+    {
+      "id": "ED2_INFIRMARY_W_A",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": 12
+      },
+      "max": {
+        "x": 2.75,
+        "y": 4,
+        "z": 16.2
+      }
+    },
+    {
+      "id": "ED2_INFIRMARY_W_B",
+      "min": {
+        "x": 2.5,
+        "y": 0,
+        "z": 17.8
+      },
+      "max": {
+        "x": 2.75,
+        "y": 4,
+        "z": 24
+      }
+    },
+    {
+      "id": "ED2_INFIRMARY_E",
+      "min": {
+        "x": 11.75,
+        "y": 0,
+        "z": 12
+      },
+      "max": {
+        "x": 12,
+        "y": 4,
+        "z": 24
+      }
+    },
+    {
+      "id": "ED3_FACADE_N_L",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": 34,
+        "y": 4,
+        "z": -9.7
+      }
+    },
+    {
+      "id": "ED3_FACADE_N_R",
+      "min": {
+        "x": 38,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": -9.7
+      }
+    },
+    {
+      "id": "ED3_WALL_S",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": 29.7
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED3_WALL_W",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": 20.3,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED3_WALL_E",
+      "min": {
+        "x": 51.7,
+        "y": 0,
+        "z": -10
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": 30
+      }
+    },
+    {
+      "id": "ED3_LAB1_N",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": -5.75
+      }
+    },
+    {
+      "id": "ED3_LAB1_S",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": 7.75
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED3_LAB1_W",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 20.25,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED3_LAB1_E_A",
+      "min": {
+        "x": 33.25,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": 0.19999999999999996
+      }
+    },
+    {
+      "id": "ED3_LAB1_E_B",
+      "min": {
+        "x": 33.25,
+        "y": 0,
+        "z": 1.8
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED3_LAB2_N",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": 10
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": 10.25
+      }
+    },
+    {
+      "id": "ED3_LAB2_S",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": 23.75
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": 24
+      }
+    },
+    {
+      "id": "ED3_LAB2_W",
+      "min": {
+        "x": 20,
+        "y": 0,
+        "z": 10
+      },
+      "max": {
+        "x": 20.25,
+        "y": 4,
+        "z": 24
+      }
+    },
+    {
+      "id": "ED3_LAB2_E_A",
+      "min": {
+        "x": 33.25,
+        "y": 0,
+        "z": 10
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": 16.2
+      }
+    },
+    {
+      "id": "ED3_LAB2_E_B",
+      "min": {
+        "x": 33.25,
+        "y": 0,
+        "z": 17.8
+      },
+      "max": {
+        "x": 33.5,
+        "y": 4,
+        "z": 24
+      }
+    },
+    {
+      "id": "ED3_AULA1_N",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": -5.75
+      }
+    },
+    {
+      "id": "ED3_AULA1_S",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": 7.75
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED3_AULA1_W_A",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 38.75,
+        "y": 4,
+        "z": 0.19999999999999996
+      }
+    },
+    {
+      "id": "ED3_AULA1_W_B",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": 1.8
+      },
+      "max": {
+        "x": 38.75,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED3_AULA1_E",
+      "min": {
+        "x": 51.75,
+        "y": 0,
+        "z": -6
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": 8
+      }
+    },
+    {
+      "id": "ED3_BANO_N",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": 10
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": 10.25
+      }
+    },
+    {
+      "id": "ED3_BANO_S",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": 19.75
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": 20
+      }
+    },
+    {
+      "id": "ED3_BANO_W_A",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": 10
+      },
+      "max": {
+        "x": 38.75,
+        "y": 4,
+        "z": 14.2
+      }
+    },
+    {
+      "id": "ED3_BANO_W_B",
+      "min": {
+        "x": 38.5,
+        "y": 0,
+        "z": 15.8
+      },
+      "max": {
+        "x": 38.75,
+        "y": 4,
+        "z": 20
+      }
+    },
+    {
+      "id": "ED3_BANO_E",
+      "min": {
+        "x": 51.75,
+        "y": 0,
+        "z": 10
+      },
+      "max": {
+        "x": 52,
+        "y": 4,
+        "z": 20
+      }
+    },
+    {
+      "id": "ADM_FACADE_N_L",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 2,
+        "y": 4,
+        "z": 40.3
+      }
+    },
+    {
+      "id": "ADM_FACADE_N_R",
+      "min": {
+        "x": 6,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 20,
+        "y": 4,
+        "z": 40.3
+      }
+    },
+    {
+      "id": "ADM_WALL_S",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 59.7
+      },
+      "max": {
+        "x": 20,
+        "y": 4,
+        "z": 60
+      }
+    },
+    {
+      "id": "ADM_WALL_W",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": -11.7,
+        "y": 4,
+        "z": 60
+      }
+    },
+    {
+      "id": "ADM_WALL_E",
+      "min": {
+        "x": 19.7,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 20,
+        "y": 4,
+        "z": 60
+      }
+    },
+    {
+      "id": "ADM_BIB_N",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 40.25
+      }
+    },
+    {
+      "id": "ADM_BIB_S",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 51.75
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 52
+      }
+    },
+    {
+      "id": "ADM_BIB_W",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": -11.75,
+        "y": 4,
+        "z": 52
+      }
+    },
+    {
+      "id": "ADM_BIB_E_A",
+      "min": {
+        "x": 1.25,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 45.2
+      }
+    },
+    {
+      "id": "ADM_BIB_E_B",
+      "min": {
+        "x": 1.25,
+        "y": 0,
+        "z": 46.8
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 52
+      }
+    },
+    {
+      "id": "ADM_OFICINA_N",
+      "min": {
+        "x": 6.5,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 20,
+        "y": 4,
+        "z": 40.25
+      }
+    },
+    {
+      "id": "ADM_OFICINA_S",
+      "min": {
+        "x": 6.5,
+        "y": 0,
+        "z": 51.75
+      },
+      "max": {
+        "x": 20,
+        "y": 4,
+        "z": 52
+      }
+    },
+    {
+      "id": "ADM_OFICINA_W_A",
+      "min": {
+        "x": 6.5,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 6.75,
+        "y": 4,
+        "z": 45.2
+      }
+    },
+    {
+      "id": "ADM_OFICINA_W_B",
+      "min": {
+        "x": 6.5,
+        "y": 0,
+        "z": 46.8
+      },
+      "max": {
+        "x": 6.75,
+        "y": 4,
+        "z": 52
+      }
+    },
+    {
+      "id": "ADM_OFICINA_E",
+      "min": {
+        "x": 19.75,
+        "y": 0,
+        "z": 40
+      },
+      "max": {
+        "x": 20,
+        "y": 4,
+        "z": 52
+      }
+    },
+    {
+      "id": "ADM_BANO_N",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 53
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 53.25
+      }
+    },
+    {
+      "id": "ADM_BANO_S",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 59.75
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 60
+      }
+    },
+    {
+      "id": "ADM_BANO_W",
+      "min": {
+        "x": -12,
+        "y": 0,
+        "z": 53
+      },
+      "max": {
+        "x": -11.75,
+        "y": 4,
+        "z": 60
+      }
+    },
+    {
+      "id": "ADM_BANO_E_A",
+      "min": {
+        "x": 1.25,
+        "y": 0,
+        "z": 53
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 55.3
+      }
+    },
+    {
+      "id": "ADM_BANO_E_B",
+      "min": {
+        "x": 1.25,
+        "y": 0,
+        "z": 56.7
+      },
+      "max": {
+        "x": 1.5,
+        "y": 4,
+        "z": 60
+      }
+    }
+  ],
+  "audioZones": [
+    {
+      "id": "AUDIO_ZONE_ED1_AULA1",
+      "name": "Edificio 1 - Aula 1",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED1_AULA1",
+        "min": {
+          "x": -49.75,
+          "y": 0,
+          "z": -5.75
+        },
+        "max": {
+          "x": -37.75,
+          "y": 4,
+          "z": 5.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED1",
+      "buildingName": "EDIFICIO 1",
+      "roomName": "Aula 1",
+      "kind": "CLASSROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_ED1_AULA2",
+      "name": "Edificio 1 - Aula 2",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED1_AULA2",
+        "min": {
+          "x": -49.75,
+          "y": 0,
+          "z": 8.25
+        },
+        "max": {
+          "x": -37.75,
+          "y": 4,
+          "z": 19.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED1",
+      "buildingName": "EDIFICIO 1",
+      "roomName": "Aula 2",
+      "kind": "CLASSROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_ED1_OFFICE",
+      "name": "Edificio 1 - Oficina",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED1_OFFICE",
+        "min": {
+          "x": -32.25,
+          "y": 0,
+          "z": -5.75
+        },
+        "max": {
+          "x": -20.25,
+          "y": 4,
+          "z": 5.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED1",
+      "buildingName": "EDIFICIO 1",
+      "roomName": "Oficina Adm.",
+      "kind": "OFFICE"
+    },
+    {
+      "id": "AUDIO_ZONE_ED1_BATH",
+      "name": "Edificio 1 - Baños",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED1_BATH",
+        "min": {
+          "x": -32.25,
+          "y": 0,
+          "z": 8.25
+        },
+        "max": {
+          "x": -20.25,
+          "y": 4,
+          "z": 17.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED1",
+      "buildingName": "EDIFICIO 1",
+      "roomName": "Baños",
+      "kind": "BATHROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_ED1_HALL",
+      "name": "Pasillo Edificio 1",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED1_HALL",
+        "min": {
+          "x": -37,
+          "y": 0,
+          "z": -9.5
+        },
+        "max": {
+          "x": -33,
+          "y": 4,
+          "z": 29.5
+        }
+      },
+      "priority": 20,
+      "buildingId": "ED1",
+      "buildingName": "EDIFICIO 1",
+      "roomName": "Pasillo",
+      "kind": "HALLWAY"
+    },
+    {
+      "id": "AUDIO_ZONE_CLASSROOM",
+      "name": "Aula",
+      "bounds": {
+        "id": "AUDIO_ZONE_CLASSROOM",
+        "min": {
+          "x": -11.75,
+          "y": 0,
+          "z": -5.75
+        },
+        "max": {
+          "x": -2.75,
+          "y": 4,
+          "z": 7.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED2",
+      "buildingName": "EDIFICIO 2",
+      "roomName": "Aula",
+      "kind": "CLASSROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_OFFICE",
+      "name": "Oficina",
+      "bounds": {
+        "id": "AUDIO_ZONE_OFFICE",
+        "min": {
+          "x": 2.75,
+          "y": 0,
+          "z": -5.75
+        },
+        "max": {
+          "x": 11.75,
+          "y": 4,
+          "z": 7.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED2",
+      "buildingName": "EDIFICIO 2",
+      "roomName": "Oficina",
+      "kind": "OFFICE"
+    },
+    {
+      "id": "AUDIO_ZONE_BATHROOM",
+      "name": "Baño",
+      "bounds": {
+        "id": "AUDIO_ZONE_BATHROOM",
+        "min": {
+          "x": -11.75,
+          "y": 0,
+          "z": 12.25
+        },
+        "max": {
+          "x": -2.75,
+          "y": 4,
+          "z": 21.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED2",
+      "buildingName": "EDIFICIO 2",
+      "roomName": "Baños",
+      "kind": "BATHROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_INFIRMARY",
+      "name": "Enfermería Edificio 2",
+      "bounds": {
+        "id": "AUDIO_ZONE_INFIRMARY",
+        "min": {
+          "x": 2.75,
+          "y": 0,
+          "z": 12.25
+        },
+        "max": {
+          "x": 11.75,
+          "y": 4,
+          "z": 23.75
+        }
+      },
+      "priority": 40,
+      "buildingId": "ED2",
+      "buildingName": "EDIFICIO 2",
+      "roomName": "Enfermería",
+      "kind": "INFIRMARY"
+    },
+    {
+      "id": "AUDIO_ZONE_HALLWAY",
+      "name": "Pasillo Edificio 2",
+      "bounds": {
+        "id": "AUDIO_ZONE_HALLWAY",
+        "min": {
+          "x": -2,
+          "y": 0,
+          "z": -9.5
+        },
+        "max": {
+          "x": 2,
+          "y": 4,
+          "z": 29.5
+        }
+      },
+      "priority": 20,
+      "buildingId": "ED2",
+      "buildingName": "EDIFICIO 2",
+      "roomName": "Pasillo",
+      "kind": "HALLWAY"
+    },
+    {
+      "id": "AUDIO_ZONE_ED3_LAB1",
+      "name": "Edificio 3 - Laboratorio 1",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED3_LAB1",
+        "min": {
+          "x": 20.25,
+          "y": 0,
+          "z": -5.75
+        },
+        "max": {
+          "x": 33.25,
+          "y": 4,
+          "z": 7.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED3",
+      "buildingName": "EDIFICIO 3",
+      "roomName": "Laboratorio 1",
+      "kind": "LAB"
+    },
+    {
+      "id": "AUDIO_ZONE_ED3_LAB2",
+      "name": "Edificio 3 - Laboratorio 2",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED3_LAB2",
+        "min": {
+          "x": 20.25,
+          "y": 0,
+          "z": 10.25
+        },
+        "max": {
+          "x": 33.25,
+          "y": 4,
+          "z": 23.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED3",
+      "buildingName": "EDIFICIO 3",
+      "roomName": "Laboratorio 2",
+      "kind": "LAB"
+    },
+    {
+      "id": "AUDIO_ZONE_ED3_AULA1",
+      "name": "Edificio 3 - Aula 3",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED3_AULA1",
+        "min": {
+          "x": 38.75,
+          "y": 0,
+          "z": -5.75
+        },
+        "max": {
+          "x": 51.75,
+          "y": 4,
+          "z": 7.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED3",
+      "buildingName": "EDIFICIO 3",
+      "roomName": "Aula 3",
+      "kind": "CLASSROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_ED3_BATH",
+      "name": "Edificio 3 - Baños",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED3_BATH",
+        "min": {
+          "x": 38.75,
+          "y": 0,
+          "z": 10.25
+        },
+        "max": {
+          "x": 51.75,
+          "y": 4,
+          "z": 19.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ED3",
+      "buildingName": "EDIFICIO 3",
+      "roomName": "Baños",
+      "kind": "BATHROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_ED3_HALL",
+      "name": "Pasillo Edificio 3",
+      "bounds": {
+        "id": "AUDIO_ZONE_ED3_HALL",
+        "min": {
+          "x": 34,
+          "y": 0,
+          "z": -9.5
+        },
+        "max": {
+          "x": 38,
+          "y": 4,
+          "z": 29.5
+        }
+      },
+      "priority": 20,
+      "buildingId": "ED3",
+      "buildingName": "EDIFICIO 3",
+      "roomName": "Pasillo",
+      "kind": "HALLWAY"
+    },
+    {
+      "id": "AUDIO_ZONE_ADM_BIB",
+      "name": "Biblioteca",
+      "bounds": {
+        "id": "AUDIO_ZONE_ADM_BIB",
+        "min": {
+          "x": -11.75,
+          "y": 0,
+          "z": 40.25
+        },
+        "max": {
+          "x": 1.25,
+          "y": 4,
+          "z": 51.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ADM",
+      "buildingName": "ADMIN / BIBLIOTECA",
+      "roomName": "Biblioteca",
+      "kind": "LIBRARY"
+    },
+    {
+      "id": "AUDIO_ZONE_ADM_OFFICE",
+      "name": "Administración",
+      "bounds": {
+        "id": "AUDIO_ZONE_ADM_OFFICE",
+        "min": {
+          "x": 6.75,
+          "y": 0,
+          "z": 40.25
+        },
+        "max": {
+          "x": 19.75,
+          "y": 4,
+          "z": 51.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ADM",
+      "buildingName": "ADMIN / BIBLIOTECA",
+      "roomName": "Administración",
+      "kind": "OFFICE"
+    },
+    {
+      "id": "AUDIO_ZONE_ADM_BATH",
+      "name": "Baños Admin",
+      "bounds": {
+        "id": "AUDIO_ZONE_ADM_BATH",
+        "min": {
+          "x": -11.75,
+          "y": 0,
+          "z": 53.25
+        },
+        "max": {
+          "x": 1.25,
+          "y": 4,
+          "z": 59.75
+        }
+      },
+      "priority": 30,
+      "buildingId": "ADM",
+      "buildingName": "ADMIN / BIBLIOTECA",
+      "roomName": "Baños",
+      "kind": "BATHROOM"
+    },
+    {
+      "id": "AUDIO_ZONE_ADM_HALL",
+      "name": "Pasillo Admin",
+      "bounds": {
+        "id": "AUDIO_ZONE_ADM_HALL",
+        "min": {
+          "x": 2,
+          "y": 0,
+          "z": 40.5
+        },
+        "max": {
+          "x": 6,
+          "y": 4,
+          "z": 59.5
+        }
+      },
+      "priority": 20,
+      "buildingId": "ADM",
+      "buildingName": "ADMIN / BIBLIOTECA",
+      "roomName": "Pasillo",
+      "kind": "HALLWAY"
+    },
+    {
+      "id": "AUDIO_ZONE_EXTERIOR",
+      "name": "Plazoleta / Exterior",
+      "bounds": {
+        "id": "AUDIO_ZONE_EXTERIOR",
+        "min": {
+          "x": -60,
+          "y": -1,
+          "z": -55
+        },
+        "max": {
+          "x": 60,
+          "y": 8,
+          "z": 70
+        }
+      },
+      "priority": 10,
+      "buildingId": "EXTERIOR",
+      "buildingName": "Plazoleta Central",
+      "roomName": "Exterior",
+      "kind": "EXTERIOR"
+    }
+  ],
+  "buildings": [
+    {
+      "id": "ED1",
+      "name": "EDIFICIO 1",
+      "minX": -50,
+      "minZ": -10,
+      "maxX": -20,
+      "maxZ": 30,
+      "entrance": {
+        "side": "N",
+        "centerX": -35,
+        "width": 4
+      },
+      "hallway": {
+        "minX": -37,
+        "minZ": -9.5,
+        "maxX": -33,
+        "maxZ": 29.5
+      },
+      "rooms": [
+        {
+          "id": "ED1_AULA1",
+          "name": "Aula 1",
+          "label": "AULA 1",
+          "kind": "CLASSROOM",
+          "minX": -50,
+          "minZ": -6,
+          "maxX": -37.5,
+          "maxZ": 6
+        },
+        {
+          "id": "ED1_AULA2",
+          "name": "Aula 2",
+          "label": "AULA 2",
+          "kind": "CLASSROOM",
+          "minX": -50,
+          "minZ": 8,
+          "maxX": -37.5,
+          "maxZ": 20
+        },
+        {
+          "id": "ED1_OFICINA",
+          "name": "Oficina Adm.",
+          "label": "OFICINA",
+          "kind": "OFFICE",
+          "minX": -32.5,
+          "minZ": -6,
+          "maxX": -20,
+          "maxZ": 6
+        },
+        {
+          "id": "ED1_BANO",
+          "name": "Baños",
+          "label": "Baños",
+          "kind": "BATHROOM",
+          "minX": -32.5,
+          "minZ": 8,
+          "maxX": -20,
+          "maxZ": 18
+        }
+      ]
+    },
+    {
+      "id": "ED2",
+      "name": "EDIFICIO 2",
+      "minX": -12,
+      "minZ": -10,
+      "maxX": 12,
+      "maxZ": 30,
+      "entrance": {
+        "side": "N",
+        "centerX": 0,
+        "width": 4
+      },
+      "hallway": {
+        "minX": -2,
+        "minZ": -9.5,
+        "maxX": 2,
+        "maxZ": 29.5
+      },
+      "rooms": [
+        {
+          "id": "ED2_AULA",
+          "name": "Aula",
+          "label": "AULA",
+          "kind": "CLASSROOM",
+          "minX": -12,
+          "minZ": -6,
+          "maxX": -2.5,
+          "maxZ": 8
+        },
+        {
+          "id": "ED2_OFFICE",
+          "name": "Oficina",
+          "label": "OFICINA",
+          "kind": "OFFICE",
+          "minX": 2.5,
+          "minZ": -6,
+          "maxX": 12,
+          "maxZ": 8
+        },
+        {
+          "id": "ED2_BATH",
+          "name": "Baños",
+          "label": "Baños",
+          "kind": "BATHROOM",
+          "minX": -12,
+          "minZ": 12,
+          "maxX": -2.5,
+          "maxZ": 22
+        },
+        {
+          "id": "ED2_INFIRMARY",
+          "name": "Enfermería",
+          "label": "ENFERMERÍA",
+          "kind": "INFIRMARY",
+          "minX": 2.5,
+          "minZ": 12,
+          "maxX": 12,
+          "maxZ": 24
+        }
+      ]
+    },
+    {
+      "id": "ED3",
+      "name": "EDIFICIO 3",
+      "minX": 20,
+      "minZ": -10,
+      "maxX": 52,
+      "maxZ": 30,
+      "entrance": {
+        "side": "N",
+        "centerX": 36,
+        "width": 4
+      },
+      "hallway": {
+        "minX": 34,
+        "minZ": -9.5,
+        "maxX": 38,
+        "maxZ": 29.5
+      },
+      "rooms": [
+        {
+          "id": "ED3_LAB1",
+          "name": "Laboratorio 1",
+          "label": "LAB 1",
+          "kind": "LAB",
+          "minX": 20,
+          "minZ": -6,
+          "maxX": 33.5,
+          "maxZ": 8
+        },
+        {
+          "id": "ED3_LAB2",
+          "name": "Laboratorio 2",
+          "label": "LAB 2",
+          "kind": "LAB",
+          "minX": 20,
+          "minZ": 10,
+          "maxX": 33.5,
+          "maxZ": 24
+        },
+        {
+          "id": "ED3_AULA1",
+          "name": "Aula 3",
+          "label": "AULA 3",
+          "kind": "CLASSROOM",
+          "minX": 38.5,
+          "minZ": -6,
+          "maxX": 52,
+          "maxZ": 8
+        },
+        {
+          "id": "ED3_BANO",
+          "name": "Baños",
+          "label": "Baños",
+          "kind": "BATHROOM",
+          "minX": 38.5,
+          "minZ": 10,
+          "maxX": 52,
+          "maxZ": 20
+        }
+      ]
+    },
+    {
+      "id": "ADM",
+      "name": "ADMIN / BIBLIOTECA",
+      "minX": -12,
+      "minZ": 40,
+      "maxX": 20,
+      "maxZ": 60,
+      "entrance": {
+        "side": "N",
+        "centerX": 4,
+        "width": 4
+      },
+      "hallway": {
+        "minX": 2,
+        "minZ": 40.5,
+        "maxX": 6,
+        "maxZ": 59.5
+      },
+      "rooms": [
+        {
+          "id": "ADM_BIB",
+          "name": "Biblioteca",
+          "label": "BIBLIOTECA",
+          "kind": "LIBRARY",
+          "minX": -12,
+          "minZ": 40,
+          "maxX": 1.5,
+          "maxZ": 52
+        },
+        {
+          "id": "ADM_OFICINA",
+          "name": "Administración",
+          "label": "ADMIN",
+          "kind": "OFFICE",
+          "minX": 6.5,
+          "minZ": 40,
+          "maxX": 20,
+          "maxZ": 52
+        },
+        {
+          "id": "ADM_BANO",
+          "name": "Baños",
+          "label": "Baños",
+          "kind": "BATHROOM",
+          "minX": -12,
+          "minZ": 53,
+          "maxX": 1.5,
+          "maxZ": 60
+        }
+      ]
+    }
+  ],
+  "labels": [
+    {
+      "text": "AULA 1",
+      "x": -43.75,
+      "y": 2.6,
+      "z": -5.65,
+      "buildingId": "ED1",
+      "roomId": "ED1_AULA1"
+    },
+    {
+      "text": "AULA 2",
+      "x": -43.75,
+      "y": 2.6,
+      "z": 8.35,
+      "buildingId": "ED1",
+      "roomId": "ED1_AULA2"
+    },
+    {
+      "text": "OFICINA",
+      "x": -26.25,
+      "y": 2.6,
+      "z": -5.65,
+      "buildingId": "ED1",
+      "roomId": "ED1_OFICINA"
+    },
+    {
+      "text": "Baños",
+      "x": -26.25,
+      "y": 2.6,
+      "z": 8.35,
+      "buildingId": "ED1",
+      "roomId": "ED1_BANO"
+    },
+    {
+      "text": "EDIFICIO 1",
+      "x": -35,
+      "y": 3.2,
+      "z": -10.4,
+      "buildingId": "ED1",
+      "roomId": null
+    },
+    {
+      "text": "AULA",
+      "x": -7.25,
+      "y": 2.6,
+      "z": -5.65,
+      "buildingId": "ED2",
+      "roomId": "ED2_AULA"
+    },
+    {
+      "text": "OFICINA",
+      "x": 7.25,
+      "y": 2.6,
+      "z": -5.65,
+      "buildingId": "ED2",
+      "roomId": "ED2_OFFICE"
+    },
+    {
+      "text": "Baños",
+      "x": -7.25,
+      "y": 2.6,
+      "z": 12.35,
+      "buildingId": "ED2",
+      "roomId": "ED2_BATH"
+    },
+    {
+      "text": "ENFERMERÍA",
+      "x": 7.25,
+      "y": 2.6,
+      "z": 12.35,
+      "buildingId": "ED2",
+      "roomId": "ED2_INFIRMARY"
+    },
+    {
+      "text": "EDIFICIO 2",
+      "x": 0,
+      "y": 3.2,
+      "z": -10.4,
+      "buildingId": "ED2",
+      "roomId": null
+    },
+    {
+      "text": "LAB 1",
+      "x": 26.75,
+      "y": 2.6,
+      "z": -5.65,
+      "buildingId": "ED3",
+      "roomId": "ED3_LAB1"
+    },
+    {
+      "text": "LAB 2",
+      "x": 26.75,
+      "y": 2.6,
+      "z": 10.35,
+      "buildingId": "ED3",
+      "roomId": "ED3_LAB2"
+    },
+    {
+      "text": "AULA 3",
+      "x": 45.25,
+      "y": 2.6,
+      "z": -5.65,
+      "buildingId": "ED3",
+      "roomId": "ED3_AULA1"
+    },
+    {
+      "text": "Baños",
+      "x": 45.25,
+      "y": 2.6,
+      "z": 10.35,
+      "buildingId": "ED3",
+      "roomId": "ED3_BANO"
+    },
+    {
+      "text": "EDIFICIO 3",
+      "x": 36,
+      "y": 3.2,
+      "z": -10.4,
+      "buildingId": "ED3",
+      "roomId": null
+    },
+    {
+      "text": "BIBLIOTECA",
+      "x": -5.25,
+      "y": 2.6,
+      "z": 40.35,
+      "buildingId": "ADM",
+      "roomId": "ADM_BIB"
+    },
+    {
+      "text": "ADMIN",
+      "x": 13.25,
+      "y": 2.6,
+      "z": 40.35,
+      "buildingId": "ADM",
+      "roomId": "ADM_OFICINA"
+    },
+    {
+      "text": "Baños",
+      "x": -5.25,
+      "y": 2.6,
+      "z": 53.35,
+      "buildingId": "ADM",
+      "roomId": "ADM_BANO"
+    },
+    {
+      "text": "ADMIN / BIBLIOTECA",
+      "x": 4,
+      "y": 3.2,
+      "z": 39.6,
+      "buildingId": "ADM",
+      "roomId": null
+    }
+  ],
+  "rawSummary": {
+    "generatedAt": "2026-12-15T03:01:42.941Z",
+    "scale": "1_unit_=_1_meter",
+    "sources": {
+      "duxmap": {
+        "ok": true,
+        "buildingsFound": 26,
+        "areasFound": 15,
+        "errors": []
+      },
+      "osm": {
+        "ok": false,
+        "buildingsFound": 0,
+        "errors": [
+          {
+            "stage": "overpass",
+            "message": "Error: timeout 15000ms"
+          }
+        ]
+      }
+    },
+    "notes": [
+      "Layout unificado para gameplay (low-poly). Huella/posiciones aproximadas ITLA La Caleta.",
+      "Edificio 2 incluye Enfermería (ZONE_INFIRMARY_ED2) obligatoria.",
+      "Incluye Edificio 1,2,3, áreas administrativas y plazoleta."
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+# pnpm >= 10 bloquea scripts de instalación de dependencias por seguridad.
+# Paquetes autorizados a ejecutar sus scripts de build durante `pnpm install`.
+allowBuilds:
+  "@firebase/util": true
+  esbuild: true
+  msgpackr-extract: true
+  protobufjs: true

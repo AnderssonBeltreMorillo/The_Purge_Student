@@ -1,0 +1,21 @@
+{
+  "name": "the-purge-student-itla",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Purge Student ITLA - monorepo (shared, server Colyseus, client React 3D)",
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev:server": "pnpm --filter @purge/server dev",
+    "dev:client": "pnpm --filter @purge/client dev",
+    "build": "pnpm --filter @purge/shared build && pnpm --filter @purge/server build && pnpm --filter @purge/client build",
+    "build:shared": "pnpm --filter @purge/shared build",
+    "build:server": "pnpm --filter @purge/shared build && pnpm --filter @purge/server build",
+    "build:client": "pnpm --filter @purge/shared build && pnpm --filter @purge/client build",
+    "typecheck": "pnpm --filter @purge/shared build && pnpm -r typecheck",
+    "test": "pnpm -r --if-present test"
+  }
+}

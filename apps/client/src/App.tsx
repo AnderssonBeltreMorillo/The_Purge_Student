@@ -1,8 +1,10 @@
 import { Canvas } from "@react-three/fiber";
 import { Suspense, useEffect, useState } from "react";
+import { ACESFilmicToneMapping } from "three";
 import { BusLobbyScene } from "./components/3d/BusLobbyScene";
 import { CampusScene } from "./components/3d/CampusScene";
 import { CharacterController } from "./components/3d/CharacterController";
+import { SceneEnvironment } from "./components/3d/SceneEnvironment";
 import { Hud } from "./components/Hud";
 import { useGameStore } from "./store/useGameStore";
 import { audioZoneManager, resolveAudioScene } from "./audio/AudioZoneManager";
@@ -12,11 +14,17 @@ function SceneRouter(): React.JSX.Element {
   const isBus = phase === "LOBBY_BUS" || phase === "BUS_TRANSIT";
 
   if (isBus) {
-    return <BusLobbyScene />;
+    return (
+      <>
+        <SceneEnvironment mode="bus" />
+        <BusLobbyScene />
+      </>
+    );
   }
 
   return (
     <>
+      <SceneEnvironment mode="campus" />
       <CampusScene />
       <CharacterController />
     </>
@@ -202,10 +210,9 @@ export default function App(): React.JSX.Element {
           key={isBus ? "bus" : "campus"}
           shadows
           camera={{ position: isBus ? [0.2, 2.2, 7.8] : [0, 6, 10], fov: 55 }}
-          dpr={[1, 2]}
+          dpr={[1, 1.5]}
+          gl={{ antialias: true, toneMapping: ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
         >
-          <color attach="background" args={isBus ? ["#1a2332"] : ["#87b5d8"]} />
-          <fog attach="fog" args={[isBus ? "#1a2332" : "#87b5d8", 12, isBus ? 45 : 60]} />
           <Suspense fallback={null}>
             <SceneRouter />
           </Suspense>

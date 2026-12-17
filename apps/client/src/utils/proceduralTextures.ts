@@ -62,7 +62,7 @@ function makeCanvas(size: number): { canvas: HTMLCanvasElement; ctx: CanvasRende
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("2D canvas context unavailable");
   return { canvas, ctx };
 }

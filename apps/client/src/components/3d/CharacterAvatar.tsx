@@ -3,6 +3,11 @@ import { CanvasTexture, SRGBColorSpace } from "three";
 import { BODY_TYPE_OPTIONS, OUTFIT_OPTIONS } from "@purge/shared";
 import { CharacterModelGltf, type CharacterAnimState } from "./CharacterModelGltf";
 
+/** The bus seat cushion sits at y=0.38 and its backrest reaches ~1.14, so lift the GLB slightly. */
+const GLB_SEATED_Y_OFFSET = 0.1;
+/** Backpack hugs the torso back (model is flipped internally to face the avatar forward axis). */
+const GLB_BACKPACK_POSITION: [number, number, number] = [0, 1.05, -0.17];
+
 export interface CharacterAvatarProps {
   readonly name: string;
   readonly isLocal?: boolean;
@@ -262,19 +267,23 @@ export function CharacterAvatar(props: CharacterAvatarProps): React.JSX.Element 
       {showGlb ? (
         <AvatarErrorBoundary fallback={fallback}>
           <Suspense fallback={fallback}>
-            <group rotation={pose === "dead" ? [0, 0, 0] : [0, 0, 0]}>
+            <group position={pose === "seated" ? [0, GLB_SEATED_Y_OFFSET, 0] : [0, 0, 0]}>
               <CharacterModelGltf anim={anim} accentColor={outfit.primary} />
+              {/* Backpack attached to the model back, not floating beside the body. */}
+              {pose !== "dead" && props.hasBackpack && (
+                <group position={GLB_BACKPACK_POSITION}>
+                  <mesh castShadow receiveShadow>
+                    <boxGeometry args={[0.3, 0.38, 0.14]} />
+                    <meshStandardMaterial color="#7c3f1d" roughness={0.8} />
+                  </mesh>
+                  <mesh position={[0, 0.06, 0.08]} castShadow>
+                    <boxGeometry args={[0.22, 0.16, 0.04]} />
+                    <meshStandardMaterial color="#9a5b2e" roughness={0.8} />
+                  </mesh>
+                </group>
+              )}
+              {pose !== "dead" && props.handItemId ? <HeldItem itemId={props.handItemId} /> : null}
             </group>
-            {/* Keep held item/backpack visible even in GLB mode (simple attachment) */}
-            {pose !== "dead" && props.hasBackpack && (
-              <group position={[0, 1.0, 0.18]}>
-                <mesh castShadow>
-                  <boxGeometry args={[0.28, 0.34, 0.14]} />
-                  <meshStandardMaterial color="#7c3f1d" />
-                </mesh>
-              </group>
-            )}
-            {pose !== "dead" && props.handItemId ? <HeldItem itemId={props.handItemId} /> : null}
           </Suspense>
         </AvatarErrorBoundary>
       ) : (

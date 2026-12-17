@@ -8,6 +8,7 @@ import {
   LoopRepeat,
   Mesh,
   Object3D,
+  SkinnedMesh,
   Vector3,
 } from "three";
 import { SkeletonUtils } from "three-stdlib";
@@ -20,10 +21,21 @@ interface Props {
   readonly accentColor: string;
 }
 
-const TARGET_HEIGHT = 1.75;
-const MODEL_URL = "/models/character.glb";
+interface ModelDebugInfo {
+  readonly rawSizeY: number;
+  readonly appliedScale: number;
+  readonly finalHeight: number;
+  readonly clips: string[];
+}
 
-let didLogClips = false;
+const TARGET_HEIGHT = 1.75;
+const MIN_FINAL_HEIGHT = 1.4;
+const MAX_FINAL_HEIGHT = 2.2;
+const MODEL_URL = "/models/character.glb";
+/** Mixamo/Soldier exports face -Z; flip the internal container once so it faces the avatar forward axis. */
+const INTERNAL_FACING_Y = Math.PI;
+
+let didLogModelInfo = false;
 
 function normalizeName(name: string): string {
   return name.trim().toLowerCase();
@@ -37,9 +49,15 @@ function findClipName(names: string[], patterns: RegExp[], fallback?: string): s
   return fallback;
 }
 
-function isSkinnedMeshLike(obj: Object3D): obj is Object3D & { isSkinnedMesh?: boolean; isMesh?: boolean } {
-  const maybe = obj as { isSkinnedMesh?: boolean; isMesh?: boolean };
-  return maybe.isSkinnedMesh === true || maybe.isMesh === true;
+/** Mixamo GLBs are authored in cm with a 0.01 root scale. Detect it instead of scaling twice. */
+function hasBakedCentimeterScale(root: Object3D): boolean {
+  let found = false;
+  root.traverse((obj) => {
+    if (obj === root) return;
+    const s = obj.scale;
+    if (Math.abs(s.x - 0.01) < 0.005 && Math.abs(s.y - 0.01) < 0.005) found = true;
+  });
+  return found;
 }
 
 export function CharacterModelGltf({ anim, accentColor }: Props): React.JSX.Element {
@@ -50,83 +68,114 @@ export function CharacterModelGltf({ anim, accentColor }: Props): React.JSX.Elem
 
   const clonedScene = useMemo(() => {
     const cloned = SkeletonUtils.clone(gltf.scene) as Group;
+    // Soldier/Mixamo models are exported facing -Z. Flip the internal container, not the player group.
+    cloned.rotation.y += INTERNAL_FACING_Y;
 
-    // Enable shadows on all meshes.
+    const skinnedMeshes: SkinnedMesh[] = [];
+
+    // Visibility fix: skinned meshes are culled/forgotten when their bind-pose bounds are stale.
     cloned.traverse((obj) => {
-      if ((obj as Mesh).isMesh || (obj as { isSkinnedMesh?: boolean }).isSkinnedMesh) {
-        const mesh = obj as Mesh;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        // Clone materials so per-instance tinting does not leak.
-        if (mesh.material) {
-          if (Array.isArray(mesh.material)) {
-            mesh.material = mesh.material.map((m) => {
-              const c = m.clone();
-              return c;
-            });
-          } else {
-            mesh.material = mesh.material.clone();
-          }
-        }
+      const mesh = obj as Mesh & { isSkinnedMesh?: boolean };
+      if (!mesh.isMesh && !mesh.isSkinnedMesh) return;
+
+      mesh.frustumCulled = false;
+      mesh.visible = true;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+
+      if (mesh.isSkinnedMesh) skinnedMeshes.push(mesh as SkinnedMesh);
+
+      // Per-instance materials so accent tinting never leaks between players.
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) => m.clone());
+      } else if (mesh.material) {
+        mesh.material = mesh.material.clone();
       }
     });
 
-    // Normalize scale/feet so model sits on y=0 and matches target height.
-    const box = new Box3().setFromObject(cloned);
-    const size = new Vector3();
-    const center = new Vector3();
-    box.getSize(size);
-    box.getCenter(center);
+    // Skeleton-aware bounding box: matrices first, then bones, then skinned bounds.
+    cloned.updateMatrixWorld(true);
+    for (const skinned of skinnedMeshes) {
+      skinned.skeleton.update();
+      skinned.computeBoundingBox();
+    }
+    cloned.updateMatrixWorld(true);
 
-    const height = size.y > 0.0001 ? size.y : 1;
-    const uniform = TARGET_HEIGHT / height;
-    cloned.scale.setScalar(uniform);
+    let box = new Box3().setFromObject(cloned, true);
+    let size = box.getSize(new Vector3());
+    const rawSizeY = size.y;
+    const initialRootScale = cloned.scale.x || 1;
 
-    // Recompute after scale.
-    const box2 = new Box3().setFromObject(cloned);
-    const minY = box2.min.y;
-    cloned.position.y -= minY;
-    // Center horizontally on origin (helps mixed-origin models).
-    const center2 = new Vector3();
-    box2.getCenter(center2);
-    cloned.position.x -= center2.x;
-    cloned.position.z -= center2.z;
+    let scaleFactor = 1;
+    if (rawSizeY >= 0.2 && rawSizeY <= 5) {
+      // Normal case (already meter-scaled by the glTF root node).
+      scaleFactor = TARGET_HEIGHT / rawSizeY;
+    } else if (rawSizeY > 20) {
+      // Bind-pose centimeters: a 0.01 node may already be applied at render time.
+      const effectiveHeight = hasBakedCentimeterScale(cloned) ? rawSizeY * 0.01 : rawSizeY;
+      scaleFactor = TARGET_HEIGHT / effectiveHeight;
+    }
+    // Degenerate sizes keep their original scale and are fixed by the safety pass below.
+
+    cloned.scale.multiplyScalar(scaleFactor);
+    cloned.updateMatrixWorld(true);
+    box = new Box3().setFromObject(cloned, true);
+    size = box.getSize(new Vector3());
+
+    // Final guard: never leave an invisible (<1.4) or giant (>2.2) character.
+    if (size.y > 0.0001 && (size.y < MIN_FINAL_HEIGHT || size.y > MAX_FINAL_HEIGHT)) {
+      cloned.scale.multiplyScalar(TARGET_HEIGHT / size.y);
+      cloned.updateMatrixWorld(true);
+      box = new Box3().setFromObject(cloned, true);
+      size = box.getSize(new Vector3());
+    }
+
+    // Center on X/Z and put feet exactly on y = 0.
+    const center = box.getCenter(new Vector3());
+    cloned.position.x -= center.x;
+    cloned.position.z -= center.z;
+    cloned.position.y -= box.min.y;
+    cloned.updateMatrixWorld(true);
+
+    const clipNames = gltf.animations.map((c) => c.name);
+    if (!didLogModelInfo) {
+      didLogModelInfo = true;
+      const info: ModelDebugInfo = {
+        rawSizeY,
+        appliedScale: cloned.scale.x / initialRootScale,
+        finalHeight: size.y,
+        clips: clipNames,
+      };
+      console.info("[CharacterModelGltf] character.glb loaded:", info);
+    }
 
     return cloned;
-  }, [gltf.scene]);
+  }, [gltf.scene, gltf.animations]);
 
-  // Apply a safe accent: tint plain (non-textured) materials that look like clothing, else keep textures.
+  // Safe accent: tint only plain (non-textured) clothing materials; keep base textures intact.
   useEffect(() => {
     clonedScene.traverse((obj) => {
-      if (!isSkinnedMeshLike(obj)) return;
-      const mesh = obj as Mesh;
+      const mesh = obj as Mesh & { isSkinnedMesh?: boolean };
+      if (!mesh.isMesh && !mesh.isSkinnedMesh) return;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const mat of materials) {
         if (!mat) continue;
-        const m = mat as unknown as { map?: unknown; color?: Color; name?: string; emissive?: Color };
+        const m = mat as unknown as { map?: unknown; color?: Color; name?: string };
         const name = (m.name ?? mesh.name ?? "").toLowerCase();
         const hasMap = Boolean(m.map);
-        const clothingHint = /(shirt|top|body|torso|cloth|jacket|hood|outfit|uniform|pants|short)/.test(name);
+        const clothingHint = /(shirt|top|body|torso|cloth|jacket|hood|outfit|uniform|pants|short|vanguard)/.test(name);
         if (m.color && !hasMap && clothingHint) {
-          // Safe to tint plain material.
           m.color.set(accentColor);
         } else if (m.color && !hasMap && (name === "" || name === "material")) {
-          // Some exports have generic names; apply a gentle tint.
           const base = m.color.clone();
-          const tint = new Color(accentColor);
-          m.color.copy(base.lerp(tint, 0.35));
+          m.color.copy(base.lerp(new Color(accentColor), 0.35));
         }
-        // Textured materials: leave intact (no tint) to avoid breaking base texture.
       }
     });
   }, [clonedScene, accentColor]);
 
   const resolved = useMemo(() => {
     const all = names.length > 0 ? names : clips.map((c) => c.name);
-    if (import.meta.env.DEV && !didLogClips) {
-      didLogClips = true;
-      console.info("[CharacterModelGltf] clips detectados:", all);
-    }
     const idle = findClipName(all, [/idle/, /stand/, /breath/], all[0]);
     const run = findClipName(all, [/run/, /sprint/, /walk/, /move/], idle);
     const sit = findClipName(all, [/sit/, /chair/, /seat/], idle);
@@ -146,9 +195,7 @@ export function CharacterModelGltf({ anim, accentColor }: Props): React.JSX.Elem
     const prevName = activeActionName.current;
     const prev = prevName ? actions[prevName] : undefined;
 
-    if (prev && prev !== next) {
-      prev.fadeOut(0.15);
-    }
+    if (prev && prev !== next) prev.fadeOut(0.15);
 
     next.reset();
     next.fadeIn(0.15);
@@ -161,21 +208,16 @@ export function CharacterModelGltf({ anim, accentColor }: Props): React.JSX.Elem
     }
     next.play();
     activeActionName.current = wanted;
-
-    return () => {
-      // don't stop abruptly on re-render; fade handled by next transition
-    };
   }, [actions, anim, resolved]);
 
   return (
     <group ref={group} dispose={null}>
       <primitive object={clonedScene} />
-      {/* Safe visible accent band (always visible, does not break textures) */}
-      <mesh position={[0, 1.05, 0]} castShadow receiveShadow>
-        <torusGeometry args={[0.23, 0.035, 10, 28]} />
+      {/* Horizontal team band around the torso (never a detached floating cube). */}
+      <mesh position={[0, 1.12, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
+        <torusGeometry args={[0.19, 0.025, 8, 24]} />
         <meshStandardMaterial color={accentColor} roughness={0.5} metalness={0.15} />
       </mesh>
     </group>
   );
 }
-

@@ -83,7 +83,7 @@ function RemoteAvatar({ player, hitFlash }: { player: PlayerSnapshot; hitFlash: 
   return (
     <group ref={group} position={[player.x, player.y, player.z]} rotation={[0, player.rotY, 0]}>
       {flash && <mesh position={[0, 1.0, 0]}><sphereGeometry args={[0.7, 10, 10]} /><meshBasicMaterial color="#ff6666" transparent opacity={0.35} /></mesh>}
-      <CharacterAvatar name={player.displayName} isLocal={false} outfitId={player.outfitId} bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor} beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId} pose="standing" />
+      <CharacterAvatar name={player.displayName} isLocal={false} outfitId={player.outfitId} bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor} beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId} pose="standing" locomotion="idle" />
       <HpBar3D hp={player.hp} maxHp={player.maxHp} />
     </group>
   );
@@ -107,6 +107,8 @@ export function CharacterController(): React.JSX.Element {
   const prevHpRef = useRef<Record<string, number>>({});
   const [hitFlashes, setHitFlashes] = useState<Record<string, number>>({});
   const [swinging, setSwinging] = useState(false);
+  const [localLocomotion, setLocalLocomotion] = useState<"idle" | "walk" | "run">("idle");
+  const localLocomotionRef = useRef<"idle" | "walk" | "run">("idle");
 
   const localPlayer = players.find((p) => p.sessionId === sessionId) ?? null;
   const canMove = (phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE") && (localPlayer?.isAlive ?? false);
@@ -187,6 +189,9 @@ export function CharacterController(): React.JSX.Element {
       sprint: Boolean(k["ShiftLeft"] || k["ShiftRight"]),
       jump: Boolean(k["Space"]),
     };
+    const moving = Math.abs(input.moveX) > 0.01 || Math.abs(input.moveZ) > 0.01;
+    const nextLocomotion: "idle" | "walk" | "run" = !moving ? "idle" : (input.sprint ? "run" : "walk");
+    if (nextLocomotion !== localLocomotionRef.current) { localLocomotionRef.current = nextLocomotion; setLocalLocomotion(nextLocomotion); }
 
     accumulator.current += delta;
     const step = MOVEMENT_TICK_MS / 1000;
@@ -218,7 +223,7 @@ export function CharacterController(): React.JSX.Element {
           return (
             <group key={p.sessionId} ref={localGroup} position={[p.x, p.y, p.z]} rotation={[0, p.rotY, 0]}>
               {swinging && <mesh position={[0.45, 1.0, -0.45]} rotation={[0.5, 0, 0]}><boxGeometry args={[0.12, 0.6, 0.12]} /><meshStandardMaterial color="#fde68a" emissive="#f59e0b" emissiveIntensity={0.8} /></mesh>}
-              <CharacterAvatar name={p.displayName} isLocal outfitId={p.outfitId} bodyType={p.bodyType} hairstyleId={p.hairstyleId} skinColor={p.skinColor} beardId={p.beardId} hasBackpack={p.hasBackpack} handItemId={p.handItemId} pose="standing" />
+              <CharacterAvatar name={p.displayName} isLocal outfitId={p.outfitId} bodyType={p.bodyType} hairstyleId={p.hairstyleId} skinColor={p.skinColor} beardId={p.beardId} hasBackpack={p.hasBackpack} handItemId={p.handItemId} pose="standing" locomotion={localLocomotion} isAttacking={swinging} />
             </group>
           );
         }

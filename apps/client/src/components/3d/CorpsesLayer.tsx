@@ -7,7 +7,7 @@ export function CorpsesLayer(): React.JSX.Element {
   return (
     <group name="CORPSES_LAYER">
       {corpses.map((c) => (
-        <group key={c.id} position={[c.x, 0.15, c.z]} rotation={[Math.PI / 2, 0, c.rotY]} >
+        <group key={c.id} position={[c.x, 0, c.z]} rotation={[0, c.rotY, 0]}>
           <CharacterAvatar
             name={c.displayName}
             isLocal={false}
@@ -18,7 +18,7 @@ export function CorpsesLayer(): React.JSX.Element {
             beardId={c.beardId}
             hasBackpack={false}
             handItemId=""
-            pose="standing"
+            pose="dead"
           />
         </group>
       ))}

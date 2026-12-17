@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CanvasTexture, SRGBColorSpace } from "three";
 import { BODY_TYPE_OPTIONS, OUTFIT_OPTIONS } from "@purge/shared";
+import { CharacterModelGltf, type CharacterAnimState } from "./CharacterModelGltf";
 
 export interface CharacterAvatarProps {
   readonly name: string;
@@ -12,8 +13,10 @@ export interface CharacterAvatarProps {
   readonly beardId: string;
   readonly hasBackpack: boolean;
   readonly handItemId: string;
-  /** "standing" | "seated" */
-  readonly pose?: "standing" | "seated";
+  /** "standing" | "seated" | "dead" */
+  readonly pose?: "standing" | "seated" | "dead";
+  readonly locomotion?: "idle" | "walk" | "run";
+  readonly isAttacking?: boolean;
 }
 
 function makeNameTexture(name: string, isLocal: boolean): CanvasTexture {
@@ -39,7 +42,6 @@ function makeNameTexture(name: string, isLocal: boolean): CanvasTexture {
 
 function HeldItem({ itemId }: { itemId: string }): React.JSX.Element | null {
   if (!itemId) return null;
-  // Silueta simple por categoría/tipo.
   const color = itemId === "MEDKIT" ? "#ef4444" : itemId === "BACKPACK" ? "#92400e" : "#94a3b8";
   const scale: [number, number, number] =
     itemId === "BROOM" || itemId === "MOP" ? [0.06, 0.9, 0.06] :
@@ -58,9 +60,7 @@ function HeldItem({ itemId }: { itemId: string }): React.JSX.Element | null {
   );
 }
 
-export function CharacterAvatar({
-  name,
-  isLocal = false,
+function GeometricAvatar({
   outfitId,
   bodyType,
   hairstyleId,
@@ -69,25 +69,26 @@ export function CharacterAvatar({
   hasBackpack,
   handItemId,
   pose = "standing",
-}: CharacterAvatarProps): React.JSX.Element {
+}: Omit<CharacterAvatarProps, "name" | "isLocal" | "locomotion" | "isAttacking">): React.JSX.Element {
   const outfit = OUTFIT_OPTIONS.find((o) => o.id === outfitId) ?? OUTFIT_OPTIONS[0];
   const body = BODY_TYPE_OPTIONS.find((b) => b.id === bodyType) ?? BODY_TYPE_OPTIONS[1];
-  const nameTex = useMemo(() => makeNameTexture(name, isLocal), [name, isLocal]);
 
+  const dead = pose === "dead";
+  const visualPose = dead ? "standing" : pose;
   const torsoW = 0.55 * body.torsoScale;
   const torsoH = 0.62;
-  const hipY = pose === "seated" ? 0.55 : 0.75;
+  const hipY = visualPose === "seated" ? 0.55 : 0.75;
   const legH = 0.7 * body.legScale;
-  const sitLegRot = pose === "seated" ? -Math.PI / 2 : 0;
+  const sitLegRot = visualPose === "seated" ? -Math.PI / 2 : 0;
 
   return (
-    <group>
+    <group rotation={dead ? [Math.PI / 2, 0, 0] : [0, 0, 0]} position={dead ? [0, 0.15, 0] : [0, 0, 0]}>
       {/* Piernas */}
-      <mesh position={[-0.14, pose === "seated" ? 0.35 : legH / 2, pose === "seated" ? 0.25 : 0]} rotation={[sitLegRot, 0, 0]} castShadow>
+      <mesh position={[-0.14, visualPose === "seated" ? 0.35 : legH / 2, visualPose === "seated" ? 0.25 : 0]} rotation={[sitLegRot, 0, 0]} castShadow>
         <boxGeometry args={[0.16, legH, 0.16]} />
         <meshStandardMaterial color="#1f2937" />
       </mesh>
-      <mesh position={[0.14, pose === "seated" ? 0.35 : legH / 2, pose === "seated" ? 0.25 : 0]} rotation={[sitLegRot, 0, 0]} castShadow>
+      <mesh position={[0.14, visualPose === "seated" ? 0.35 : legH / 2, visualPose === "seated" ? 0.25 : 0]} rotation={[sitLegRot, 0, 0]} castShadow>
         <boxGeometry args={[0.16, legH, 0.16]} />
         <meshStandardMaterial color="#1f2937" />
       </mesh>
@@ -97,7 +98,6 @@ export function CharacterAvatar({
         <boxGeometry args={[torsoW, torsoH, 0.28]} />
         <meshStandardMaterial color={outfit.primary} />
       </mesh>
-      {/* Detalle pecho */}
       <mesh position={[0, hipY + torsoH / 2 + 0.05, -0.145]}>
         <boxGeometry args={[torsoW * 0.55, 0.18, 0.02]} />
         <meshStandardMaterial color={outfit.secondary} />
@@ -112,7 +112,6 @@ export function CharacterAvatar({
         <boxGeometry args={[0.14, 0.55, 0.14]} />
         <meshStandardMaterial color={outfit.primary} />
       </mesh>
-      {/* Manos */}
       <mesh position={[-(torsoW / 2 + 0.09), hipY - 0.03, 0]} castShadow>
         <sphereGeometry args={[0.09, 10, 10]} />
         <meshStandardMaterial color={skinColor} />
@@ -131,7 +130,6 @@ export function CharacterAvatar({
         <boxGeometry args={[0.34, 0.38, 0.3]} />
         <meshStandardMaterial color={skinColor} />
       </mesh>
-      {/* Cara simple */}
       <mesh position={[-0.07, hipY + torsoH + 0.38, -0.16]}>
         <boxGeometry args={[0.04, 0.04, 0.02]} />
         <meshStandardMaterial color="#111827" />
@@ -184,11 +182,107 @@ export function CharacterAvatar({
         </group>
       )}
 
-      {/* Objeto en mano */}
       <HeldItem itemId={handItemId} />
+    </group>
+  );
+}
 
-      {/* Etiqueta nombre */}
-      <sprite position={[0, hipY + torsoH + 0.85, 0]} scale={[1.6, 0.4, 1]}>
+type AvatarErrorBoundaryProps = { fallback: ReactNode; children: ReactNode };
+type AvatarErrorBoundaryState = { hasError: boolean };
+
+class AvatarErrorBoundary extends Component<AvatarErrorBoundaryProps, AvatarErrorBoundaryState> {
+  public override state: AvatarErrorBoundaryState = { hasError: false };
+  public static getDerivedStateFromError(): AvatarErrorBoundaryState {
+    return { hasError: true };
+  }
+  public override render(): ReactNode {
+    if (this.state.hasError) return this.props.fallback;
+    return this.props.children;
+  }
+}
+
+let modelAvailabilityPromise: Promise<boolean> | null = null;
+function getModelAvailability(): Promise<boolean> {
+  if (modelAvailabilityPromise) return modelAvailabilityPromise;
+  modelAvailabilityPromise = (async () => {
+    try {
+      const res = await fetch("/models/character.glb", { method: "HEAD" });
+      if (!res.ok) return false;
+      const contentType = res.headers.get("content-type") ?? "";
+      // Avoid false-positive HTML fallback from dev server.
+      if (contentType.includes("text/html")) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return modelAvailabilityPromise;
+}
+
+function resolveAnimState(props: Pick<CharacterAvatarProps, "pose" | "locomotion" | "isAttacking">): CharacterAnimState {
+  if (props.pose === "dead") return "dead";
+  if (props.pose === "seated") return "sit";
+  if (props.isAttacking) return "attack";
+  if (props.locomotion === "run" || props.locomotion === "walk") return "run";
+  return "idle";
+}
+
+export function CharacterAvatar(props: CharacterAvatarProps): React.JSX.Element {
+  const { name, isLocal = false, pose = "standing" } = props;
+  const nameTex = useMemo(() => makeNameTexture(name, isLocal), [name, isLocal]);
+  const outfit = OUTFIT_OPTIONS.find((o) => o.id === props.outfitId) ?? OUTFIT_OPTIONS[0];
+  const [modelAvailable, setModelAvailable] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    void getModelAvailability().then((ok) => {
+      if (mounted) setModelAvailable(ok);
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  const fallback = (
+    <GeometricAvatar
+      outfitId={props.outfitId}
+      bodyType={props.bodyType}
+      hairstyleId={props.hairstyleId}
+      skinColor={props.skinColor}
+      beardId={props.beardId}
+      hasBackpack={props.hasBackpack}
+      handItemId={props.handItemId}
+      pose={pose}
+    />
+  );
+
+  const showGlb = modelAvailable === true;
+  const anim = resolveAnimState(props);
+
+  return (
+    <group>
+      {showGlb ? (
+        <AvatarErrorBoundary fallback={fallback}>
+          <Suspense fallback={fallback}>
+            <group rotation={pose === "dead" ? [0, 0, 0] : [0, 0, 0]}>
+              <CharacterModelGltf anim={anim} accentColor={outfit.primary} />
+            </group>
+            {/* Keep held item/backpack visible even in GLB mode (simple attachment) */}
+            {pose !== "dead" && props.hasBackpack && (
+              <group position={[0, 1.0, 0.18]}>
+                <mesh castShadow>
+                  <boxGeometry args={[0.28, 0.34, 0.14]} />
+                  <meshStandardMaterial color="#7c3f1d" />
+                </mesh>
+              </group>
+            )}
+            {pose !== "dead" && props.handItemId ? <HeldItem itemId={props.handItemId} /> : null}
+          </Suspense>
+        </AvatarErrorBoundary>
+      ) : (
+        fallback
+      )}
+
+      {/* Etiqueta nombre (siempre visible) */}
+      <sprite position={[0, (pose === "seated" ? 1.95 : pose === "dead" ? 0.8 : 2.25), 0]} scale={[1.6, 0.4, 1]}>
         <spriteMaterial map={nameTex} transparent depthTest={false} />
       </sprite>
     </group>

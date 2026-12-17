@@ -37,7 +37,7 @@ const firebase = initFirebase();
 app.get("/health", (_req, res) => {
   res.status(200).json({
     status: "ok",
-    service: "purge-itla-server",
+    service: "the-purge-student-api",
     room: ROOM_NAME,
     firebaseConfigured: firebase.configured,
     uptimeSeconds: Math.round(process.uptime()),

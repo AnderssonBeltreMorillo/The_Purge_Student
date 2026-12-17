@@ -2,7 +2,7 @@
 # Despliegue 100% nube: Web Service (Colyseus) + Static Site (React/Vite).
 services:
   - type: web
-    name: purge-itla-server
+    name: the-purge-student-api
     runtime: node
     plan: free
     rootDir: .
@@ -27,7 +27,7 @@ services:
         sync: false
 
   - type: web
-    name: purge-itla-client
+    name: the-purge-student
     runtime: static
     rootDir: .
     buildCommand: pnpm install --frozen-lockfile && pnpm build:client

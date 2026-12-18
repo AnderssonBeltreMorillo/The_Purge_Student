@@ -1,0 +1,181 @@
+﻿THE PURGE STUDENT ITLA - CONTEXTO COMPLETO DEL JUEGO
+=====================================================
+(Documento en lenguaje humano para entender rápido cómo está armado el proyecto)
+
+1) ¿QUÉ ES ESTE PROYECTO?
+-------------------------
+"The Purge Student ITLA" es un prototipo jugable de un juego web 3D multijugador en tiempo real.
+La idea es simular una "purga" dentro del campus del ITLA (La Caleta): los jugadores llegan en un bus,
+se preparan, recorren el campus, recogen objetos, pelean, pueden formar equipos, revivir compañeros
+(en la enfermería del Edificio 2) y al final gana el último bando con vida.
+
+Tecnologías principales:
+- Monorepo con pnpm workspaces.
+- packages/shared: tipos y reglas compartidas (la "fuente de verdad").
+- apps/server: servidor autoritativo con Node.js + TypeScript + Colyseus (WebSockets) + Firebase Admin.
+- apps/client: cliente web con React 19 + Vite + TypeScript + Tailwind + React Three Fiber (Three.js) + Zustand.
+
+Puertos por defecto:
+- Servidor: http://localhost:2567 (WebSocket ws://localhost:2567, endpoint de salud /health)
+- Cliente: http://localhost:5173
+
+2) CÓMO SE EJECUTA / CÓMO SE COMPILA
+------------------------------------
+Comandos típicos (raíz):
+- pnpm install
+- pnpm --filter @purge/shared build   (obligatorio si cambias shared)
+- pnpm run typecheck                  (typecheck global)
+- pnpm run build                      (build shared + server + client)
+- pnpm --filter @purge/server dev     (levanta servidor Colyseus)
+- pnpm --filter @purge/client dev     (levanta cliente Vite)
+- pnpm --filter @purge/server test    (tests del servidor)
+- pnpm --filter @purge/shared test    (validación de integridad del mapa campus-layout.json)
+
+Regla clave del repo (AGENTS.md): no duplicar constantes/reglas fuera de shared. El servidor manda la verdad;
+el cliente solo envía intenciones y dibuja el estado.
+
+3) MAPA MENTAL RÁPIDO (QUIÉN MANDA EN QUÉ)
+------------------------------------------
+- shared = "las reglas del juego y el idioma común" (fases, mensajes, items, balance, mapa, movimiento).
+- server = "árbitro" (decide movimiento válido, colisiones, daño, loot, muerte, revive, puntos, XP, fases).
+- client = "ojos y manos" (captura teclado/mouse/touch, muestra 3D/HUD, manda inputs al server).
+
+4) ESTRUCTURA DE CARPETAS Y ARCHIVOS IMPORTANTES
+------------------------------------------------
+
+RAÍZ
+- AGENTS.md: reglas de trabajo del proyecto y reglas fijas de dominio (tiempos, quórum, inventario, revive, puntos).
+- package.json / pnpm-workspace.yaml: configuración del monorepo.
+- tsconfig.base.json: base TypeScript estricta.
+- render.yaml: despliegue en Render (static site + web service).
+- scripts/smoke-colyseus.mjs: smoke test de 2 clientes reales conectando a la sala.
+
+PACKAGES/SHARED (fuente de verdad)
+- src/index.ts: exporta todo lo compartido.
+- src/constants/balance.ts:
+  - HP base (100), tiempos de fases (Pre-Purga 90s, Purga Activa 300s, Pausa 90s).
+  - Cuórum mínimo (2 bandos), límite equipo (5), inmunidad de fusión (5s).
+  - Inventario: mochilas = max(1, floor(totalPlayers*0.40)), 1 mano, 1 bolsillo (solo SMALL) sin mochila;
+    con mochila: 1 mano + 3 utensilios + 5 botiquines.
+  - Botiquín: cura 50, uso 3s, entrega a 2m.
+  - Revive: cuesta 7 puntos, solo en Enfermería Edificio 2.
+  - Puntos/XP (kill, herramienta única, formar equipo, revive, victoria) y fórmula de nivel.
+- src/constants/items.catalog.ts:
+  - Catálogo de 14 utensilios + mochila (id, nombre, tamaño SMALL/LARGE, daño, rango, cooldown/duración).
+  - Ejemplos: BROOM/MOP/STONE/MEDKIT/NOTEBOOK etc. Incluye isItemId/getItemDefinition.
+- src/constants/movement.ts:
+  - Tick 50ms (20Hz), velocidades walk/sprint, salto, gravedad, radio jugador, deadzone, límite anti-teletransporte.
+- src/constants/map.ts:
+  - Carga campus-layout.json (layout data-driven).
+  - Define tipos (Vec3, AABB, BusSeatDefinition, AudioZoneDefinition, CampusBuildingDef...).
+  - Genera asientos del bus (20 asientos, 5 filas, 2+2, pasillo central).
+  - Exporta MAP_BOUNDS, spawns, colliders, zonas de audio, edificios, labels.
+  - Helpers geométricos: pointInsideAABB, circleIntersectsAABB, resolveCircleAABBCollision.
+  - getAudioZoneForPosition (prioridad por zona) y getCampusLocationLabel (nombre que ve el HUD).
+  - isInsideInfirmary, clamp, getSpawnPoint.
+- src/constants/campus-layout.json:
+  - Datos del mapa real/semántico del ITLA: perímetro, rotondas, edificios 1-4, Residencia, Politécnico,
+    Cancha ITLA, Cancha de Fútbol, colliders, spawns, zonas de audio, labels, piso interior 0.01.
+- src/types/character.ts: apariencia del personaje (outfit/body/hair/skin/beard) + sanitize/normalize/default.
+- src/types/inventory.ts: tipos de inventario/slots.
+- src/types/network.ts:
+  - ROOM_NAME ("purge_room"), fases, mensajes cliente/servidor, payloads de red.
+  - Contrato de input de movimiento (moveX, moveZ, yaw, sprint, jump, seq).
+- src/types/profile.ts: perfil/XP/nivel/estadísticas para persistencia.
+- scripts/validate-campus-layout.mjs: script de integridad (spawns fuera de colliders, entradas ED1-ED4 libres, pisos <=0.02).
+
+APPS/SERVER (autoridad del juego)
+- src/index.ts:
+  - Arranca Express + Colyseus, CORS, endpoint GET /health, registra sala "purge_room".
+- src/config/firebase.ts: inicializa Firebase Admin (si hay credenciales); si no, modo sin persistencia.
+- src/repositories/*:
+  - UserRepository / MatchRepository: guardan/cargan perfil y resumen de partida en Firestore (o no-op si no hay Firebase).
+- src/rooms/PurgeRoom.ts (núcleo):
+  - Crea estado, registra handlers de mensajes.
+  - onJoin: crea PlayerState, asigna nombre/seat en lobby, hidrata perfil Firebase.
+  - onLeave: limpia equipo/propuestas/estado y reevalúa victoria.
+  - Maneja lobby (select_seat, toggle_ready, start_match_request), movimiento (player_input), apariencia,
+    inventario (pickup/equip/swap/drop), combate (attack_intent), botiquín (use/cancel/give),
+    equipos/fusión/revive/debug/reset.
+  - Loop de movimiento (20Hz): simula, aplica colisiones y zona de audio autoritativa.
+  - Timers de fase: BUS_TRANSIT -> PRE_PURGE -> PURGE_ACTIVE <-> PURGE_PAUSE y MATCH_END.
+  - Al matar: genera cadáver + drops; aplica puntos/XP; verifica condición de victoria.
+- src/rooms/schema/*State.ts:
+  - Esquema Colyseus sincronizado al cliente (GameState/PlayerState/WorldItemState/CorpseState/TeamState/MergeProposalState).
+- src/services/BusLobbyService.ts: asignación de asientos, conteo de bandos rivales, canStartMatch/areAllReady.
+- src/services/MovementService.ts: sanitiza input y simula movimiento con colisión AABB, gravedad, clamp anti-teleport.
+- src/services/InventoryService.ts: genera loot, pickup/equip/swap/drop, reglas de mochila/bolsillo/mano.
+- src/services/CombatService.ts: valida ataque (fase, vivo, cooldown, rango, friendly fire, inmunidad), aplica daño/muerte,
+  suelta loot completo al morir, registra arma única usada.
+- src/services/MedkitService.ts: iniciar/cancelar/curar/entregar botiquín.
+- src/services/TeamService.ts: propuestas de fusión, votos, merge real, tope 5, inmunidad.
+- src/services/ReviveService.ts: valida y aplica revive en Enfermería (costo 7 puntos, respawn en zona).
+- src/services/MatchCycleService.ts: siguiente fase, duración, conteo de bandos vivos, ganador.
+- src/services/XpService.ts: calcula XP de partida.
+- src/__tests__/*: pruebas unitarias de servicios/reglas.
+
+APPS/CLIENT (render + UI + input)
+- src/main.tsx / src/App.tsx:
+  - Monta React, Canvas 3D, HUD, conecta al room, inicia AudioZoneManager.
+  - SceneRouter: bus (LOBBY_BUS/BUS_TRANSIT) o campus (+ CharacterController).
+- src/network/ColyseusClient.ts:
+  - Conecta a Colyseus (joinOrCreate purge_room), transforma estado a snapshots, expone send* para mensajes.
+- src/store/useGameStore.ts:
+  - Estado global Zustand (fase, players, loot, corpses, teams, perfil, audio, touchMode, pointerLocked, etc.).
+- src/input/movementInput.ts:
+  - Estado mutable compartido (no React) para teclado/mouse/touch; lo lee el CharacterController cada frame.
+- src/components/3d/CharacterController.tsx:
+  - Control local: Pointer Lock (click en canvas), yaw por mouse, WASD relativo a cámara, salto, sprint.
+  - Envía player_input al server a 20Hz; predicción local + reconciliación simple.
+  - Ataque con click izquierdo (solo lock) y piedra con click derecho; bloquea contextmenu.
+  - Renderiza avatares locales/remotos.
+- src/components/3d/CharacterAvatar.tsx:
+  - Avatar humanoide estilizado procedural (default). Soporta outfit/body/hair/beard/skin, mochila, item en mano,
+    animaciones idle/walk/run/attack y pose seated/dead.
+- src/components/3d/BusLobbyScene.tsx: escena del bus (lobby) y asientos.
+- src/components/3d/CampusScene.tsx: campus ITLA (terreno, vías, rotondas, edificios, letreros, enfermería, loot/cadáveres).
+- src/components/3d/InteractiveItem.tsx: render de loot flotante + anillo luminoso.
+- src/components/3d/WorldItemsLayer.tsx: capa de items y detección de pickup cercano (tecla F).
+- src/components/3d/CorpsesLayer.tsx: cadáveres persistentes.
+- src/components/3d/WorldColliders.tsx / SceneEnvironment.tsx / proceduralTextures.ts: colisión visual/debug, luces/cielo, texturas canvas.
+- src/components/Hud.tsx:
+  - HUD principal (estado conexión/fase, perfil, audio, modo táctil, ready/start, inventario/resumen, revive, merge,
+    crosshair/aviso pointer lock, panel colapsable en móvil).
+- src/components/ui/MobileTouchControls.tsx:
+  - Joystick izquierdo + look táctil derecho + botones de acción (atacar/lanzar/saltar/curar/soltar/recoger).
+- src/components/hud/CharacterEditorModal.tsx: editor de apariencia + preview 3D en vivo.
+- src/components/hud/InventoryHUD.tsx / MatchSummaryModal.tsx: inventario visual y resumen final.
+- src/audio/AudioZoneManager.ts: música/ambiente por zona (bus/exterior/pasillo/aula/oficina/baño/enfermería).
+
+5) FLUJO REAL DEL JUEGO (DE PRINCIPIO A FIN)
+--------------------------------------------
+1. El cliente abre y se conecta a la sala Colyseus "purge_room".
+2. LOBBY_BUS: los jugadores aparecen en el bus, pueden cambiar apariencia (editor), elegir asiento y marcar "Listo".
+3. El servidor verifica cuórum (>=2 bandos rivales) y que todos estén listos; inicia BUS_TRANSIT (cuenta regresiva corta).
+4. PRE_PURGE (90s): se despliegan jugadores en el campus, se genera loot/mochilas; se puede explorar/recoger.
+5. PURGE_ACTIVE (300s): se habilita combate. El servidor valida ataques, daño, muertes, drops y puntos.
+6. PURGE_PAUSE (90s): pausa táctica (sin combate según lógica de ataque), se puede seguir lógica de revive/ciclo.
+7. El ciclo ACTIVE <-> PAUSE continúa hasta que quede 1 bando vivo (o se cumpla condición de victoria).
+8. MATCH_END: se calcula XP por jugador, se guarda resultado/perfil (si Firebase está configurado) y se muestra resumen.
+9. Se puede reiniciar a lobby (reset_match_request) para otra ronda.
+
+6) REGLAS DE DOMINIO IMPORTANTES (IMPLEMENTADAS COMO BASE)
+---------------------------------------------------------
+- Cuórum mínimo: 2 bandos rivales.
+- Tiempos: Pre-Purga 90s, Purga Activa 300s, Pausa 90s.
+- Máximo equipo: 5. Nombres Equipo #1, #2...
+- Inmunidad por fusión: 5s durante purga activa/fase de combate.
+- Mochilas: max(1, floor(totalPlayers*0.40)).
+- Sin mochila: 1 mano + 1 bolsillo (solo SMALL). Con mochila: 1 mano + 3 utensilios + 5 botiquines.
+- Botiquín: +50 HP, 3s de canalización, distancia de entrega 2m.
+- Cadáveres y objetos: no desaparecen.
+- Revive: 7 puntos, en Enfermería del Edificio 2.
+- Puntos: +3 por baja en equipo (+1 kill individual al contador), x2 en solitario (+6).
+
+7) NOTAS DE DISEÑO/ARQUITECTURA (POR QUÉ ASÍ)
+---------------------------------------------
+- "Autoridad del servidor": evita trampas y desincronización (el cliente no calcula daño/XP/puntos).
+- "Shared como contrato": evita que cliente y server se contradigan en IDs, mensajes, tiempos y reglas.
+- "Movimiento por intención": el cliente manda input (moveX/moveZ/yaw/sprint/jump), el server simula y corrige.
+- "Layout data-driven": el mapa se define en JSON para poder validar integridad automáticamente.
+- "UI/3D separada de reglas": HUD y escenas muestran estado; no deciden reglas de juego.

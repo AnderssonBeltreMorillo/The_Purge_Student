@@ -1,0 +1,106 @@
+﻿INCONSISTENCIAS Y PROBLEMAS DETECTADOS - THE PURGE STUDENT ITLA
+===============================================================
+Revisión técnica/funcional (código + pruebas ejecutadas en esta sesión).
+Se marca impacto: ALTO / MEDIO / BAJO.
+
+1) SEGURIDAD / CONTROL DE PARTIDA (ALTO)
+----------------------------------------
+- Los mensajes de depuración/control los puede enviar cualquier cliente:
+  - DEBUG_START_PURGE (adelanta a PURGE_ACTIVE desde PRE_PURGE)
+  - DEBUG_SKIP_PHASE (salta fases)
+  - RESET_MATCH_REQUEST (reinicia partida en MATCH_END)
+  Evidencia: apps/server/src/rooms/PurgeRoom.ts (handlers sin validación de rol/admin/host).
+  Impacto: un jugador cualquiera puede manipular el flujo de la partida.
+
+- No hay rate-limit/anti-spam evidente para acciones sensibles (ataque, pickup, merge, start, inputs).
+  Impacto: abuso de red / spam de mensajes / ruido de logs.
+
+2) INCONSISTENCIAS DE LÓGICA DE JUEGO (ALTO/MEDIO)
+---------------------------------------------------
+- Puntos por baja con responsabilidad partida (frágil):
+  - En kill en solitario, CombatService suma +6 directamente a attacker.pointsEarned y además retorna soloPointsAwarded.
+  - En kill en equipo, CombatService solo retorna pointsAwardedPerMember=3 y PurgeRoom aplica +3 al equipo y +3 a cada miembro.
+  Evidencia: apps/server/src/services/CombatService.ts y apps/server/src/rooms/PurgeRoom.ts.
+  Impacto: funciona hoy, pero es fácil que una futura edición duplique puntos o los pierda.
+
+- Pickup de mochila con estado ambiguo:
+  - Si ya tienes mochila equipada (hasBackpack=true) y la mano está vacía, al recoger una mochila del mundo la lógica la pone en mano ("BACKPACK") en vez de rechazarla claramente.
+  Evidencia: apps/server/src/services/InventoryService.ts (pickupWorldItem, bloque de mochila).
+  Impacto: puedes terminar con una mochila equipada y otra "mochila" en mano (estado confuso/duplicado).
+
+- Generación de loot limitada:
+  - generateWorldLoot crea 1 mochila por cupo y 1 instancia de cada item del catálogo (14) repartida en spawns.
+  Impacto: en partidas con más jugadores hay pocos objetos; puede sentirse vacío/poco competitivo.
+  (No rompe reglas, pero afecta balance/jugabilidad.)
+
+- Validación de fase para algunas acciones no es uniforme:
+  - Ataque sí exige PURGE_ACTIVE.
+  - Botiquín/cura/entrega y algunas acciones de inventario dependen de reglas del servicio; conviene revisar consistencia por fase.
+  Impacto: comportamientos límite (ej. curarse en pausa) pueden no coincidir con diseño esperado.
+
+3) DESINCRONIZACIÓN / UX DE RED (MEDIO)
+---------------------------------------
+- El cliente envía ataque sin targetSessionId; el servidor elige objetivo por cono/rango frontal.
+  Impacto: en lag o con varios jugadores cerca, el jugador puede sentir que "golpeó a otro" distinto al esperado.
+
+- El movimiento del cliente hace predicción local y reconciliación simple; no hay reconciliación completa por secuencia del servidor.
+  Impacto: con latencia pueden verse pequeñas correcciones/saltos.
+
+- Animación de jugadores remotos se infiere en cliente por cambio de posición (no hay flag real de locomoción sincronizado).
+  Impacto: animación remota aproximada (puede verse caminar/correr mal en casos de lag/telemetría).
+
+- Pickup cercano en cliente se calcula con estado recibido (store), no con física local confirmada por server.
+  Impacto: puede aparecer/desaparecer el prompt con leve retraso.
+
+4) MAPA / MUNDO / RENDER (MEDIO)
+--------------------------------
+- CampusScene fue simplificado a geometría tipo caja/data-driven para cumplir layout y validaciones.
+  Impacto: cumple entradas/colliders/zonas, pero la "silueta curva/segmentada" real del ITLA queda representada de forma básica.
+
+- BusLobbyScene no fue rediseñado visualmente al contexto de "rotonda/llegada" (solo se mantuvo coherente y se corrigió facing).
+  Impacto: la narrativa visual de llegada existe más en mapa/campus que en la escena interna del bus.
+
+- Etiquetado exterior por defecto:
+  - getCampusLocationLabel devuelve "Plazoleta" para gran parte del exterior (salvo zonas nombradas Rotonda/Cancha).
+  Impacto: HUD menos preciso en bordes/caminos exteriores.
+
+- Colisionadores son AABB (cajas). No representan curvas reales.
+  Impacto: navegación funcional, pero aproximada respecto a geometría curva.
+
+5) CALIDAD DE CÓDIGO / MANTENIMIENTO (MEDIO/BAJO)
+-------------------------------------------------
+- Mojibake/encoding dañado en textos y comentarios (acentos/ñ corruptos) en varios archivos (ej. shared balance/map, algunos mensajes de server).
+  Impacto: mala legibilidad, riesgo de mensajes UI inconsistentes y deuda técnica.
+
+- Quedó código legado/no usado como fallback:
+  - CharacterModelGltf.tsx y assets GLB del soldado (ya no default).
+  - TestScene.tsx (no forma parte del flujo principal).
+  - scripts/generate-campus-layout.mjs y scripts/smoke-colyseus.mjs (útiles, pero "ad-hoc").
+  Impacto: confusión para mantenimiento futuro.
+
+- Hay advertencia de build (no error): chunk grande (>500kB) en cliente.
+  Impacto: rendimiento de carga inicial peor en redes lentas.
+
+6) PERSISTENCIA / CONFIGURACIÓN (MEDIO)
+---------------------------------------
+- Si Firebase no está configurado, el servidor corre en modo sin persistencia (health lo reporta).
+  Impacto: perfil/XP/partidas no se guardan en ese entorno (esperable en local, pero debe quedar claro en despliegue).
+
+- Cliente usa VITE_SERVER_URL; si no está bien configurado en deploy, la conexión falla.
+  Impacto: problema típico de entorno.
+
+7) VALIDACIONES EJECUTADAS (ESTA SESIÓN)
+----------------------------------------
+PASS - pnpm run typecheck
+PASS - pnpm run build (shared/server/client; warning de chunk size)
+PASS - pnpm --filter @purge/shared test (validación campus-layout.json)
+PASS - Smoke real Colyseus (2 clientes): LOBBY_BUS -> BUS_TRANSIT -> PRE_PURGE -> PURGE_ACTIVE, /health 200
+PENDIENTE MANUAL - Prueba visual en navegador (pointer lock, touch real, recorrido interior completo, consola browser)
+
+8) PRIORIDAD RECOMENDADA DE CORRECCIÓN
+--------------------------------------
+1. (ALTO) Restringir/ocultar comandos DEBUG/RESET en producción.
+2. (ALTO) Corregir pickup de mochila duplicada y unificar fuente de puntos por baja.
+3. (MEDIO) Alinear reglas por fase (curación/inventario/acciones).
+4. (MEDIO) Mejorar sync de ataque/remotos y feedback de hit/miss.
+5. (BAJO) Limpiar mojibake, assets/código legacy y optimizar bundle.

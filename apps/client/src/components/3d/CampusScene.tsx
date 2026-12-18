@@ -1,6 +1,12 @@
-import { useEffect, useMemo } from "react";
+﻿import { useMemo } from "react";
 import { CanvasTexture, SRGBColorSpace } from "three";
-import { CAMPUS_BUILDINGS, CAMPUS_COLLIDERS, CAMPUS_LABELS, MAP_BOUNDS, SPAWN_PLAYER_POINTS, ZONE_INFIRMARY_ED2, type AABB } from "@purge/shared";
+import {
+  CAMPUS_BUILDINGS,
+  CAMPUS_LABELS,
+  MAP_BOUNDS,
+  ZONE_INFIRMARY_ED2,
+  type CampusBuildingDef,
+} from "@purge/shared";
 import { getProceduralTexture } from "../../utils/proceduralTextures";
 import { WorldColliders } from "./WorldColliders";
 import { WorldItemsLayer } from "./WorldItemsLayer";
@@ -10,7 +16,7 @@ function makeLabelTexture(text: string, bg = "#0B3D91", fg = "#ffffff"): CanvasT
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 128;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (ctx) {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -18,10 +24,10 @@ function makeLabelTexture(text: string, bg = "#0B3D91", fg = "#ffffff"): CanvasT
     ctx.lineWidth = 8;
     ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
     ctx.fillStyle = fg;
-    ctx.font = "bold 48px Arial";
+    ctx.font = "bold 44px Arial";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(text.slice(0, 28), canvas.width / 2, canvas.height / 2);
+    ctx.fillText(text.slice(0, 32), canvas.width / 2, canvas.height / 2);
   }
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
@@ -29,409 +35,253 @@ function makeLabelTexture(text: string, bg = "#0B3D91", fg = "#ffffff"): CanvasT
   return tex;
 }
 
-function ZoneLabel({ text, position, rotation = [0, 0, 0], width = 2.2, height = 0.55, bg, fg }: {
-  text: string;
-  position: [number, number, number];
-  rotation?: [number, number, number];
-  width?: number;
-  height?: number;
-  bg?: string;
-  fg?: string;
-}): React.JSX.Element {
-  const tex = useMemo(() => makeLabelTexture(text, bg, fg), [text, bg, fg]);
-  useEffect(() => () => { tex.dispose(); }, [tex]);
+function ZoneLabel({ text, position, width = 3.2, bg = "#0B3D91" }: { text: string; position: [number, number, number]; width?: number; bg?: string }): React.JSX.Element {
+  const tex = useMemo(() => makeLabelTexture(text, bg), [text, bg]);
   return (
-    <mesh position={position} rotation={rotation}>
-      <planeGeometry args={[width, height]} />
+    <mesh position={position}>
+      <planeGeometry args={[width, width * 0.25]} />
       <meshBasicMaterial map={tex} transparent />
     </mesh>
   );
 }
 
-function getAabbSize(box: AABB): { w: number; h: number; d: number; cx: number; cy: number; cz: number } {
-  const w = box.max.x - box.min.x;
-  const h = box.max.y - box.min.y;
-  const d = box.max.z - box.min.z;
-  return { w, h, d, cx: box.min.x + w / 2, cy: box.min.y + h / 2, cz: box.min.z + d / 2 };
-}
-
-function BuildingColliderMesh({ box }: { box: AABB }): React.JSX.Element {
-  const { w, h, d, cx, cy, cz } = getAabbSize(box);
-  const isPerimeter = box.id.startsWith("COLLIDER_PERIMETER");
-  const isDesk = box.id.includes("DESK") || box.id.includes("BED");
-  // Perimeter walls: low concrete barriers (visual only; collider data unchanged)
-  if (isPerimeter) {
-    const tex = getProceduralTexture("concreteWall", { repeatX: Math.max(1, w / 4), repeatY: 1 });
-    return (
-      <mesh position={[cx, cy, cz]} castShadow receiveShadow>
-        <boxGeometry args={[w, h, d]} />
-        <meshStandardMaterial map={tex} color="#c7ced6" roughness={0.92} metalness={0.04} />
-      </mesh>
-    );
-  }
-  if (isDesk) {
-    return (
-      <mesh position={[cx, cy, cz]} castShadow receiveShadow>
-        <boxGeometry args={[w, h, d]} />
-        <meshStandardMaterial color="#8b5e3c" roughness={0.75} metalness={0.05} />
-      </mesh>
-    );
-  }
-  // Building facades/walls/interiors
-  const tex = getProceduralTexture("concreteWall", { repeatX: Math.max(1, (w + d) / 6), repeatY: Math.max(1, h / 3) });
+function Road({ w, d, x, z, color = "#4b5563" }: { w: number; d: number; x: number; z: number; color?: string }): React.JSX.Element {
   return (
-    <mesh position={[cx, cy, cz]} castShadow receiveShadow>
-      <boxGeometry args={[w, h, d]} />
-      <meshStandardMaterial map={tex} color="#d7dbe1" roughness={0.88} metalness={0.04} />
+    <mesh position={[x, 0.01, z]} receiveShadow>
+      <boxGeometry args={[w, 0.02, d]} />
+      <meshStandardMaterial color={color} roughness={0.95} />
     </mesh>
   );
 }
 
-function InfirmaryFloorMarker(): React.JSX.Element {
-  const w = ZONE_INFIRMARY_ED2.max.x - ZONE_INFIRMARY_ED2.min.x;
-  const d = ZONE_INFIRMARY_ED2.max.z - ZONE_INFIRMARY_ED2.min.z;
-  const cx = (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2;
-  const cz = (ZONE_INFIRMARY_ED2.min.z + ZONE_INFIRMARY_ED2.max.z) / 2;
+function Roundabout({ x, z, label }: { x: number; z: number; label: string }): React.JSX.Element {
   return (
-    <group>
-      <mesh position={[cx, 0.03, cz]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[w, d]} />
-        <meshStandardMaterial color="#ef4444" transparent opacity={0.14} roughness={0.6} />
+    <group position={[x, 0, z]}>
+      <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <ringGeometry args={[3.5, 6.5, 40]} />
+        <meshStandardMaterial color="#6b7280" roughness={0.95} />
       </mesh>
-      <mesh position={[cx, 0.04, cz]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.7, 0.85, 24]} />
-        <meshBasicMaterial color="#ef4444" transparent opacity={0.35} />
+      <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <circleGeometry args={[3.2, 32]} />
+        <meshStandardMaterial color="#4d7c4f" roughness={1} />
       </mesh>
+      <mesh position={[0, 0.6, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[2.8, 3.0, 1.2, 20]} />
+        <meshStandardMaterial color="#7a8f63" roughness={0.95} />
+      </mesh>
+      <ZoneLabel text={label} position={[0, 2.2, 0]} width={3.8} bg="#1e3a5f" />
     </group>
   );
 }
 
-function CampusFloor(): React.JSX.Element {
-  const grass = getProceduralTexture("grass", { repeatX: 18, repeatY: 18 });
-  const asphalt = getProceduralTexture("asphalt", { repeatX: 2, repeatY: 10 });
-  const tile = getProceduralTexture("tileFloor", { repeatX: 2, repeatY: 2 });
-  return (
-    <group name="CAMPUS_FLOOR">
-      {/* Grass base */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 0]} receiveShadow>
-        <planeGeometry args={[MAP_BOUNDS.max.x - MAP_BOUNDS.min.x, MAP_BOUNDS.max.z - MAP_BOUNDS.min.z]} />
-        <meshStandardMaterial map={grass} color="#a8c98a" roughness={1} metalness={0} />
-      </mesh>
-
-      {/* Main concrete/asphalt circulation */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
-        <planeGeometry args={[92, 110]} />
-        <meshStandardMaterial map={asphalt} color="#9aa3ad" roughness={0.95} metalness={0.02} />
-      </mesh>
-
-      {/* Central plaza / walkway */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 6]} receiveShadow>
-        <planeGeometry args={[36, 42]} />
-        <meshStandardMaterial map={tile} color="#d7dbe2" roughness={0.85} metalness={0.03} />
-      </mesh>
-
-      {/* Walkway to Ed2 / infirmary */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[34, -0.01, -18]} receiveShadow>
-        <planeGeometry args={[22, 16]} />
-        <meshStandardMaterial map={tile} color="#d9dde3" roughness={0.85} metalness={0.03} />
-      </mesh>
-
-      {/* Perimeter subtle border (visual) */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.015, 0]} receiveShadow>
-        <ringGeometry args={[88, 92, 4]} />
-        <meshStandardMaterial color="#7a8088" roughness={1} transparent opacity={0.0} />
-      </mesh>
-    </group>
-  );
-}
-
-function BuildingShell({ id, name }: { id: string; name: string }): React.JSX.Element {
-  const b = CAMPUS_BUILDINGS.find((x) => x.id === id);
-  if (!b) return <></>;
-
+function BuildingShell({ b }: { b: CampusBuildingDef }): React.JSX.Element {
+  const concrete = getProceduralTexture("concreteWall", { repeatX: 2, repeatY: 1.2 });
+  const floor = getProceduralTexture("tileFloor", { repeatX: 2, repeatY: 2 });
   const w = b.maxX - b.minX;
   const d = b.maxZ - b.minZ;
-  const h = id === "KIOSK" ? 4.2 : id === "ED3" ? 6.5 : 7.2;
-  const x = (b.minX + b.maxX) / 2;
-  const z = (b.minZ + b.maxZ) / 2;
-  const floorTex = getProceduralTexture("tileFloor", { repeatX: Math.max(1, w / 3), repeatY: Math.max(1, d / 3) });
-  const facadeZ = z + d / 2;
-  const backZ = z - d / 2;
-  const leftX = x - w / 2;
-  const rightX = x + w / 2;
+  const cx = (b.minX + b.maxX) / 2;
+  const cz = (b.minZ + b.maxZ) / 2;
+  const wallH = b.id === "CANCHA" ? 2.5 : b.id === "FUT" ? 1.2 : 4.8;
+  const wallT = b.id === "CANCHA" || b.id === "FUT" ? 0.25 : 0.35;
+  const accent = b.id === "ED1" ? "#0B3D91" : b.id === "ED2" ? "#14532d" : b.id === "ED3" ? "#7c2d12" : b.id === "ED4" ? "#1e3a8a" : "#334155";
 
-  // Window layout
-  const windowRows = Math.max(1, Math.floor(h / 3.2));
-  const windowColsFront = Math.max(2, Math.floor(w / 3.2));
-  const windowColsSide = Math.max(2, Math.floor(d / 3.2));
+  // Entrance gap is rendered by not placing wall segment there (colliders already match)
+  const e = b.entrance;
+  const gap = e ? { side: e.side, centerX: e.centerX, centerZ: e.centerZ, width: e.width } : null;
 
-  const windowsFront: React.JSX.Element[] = [];
-  for (let row = 0; row < windowRows; row++) {
-    for (let col = 0; col < windowColsFront; col++) {
-      const wx = leftX + 1.4 + col * ((w - 2.8) / Math.max(1, windowColsFront - 1));
-      const wy = 1.6 + row * 2.6;
-      if (wy > h - 1.2) continue;
-      windowsFront.push(
-        <mesh key={`wf-${row}-${col}`} position={[wx, wy, facadeZ + 0.14]} castShadow>
-          <boxGeometry args={[1.15, 1.5, 0.08]} />
-          <meshStandardMaterial color="#8fd3ff" emissive="#6bb7ff" emissiveIntensity={0.18} roughness={0.12} metalness={0.25} transparent opacity={0.72} />
-        </mesh>
-      );
-      windowsFront.push(
-        <mesh key={`wff-${row}-${col}`} position={[wx, wy, facadeZ + 0.18]}>
-          <boxGeometry args={[1.28, 1.64, 0.04]} />
-          <meshStandardMaterial color="#2f5f9f" roughness={0.4} metalness={0.3} />
-        </mesh>
-      );
-    }
-  }
-
-  const windowsSide: React.JSX.Element[] = [];
-  for (const side of [-1, 1] as const) {
-    const sx = side === -1 ? leftX - 0.14 : rightX + 0.14;
-    for (let row = 0; row < windowRows; row++) {
-      for (let col = 0; col < windowColsSide; col++) {
-        const wz = backZ + 1.4 + col * ((d - 2.8) / Math.max(1, windowColsSide - 1));
-        const wy = 1.6 + row * 2.6;
-        if (wy > h - 1.2) continue;
-        windowsSide.push(
-          <mesh key={`ws-${side}-${row}-${col}`} position={[sx, wy, wz]} rotation={[0, Math.PI / 2, 0]} castShadow>
-            <boxGeometry args={[1.0, 1.4, 0.08]} />
-            <meshStandardMaterial color="#8fd3ff" emissive="#6bb7ff" emissiveIntensity={0.15} roughness={0.12} metalness={0.25} transparent opacity={0.68} />
-          </mesh>
-        );
+  const WallSeg = ({ side }: { side: "north" | "south" | "west" | "east" }) => {
+    const parts: Array<{ x: number; z: number; w: number; d: number }> = [];
+    if (side === "north" || side === "south") {
+      const z0 = side === "north" ? b.minZ + wallT / 2 : b.maxZ - wallT / 2;
+      if (gap?.side === side && typeof gap.centerX === "number") {
+        const g0 = gap.centerX - gap.width / 2;
+        const g1 = gap.centerX + gap.width / 2;
+        if (g0 > b.minX) parts.push({ x: (b.minX + g0) / 2, z: z0, w: g0 - b.minX, d: wallT });
+        if (g1 < b.maxX) parts.push({ x: (g1 + b.maxX) / 2, z: z0, w: b.maxX - g1, d: wallT });
+      } else {
+        parts.push({ x: cx, z: z0, w, d: wallT });
+      }
+    } else {
+      const x0 = side === "west" ? b.minX + wallT / 2 : b.maxX - wallT / 2;
+      if (gap?.side === side && typeof gap.centerZ === "number") {
+        const g0 = gap.centerZ - gap.width / 2;
+        const g1 = gap.centerZ + gap.width / 2;
+        if (g0 > b.minZ) parts.push({ x: x0, z: (b.minZ + g0) / 2, w: wallT, d: g0 - b.minZ });
+        if (g1 < b.maxZ) parts.push({ x: x0, z: (g1 + b.maxZ) / 2, w: wallT, d: b.maxZ - g1 });
+      } else {
+        parts.push({ x: x0, z: cz, w: wallT, d });
       }
     }
+    return (
+      <group>
+        {parts.map((p, i) => (
+          <mesh key={`${b.id}-${side}-${i}`} position={[p.x, wallH / 2, p.z]} castShadow receiveShadow>
+            <boxGeometry args={[p.w, wallH, p.d]} />
+            <meshStandardMaterial map={concrete} color="#e5e7eb" roughness={0.82} />
+          </mesh>
+        ))}
+      </group>
+    );
+  };
+
+  const windowTint = "#93c5fd";
+  const windows: Array<[number, number, number]> = [];
+  for (let i = 0; i < Math.max(1, Math.floor(w / 4)); i++) {
+    windows.push([b.minX + 2 + i * 4, 2.2, b.minZ + 0.18]);
+    windows.push([b.minX + 2 + i * 4, 2.2, b.maxZ - 0.18]);
   }
 
   return (
-    <group name={`VIS_${id}`}>
-      {/* Floor slab */}
-      <mesh position={[x, 0.03, z]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[w - 0.3, d - 0.3]} />
-        <meshStandardMaterial map={floorTex} color="#dfe4ea" roughness={0.8} metalness={0.04} />
+    <group name={`BLDG_${b.id}`}>
+      {/* Floor (top at y=0.02 max) */}
+      <mesh position={[cx, 0.01, cz]} receiveShadow>
+        <boxGeometry args={[w - 0.4, 0.02, d - 0.4]} />
+        <meshStandardMaterial map={floor} color="#dde3ea" roughness={0.9} />
       </mesh>
+      {/* Roof */}
+      {b.id !== "CANCHA" && b.id !== "FUT" && (
+        <mesh position={[cx, wallH + 0.12, cz]} castShadow receiveShadow>
+          <boxGeometry args={[w + 0.3, 0.24, d + 0.3]} />
+          <meshStandardMaterial color={accent} roughness={0.7} />
+        </mesh>
+      )}
+      <WallSeg side="north" />
+      <WallSeg side="south" />
+      <WallSeg side="west" />
+      <WallSeg side="east" />
 
-      {/* Ceiling / roof cap */}
-      <mesh position={[x, h + 0.12, z]} castShadow receiveShadow>
-        <boxGeometry args={[w + 0.25, 0.24, d + 0.25]} />
-        <meshStandardMaterial color="#cfd6de" roughness={0.7} metalness={0.08} />
-      </mesh>
+      {/* Glass windows */}
+      {b.id !== "CANCHA" && b.id !== "FUT" && windows.map((p, i) => (
+        <mesh key={`${b.id}-win-${i}`} position={p as [number, number, number]}>
+          <boxGeometry args={[1.2, 1.0, 0.06]} />
+          <meshStandardMaterial color={windowTint} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+        </mesh>
+      ))}
 
-      {/* ITLA blue roof trim (cornice) */}
-      <mesh position={[x, h - 0.18, z]} castShadow>
-        <boxGeometry args={[w + 0.35, 0.35, d + 0.35]} />
-        <meshStandardMaterial color="#1f5fa8" roughness={0.45} metalness={0.15} />
-      </mesh>
-      {/* Secondary trim stripe */}
-      <mesh position={[x, 0.55, z]} castShadow receiveShadow>
-        <boxGeometry args={[w + 0.12, 0.16, d + 0.12]} />
-        <meshStandardMaterial color="#1f5fa8" roughness={0.5} metalness={0.12} />
-      </mesh>
+      {/* Entrance sign */}
+      {e && (
+        <ZoneLabel
+          text={`Entrada ${b.name}`}
+          position={[e.side === "south" ? (e.centerX ?? cx) : e.side === "north" ? (e.centerX ?? cx) : e.side === "east" ? b.maxX + 0.2 : b.minX - 0.2, 2.6, e.side === "south" ? b.maxZ + 0.8 : e.side === "north" ? b.minZ - 0.8 : (e.centerZ ?? cz)]}
+          width={3.2}
+          bg={accent}
+        />
+      )}
 
+      {/* Building name sign */}
+      <ZoneLabel text={b.name} position={[cx, wallH + 0.7, cz]} width={Math.min(5.5, Math.max(3, w * 0.35))} bg={accent} />
 
-      {/* Entrance canopy */}
-      <mesh position={[x, 2.8, facadeZ + 0.9]} castShadow receiveShadow>
-        <boxGeometry args={[Math.min(6, w * 0.35), 0.2, 1.8]} />
-        <meshStandardMaterial color="#1f5fa8" roughness={0.45} metalness={0.2} />
-      </mesh>
-      <mesh position={[x - Math.min(2.2, w * 0.12), 1.4, facadeZ + 1.55]} castShadow>
-        <cylinderGeometry args={[0.1, 0.1, 2.8, 10]} />
-        <meshStandardMaterial color="#d7dde5" roughness={0.5} metalness={0.2} />
-      </mesh>
-      <mesh position={[x + Math.min(2.2, w * 0.12), 1.4, facadeZ + 1.55]} castShadow>
-        <cylinderGeometry args={[0.1, 0.1, 2.8, 10]} />
-        <meshStandardMaterial color="#d7dde5" roughness={0.5} metalness={0.2} />
-      </mesh>
-
-      {/* Windows */}
-      <group>{windowsFront}</group>
-      <group>{windowsSide}</group>
-
-      {/* Building sign (front) */}
-      <ZoneLabel
-        text={name}
-        position={[x, Math.min(h - 0.8, 4.8), facadeZ + 0.2]}
-        width={Math.min(5.5, Math.max(2.6, w * 0.35))}
-        height={0.72}
-      />
+      {/* Simple interior room labels / furniture markers */}
+      {b.rooms.filter(r => r.kind !== "HALLWAY").slice(0, 8).map((r) => {
+        const rx = (r.minX + r.maxX) / 2;
+        const rz = (r.minZ + r.maxZ) / 2;
+        return (
+          <group key={r.id}>
+            <ZoneLabel text={r.label} position={[rx, 2.3, rz]} width={2.2} bg="#334155" />
+            {/* basic non-obstructive furniture visuals (desks) */}
+            <mesh position={[rx, 0.42, rz]} castShadow receiveShadow>
+              <boxGeometry args={[2.2, 0.08, 0.8]} />
+              <meshStandardMaterial color="#a16207" roughness={0.75} />
+            </mesh>
+            <mesh position={[rx - 0.9, 0.2, rz]} castShadow>
+              <boxGeometry args={[0.08, 0.4, 0.7]} />
+              <meshStandardMaterial color="#78350f" />
+            </mesh>
+            <mesh position={[rx + 0.9, 0.2, rz]} castShadow>
+              <boxGeometry args={[0.08, 0.4, 0.7]} />
+              <meshStandardMaterial color="#78350f" />
+            </mesh>
+            {/* chair visual */}
+            <mesh position={[rx, 0.25, rz + 1.0]} castShadow>
+              <boxGeometry args={[0.5, 0.5, 0.5]} />
+              <meshStandardMaterial color="#475569" roughness={0.8} />
+            </mesh>
+          </group>
+        );
+      })}
     </group>
   );
 }
 
-function PropTree({ position, scale = 1 }: { position: [number, number, number]; scale?: number }): React.JSX.Element {
+function InfirmaryFloorMarker(): React.JSX.Element {
+  const x = (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2;
+  const z = (ZONE_INFIRMARY_ED2.min.z + ZONE_INFIRMARY_ED2.max.z) / 2;
+  const w = ZONE_INFIRMARY_ED2.max.x - ZONE_INFIRMARY_ED2.min.x;
+  const d = ZONE_INFIRMARY_ED2.max.z - ZONE_INFIRMARY_ED2.min.z;
   return (
-    <group position={position} scale={scale}>
-      <mesh position={[0, 0.9, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.16, 0.24, 1.8, 8]} />
-        <meshStandardMaterial color="#6b4428" roughness={0.95} metalness={0.02} />
+    <group>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.015, z]}>
+        <planeGeometry args={[w, d]} />
+        <meshBasicMaterial color="#ef4444" transparent opacity={0.12} />
       </mesh>
-      {/* Composite canopy (low-poly, varied greens) */}
-      <mesh position={[0, 2.2, 0]} castShadow receiveShadow>
-        <icosahedronGeometry args={[1.0, 0]} />
-        <meshStandardMaterial color="#2f7a3a" roughness={1} metalness={0} flatShading />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.018, z]}>
+        <ringGeometry args={[0.8, 1.0, 28]} />
+        <meshBasicMaterial color="#ef4444" transparent opacity={0.45} />
       </mesh>
-      <mesh position={[0.55, 2.55, 0.25]} castShadow>
-        <icosahedronGeometry args={[0.72, 0]} />
-        <meshStandardMaterial color="#3f9a4a" roughness={1} metalness={0} flatShading />
-      </mesh>
-      <mesh position={[-0.55, 2.45, -0.2]} castShadow>
-        <icosahedronGeometry args={[0.68, 0]} />
-        <meshStandardMaterial color="#266634" roughness={1} metalness={0} flatShading />
-      </mesh>
-      <mesh position={[0.1, 3.0, -0.25]} castShadow>
-        <icosahedronGeometry args={[0.55, 0]} />
-        <meshStandardMaterial color="#4caf5a" roughness={1} metalness={0} flatShading />
-      </mesh>
-    </group>
-  );
-}
-
-function Bench({ position }: { position: [number, number, number] }): React.JSX.Element {
-  return (
-    <group position={position}>
-      <mesh position={[0, 0.22, 0]} castShadow receiveShadow>
-        <boxGeometry args={[1.6, 0.12, 0.55]} />
-        <meshStandardMaterial color="#8b5e3c" roughness={0.78} metalness={0.04} />
-      </mesh>
-      <mesh position={[0, 0.52, -0.22]} castShadow>
-        <boxGeometry args={[1.6, 0.5, 0.1]} />
-        <meshStandardMaterial color="#7a5235" roughness={0.8} />
-      </mesh>
-      <mesh position={[-0.65, 0.1, 0]} castShadow>
-        <boxGeometry args={[0.1, 0.2, 0.45]} />
-        <meshStandardMaterial color="#5b6470" roughness={0.5} metalness={0.5} />
-      </mesh>
-      <mesh position={[0.65, 0.1, 0]} castShadow>
-        <boxGeometry args={[0.1, 0.2, 0.45]} />
-        <meshStandardMaterial color="#5b6470" roughness={0.5} metalness={0.5} />
-      </mesh>
-    </group>
-  );
-}
-
-function StreetLight({ position }: { position: [number, number, number] }): React.JSX.Element {
-  return (
-    <group position={position}>
-      <mesh position={[0, 2.2, 0]} castShadow>
-        <cylinderGeometry args={[0.08, 0.1, 4.4, 10]} />
-        <meshStandardMaterial color="#5b6470" roughness={0.45} metalness={0.7} />
-      </mesh>
-      <mesh position={[0.45, 4.25, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-        <cylinderGeometry args={[0.05, 0.05, 0.9, 8]} />
-        <meshStandardMaterial color="#5b6470" roughness={0.45} metalness={0.7} />
-      </mesh>
-      <mesh position={[0.85, 4.15, 0]} castShadow>
-        <boxGeometry args={[0.42, 0.16, 0.22]} />
-        <meshStandardMaterial color="#dbe4ef" roughness={0.3} metalness={0.4} emissive="#fff2cc" emissiveIntensity={0.35} />
-      </mesh>
-    </group>
-  );
-}
-
-function PlazaColumn({ position }: { position: [number, number, number] }): React.JSX.Element {
-  return (
-    <group position={position}>
-      <mesh position={[0, 0.15, 0]} receiveShadow castShadow>
-        <cylinderGeometry args={[0.42, 0.5, 0.3, 12]} />
-        <meshStandardMaterial color="#cfd6de" roughness={0.8} />
-      </mesh>
-      <mesh position={[0, 1.55, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.24, 0.28, 2.8, 14]} />
-        <meshStandardMaterial color="#e5e9ee" roughness={0.65} metalness={0.05} />
-      </mesh>
-      <mesh position={[0, 3.05, 0]} castShadow>
-        <cylinderGeometry args={[0.42, 0.3, 0.3, 12]} />
-        <meshStandardMaterial color="#1f5fa8" roughness={0.45} metalness={0.15} />
-      </mesh>
+      <ZoneLabel text="EnfermerÃ­a (Revive)" position={[x, 2.8, z]} width={3.2} bg="#991b1b" />
     </group>
   );
 }
 
 export function CampusScene(): React.JSX.Element {
-  const trees = useMemo(() => {
-    // Mix deterministic + layout-flavored positions around campus
-    const base: Array<[number, number, number]> = [
-      [-34, 0, -30], [-42, 0, -18], [-48, 0, 6], [-40, 0, 24], [-28, 0, 40],
-      [30, 0, 36], [42, 0, 18], [50, 0, -4], [44, 0, -30], [24, 0, -42],
-      [-10, 0, -48], [8, 0, -46], [-18, 0, 46], [12, 0, 48], [0, 0, -52], [0, 0, 52],
-      [-58, 0, -44], [58, 0, -44], [-58, 0, 44], [58, 0, 44],
-      [-20, 0, 18], [20, 0, 18], [-16, 0, -6], [16, 0, -6],
-    ];
-    return base;
-  }, []);
-
-  const lightPoles: Array<[number, number, number]> = [
-    [-18, 0, -28], [18, 0, -28], [-18, 0, 2], [18, 0, 2], [-18, 0, 28], [18, 0, 28],
-    [-52, 0, -10], [52, 0, -10], [0, 0, -44], [0, 0, 44],
-  ];
-
-  const plazaColumns: Array<[number, number, number]> = [
-    [-8, 0, 10], [8, 0, 10], [-8, 0, 22], [8, 0, 22],
-  ];
-
-  const spawnMarkers = SPAWN_PLAYER_POINTS.slice(0, 10);
-
-  // Split colliders: render visually here (buildings/perimeter) while keeping WorldColliders logic/data intact but hidden.
-  const visualColliders = CAMPUS_COLLIDERS;
+  const grass = getProceduralTexture("grass", { repeatX: 18, repeatY: 18 });
+  const concrete = getProceduralTexture("concreteWall", { repeatX: 8, repeatY: 8 });
 
   return (
     <group name="CAMPUS_SCENE">
-      <CampusFloor />
+      {/* Base terrain (top surface at y=0) */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
+        <planeGeometry args={[MAP_BOUNDS.max.x - MAP_BOUNDS.min.x, MAP_BOUNDS.max.z - MAP_BOUNDS.min.z]} />
+        <meshStandardMaterial map={grass} color="#7fa86a" roughness={1} />
+      </mesh>
 
-      {/* Building geometry visuals (non-authoritative; colliders remain in shared + hidden WorldColliders) */}
-      <group name="BUILDING_VISUALS">
-        {visualColliders.map((box) => (
-          <BuildingColliderMesh key={`vis-${box.id}`} box={box} />
-        ))}
-      </group>
+      {/* Roads / perimeter context */}
+      <Road w={10} d={140} x={-63} z={0} color="#6b7280" /> {/* Av. Panamericana (oeste) */}
+      <Road w={140} d={10} x={0} z={63} color="#6b7280" />   {/* ITLA Rd (sur) */}
+      <Road w={140} d={10} x={0} z={-63} color="#6b7280" />  {/* C. CibernÃ©tico ITLA Rd (norte) */}
+      {/* Entry road from Av. Panamericana to Rotonda ITLA */}
+      <Road w={24} d={8} x={-46} z={45} color="#6b7280" />
+      <Road w={8} d={20} x={-35} z={55} color="#6b7280" />
 
-      {/* Keep original collider component mounted/available but hide its meshes to avoid z-fighting.
-          Source of truth for collisions remains CAMPUS_COLLIDERS in shared. */}
+      <ZoneLabel text="Av. Panamericana" position={[-63, 2.5, 10]} width={4.2} bg="#374151" />
+      <ZoneLabel text="ITLA Rd" position={[10, 2.5, 63]} width={3.2} bg="#374151" />
+      <ZoneLabel text="C. CibernÃ©tico ITLA Rd" position={[-10, 2.5, -63]} width={5.2} bg="#374151" />
+
+      <Roundabout x={-35} z={45} label="Rotonda ITLA" />
+      <Roundabout x={42} z={46} label="Rotonda SE" />
+      <Roundabout x={42} z={-46} label="Rotonda NE" />
+
+      {/* Bus arrival marker at Rotonda ITLA */}
+      <mesh position={[-50, 0.01, 50]} receiveShadow>
+        <boxGeometry args={[6, 0.02, 10]} />
+        <meshStandardMaterial color="#94a3b8" roughness={0.9} />
+      </mesh>
+      <ZoneLabel text="Parada Bus / Llegada" position={[-50, 2.0, 50]} width={3.4} bg="#0f766e" />
+
+      {/* Plazoleta central */}
+      <mesh position={[0, 0.008, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <circleGeometry args={[8, 36]} />
+        <meshStandardMaterial map={concrete} color="#d6dbe1" roughness={0.92} />
+      </mesh>
+      <ZoneLabel text="Plazoleta" position={[0, 2.2, 0]} width={3.0} bg="#1d4ed8" />
+
+      {/* Buildings */}
+      {CAMPUS_BUILDINGS.map((b) => <BuildingShell key={b.id} b={b} />)}
+      <InfirmaryFloorMarker />
+
+      {/* Extra zone labels from layout (if any) */}
+      {CAMPUS_LABELS.filter((l) => ["Entrada Principal", "Cajero Banreservas"].includes(l.text)).map((l, i) => (
+        <ZoneLabel key={`lbl-${i}`} text={l.text} position={[l.x, l.y, l.z]} width={2.8} bg="#0B3D91" />
+      ))}
+
+      {/* World items / corpses */}
+      <WorldItemsLayer />
+      <CorpsesLayer />
+
+      {/* Colliders debug/logic mount (visual hidden) */}
       <group visible={false}>
         <WorldColliders />
       </group>
-      <InfirmaryFloorMarker />
-
-      {/* Building shells/signs/windows (visual enhancement) */}
-      <BuildingShell id="ED1" name="Edificio 1 (Académico)" />
-      <BuildingShell id="ED2" name="Edificio 2 (Aulas/Admin)" />
-      <BuildingShell id="ED3" name="Edificio 3" />
-      <BuildingShell id="KIOSK" name="Kiosko / Cafetería" />
-
-      {/* Plaza columns */}
-      {plazaColumns.map((p, i) => <PlazaColumn key={`col-${i}`} position={p} />)}
-
-      {/* Light poles */}
-      {lightPoles.map((p, i) => <StreetLight key={`light-${i}`} position={p} />)}
-
-      {/* Trees (composite low-poly) */}
-      <group name="TREES">
-        {trees.map((p, i) => (
-          <PropTree key={`tree-${i}`} position={p} scale={0.85 + (i % 4) * 0.08} />
-        ))}
-      </group>
-
-      {/* Props */}
-      <group name="BENCHES">
-        {[[-6, 0, 10], [6, 0, 10], [-6, 0, 24], [6, 0, 24], [-18, 0, -28], [18, 0, -28]].map((p, i) => (
-          <Bench key={i} position={p as [number, number, number]} />
-        ))}
-      </group>
-
-      <ZoneLabel text="Enfermería (Revive)" position={[42, 2.2, -10]} width={2.8} bg="#991b1b" />
-      <ZoneLabel text="ZONA PURGA" position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]} width={10} height={2.2} bg="#7f1d1d" />
-      {(() => { const k = CAMPUS_LABELS.find((l) => l.buildingId === "KIOSK" && l.roomId === null) ?? CAMPUS_LABELS.find((l) => l.buildingId === "KIOSK"); return k ? <ZoneLabel text="Cafetería" position={[k.x, 3.6, k.z + 2.5]} width={2.4} /> : null; })()}
-
-      {spawnMarkers.map((s, i) => (
-        <mesh key={`spawn-${i}`} position={[s.x, 0.03, s.z]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-          <ringGeometry args={[0.35, 0.5, 20]} />
-          <meshStandardMaterial color={i === 0 ? "#22c55e" : "#0ea5e9"} emissive={i === 0 ? "#14532d" : "#0c4a6e"} emissiveIntensity={0.25} />
-        </mesh>
-      ))}
-
-      <WorldItemsLayer />
-      <CorpsesLayer />
     </group>
   );
 }

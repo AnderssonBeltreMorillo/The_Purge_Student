@@ -18,6 +18,7 @@ import { purgeRoomClient } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
 import type { PlayerSnapshot } from "../../network/ColyseusClient";
 import { CharacterAvatar } from "./CharacterAvatar";
+import { consumeLookDelta, movementInput, resetMovementInput } from "../../input/movementInput";
 
 interface LocalMotion {
   x: number; y: number; z: number; rotY: number; velocityY: number; grounded: boolean;
@@ -66,6 +67,10 @@ function HpBar3D({ hp, maxHp }: { hp: number; maxHp: number }): React.JSX.Elemen
   );
 }
 
+function isGameplayPhase(phase: string): boolean {
+  return phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
+}
+
 function RemoteAvatar({ player, hitFlash }: { player: PlayerSnapshot; hitFlash: number }): React.JSX.Element {
   const group = useRef<Group>(null);
   const target = useRef(new Vector3(player.x, player.y, player.z));
@@ -80,10 +85,15 @@ function RemoteAvatar({ player, hitFlash }: { player: PlayerSnapshot; hitFlash: 
     group.current.rotation.y += diff * Math.min(1, delta * 10);
   });
   const flash = Date.now() - hitFlash < 180;
+  // Server no sincroniza locomotion; inferencia simple por desplazamiento local.
+  const prev = (group.current?.userData.prevPos as Vector3 | undefined) ?? new Vector3(player.x, player.y, player.z);
+  const speed = prev.distanceTo(new Vector3(player.x, player.y, player.z));
+  if (group.current) group.current.userData.prevPos = new Vector3(player.x, player.y, player.z);
+  const locomotion: "idle" | "walk" | "run" = speed > 0.08 ? "run" : speed > 0.01 ? "walk" : "idle";
   return (
     <group ref={group} position={[player.x, player.y, player.z]} rotation={[0, player.rotY, 0]}>
       {flash && <mesh position={[0, 1.0, 0]}><sphereGeometry args={[0.7, 10, 10]} /><meshBasicMaterial color="#ff6666" transparent opacity={0.35} /></mesh>}
-      <CharacterAvatar name={player.displayName} isLocal={false} outfitId={player.outfitId} bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor} beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId} pose="standing" locomotion="idle" />
+      <CharacterAvatar name={player.displayName} isLocal={false} outfitId={player.outfitId} bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor} beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId} pose="standing" locomotion={locomotion} />
       <HpBar3D hp={player.hp} maxHp={player.maxHp} />
     </group>
   );
@@ -97,7 +107,6 @@ export function CharacterController(): React.JSX.Element {
 
   const keys = useRef<Record<string, boolean>>({});
   const yaw = useRef(Math.PI);
-  const pointerActive = useRef(false);
   const localMotion = useRef<LocalMotion>({ x: 0, y: 0, z: -8, rotY: Math.PI, velocityY: 0, grounded: true });
   const initializedYaw = useRef(false);
   const localGroup = useRef<Group>(null);
@@ -111,7 +120,11 @@ export function CharacterController(): React.JSX.Element {
   const localLocomotionRef = useRef<"idle" | "walk" | "run">("idle");
 
   const localPlayer = players.find((p) => p.sessionId === sessionId) ?? null;
-  const canMove = (phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE") && (localPlayer?.isAlive ?? false);
+  const canMove = isGameplayPhase(phase) && (localPlayer?.isAlive ?? false);
+
+  useEffect(() => {
+    movementInput.yaw = yaw.current;
+  }, []);
 
   useEffect(() => {
     const next: Record<string, number> = {};
@@ -127,7 +140,7 @@ export function CharacterController(): React.JSX.Element {
   useEffect(() => {
     if (!localPlayer) return;
     const motion = localMotion.current;
-    if (!initializedYaw.current) { yaw.current = localPlayer.rotY || Math.PI; initializedYaw.current = true; }
+    if (!initializedYaw.current) { yaw.current = localPlayer.rotY || Math.PI; movementInput.yaw = yaw.current; initializedYaw.current = true; }
     const dist = Math.hypot(motion.x - localPlayer.x, motion.z - localPlayer.z);
     if (dist > 1.5 || !canMove) {
       motion.x = localPlayer.x; motion.y = localPlayer.y; motion.z = localPlayer.z;
@@ -136,34 +149,98 @@ export function CharacterController(): React.JSX.Element {
   }, [localPlayer?.x, localPlayer?.y, localPlayer?.z, localPlayer?.rotY, canMove, localPlayer]);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => { keys.current[e.code] = true; };
-    const onKeyUp = (e: KeyboardEvent) => { keys.current[e.code] = false; };
-    const onMouseMove = (e: MouseEvent) => { if (pointerActive.current) yaw.current -= e.movementX * 0.004; };
-    const onPointerDown = (e: PointerEvent) => {
-      pointerActive.current = true;
-      const me = useGameStore.getState().players.find((p) => p.sessionId === useGameStore.getState().sessionId);
-      const phaseNow = useGameStore.getState().phase;
-      if (!me || !me.isAlive || phaseNow !== "PURGE_ACTIVE") return;
-      if (e.button === 0) { purgeRoomClient.sendAttackIntent({ throwStone: false }); setSwinging(true); window.setTimeout(() => setSwinging(false), 180); }
-      else if (e.button === 2) { purgeRoomClient.sendAttackIntent({ throwStone: true }); setSwinging(true); window.setTimeout(() => setSwinging(false), 180); }
+    const canvas = gl.domElement;
+
+    const syncPointerLock = () => {
+      const locked = document.pointerLockElement === canvas;
+      movementInput.pointerLocked = locked;
+      useGameStore.getState().setPointerLocked(locked);
     };
-    const onPointerUp = () => { pointerActive.current = false; };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      keys.current[e.code] = true;
+      // Safety: escape is handled by browser for pointer lock; we still clear transient state.
+      if (e.code === "Escape") movementInput.pointerLocked = false;
+    };
+    const onKeyUp = (e: KeyboardEvent) => { keys.current[e.code] = false; };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (document.pointerLockElement !== canvas) return;
+      // Pointer lock: mouse movement rotates camera/yaw only. No click-drag required.
+      movementInput.lookDeltaX += e.movementX;
+      movementInput.lookDeltaY += e.movementY;
+    };
+
+    const doAttack = (throwStone: boolean) => {
+      const st = useGameStore.getState();
+      const me = st.players.find((p) => p.sessionId === st.sessionId);
+      if (!me || !me.isAlive || st.phase !== "PURGE_ACTIVE") return;
+      purgeRoomClient.sendAttackIntent({ throwStone });
+      setSwinging(true);
+      window.setTimeout(() => setSwinging(false), 180);
+    };
+
+    const onCanvasPointerDown = (e: PointerEvent) => {
+      const phaseNow = useGameStore.getState().phase;
+      if (!isGameplayPhase(phaseNow)) return;
+
+      // Touch mode uses dedicated UI buttons; avoid pointer-lock/attack conflicts.
+      if (movementInput.touchMode && e.pointerType === "touch") return;
+
+      if (document.pointerLockElement !== canvas) {
+        // First click requests pointer lock (camera control). It does NOT attack.
+        void canvas.requestPointerLock?.();
+        return;
+      }
+
+      if (e.button === 0) {
+        e.preventDefault();
+        doAttack(false);
+      } else if (e.button === 2) {
+        e.preventDefault();
+        doAttack(true);
+      }
+    };
+
+    const onMouseDownCapture = (e: MouseEvent) => {
+      // Prevent browser drag/select behavior while controlling camera.
+      if (document.pointerLockElement === canvas) e.preventDefault();
+    };
+
     const onContextMenu = (e: MouseEvent) => { e.preventDefault(); };
-    const onBlur = () => { keys.current = {}; pointerActive.current = false; };
+    const onBlur = () => { keys.current = {}; resetMovementInput(); movementInput.pointerLocked = false; };
+    const onPointerLockChange = () => { syncPointerLock(); if (!movementInput.pointerLocked) { /* keep yaw */ } };
+
+    document.addEventListener("pointerlockchange", onPointerLockChange);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("blur", onBlur);
-    gl.domElement.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointerup", onPointerUp);
+    canvas.addEventListener("pointerdown", onCanvasPointerDown);
+    canvas.addEventListener("mousedown", onMouseDownCapture);
     window.addEventListener("contextmenu", onContextMenu);
+    syncPointerLock();
+
     return () => {
-      window.removeEventListener("keydown", onKeyDown); window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("mousemove", onMouseMove); window.removeEventListener("blur", onBlur);
-      gl.domElement.removeEventListener("pointerdown", onPointerDown); window.removeEventListener("pointerup", onPointerUp);
+      document.removeEventListener("pointerlockchange", onPointerLockChange);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("blur", onBlur);
+      canvas.removeEventListener("pointerdown", onCanvasPointerDown);
+      canvas.removeEventListener("mousedown", onMouseDownCapture);
       window.removeEventListener("contextmenu", onContextMenu);
+      if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+      movementInput.pointerLocked = false;
     };
   }, [gl.domElement]);
+
+  // Release pointer lock when leaving gameplay (menus/modals/end).
+  useEffect(() => {
+    if (isGameplayPhase(phase)) return;
+    if (document.pointerLockElement === gl.domElement) document.exitPointerLock?.();
+    movementInput.pointerLocked = false;
+  }, [phase, gl.domElement]);
 
   useFrame((_state, delta) => {
     if (!canMove && localPlayer && !localPlayer.isAlive) {
@@ -180,15 +257,26 @@ export function CharacterController(): React.JSX.Element {
 
     if (!canMove || !localPlayer) return;
     const k = keys.current;
+
+    // Pointer lock / touch look delta -> yaw.
+    const look = consumeLookDelta();
+    const lookSensitivity = movementInput.touchMode ? 0.005 : 0.0032;
+    if (look.dx !== 0) yaw.current -= look.dx * lookSensitivity;
+    // Keyboard fallback (kept for accessibility/testing; does not fight pointer lock).
     if (k["ArrowLeft"]) yaw.current += delta * 2.2;
     if (k["ArrowRight"]) yaw.current -= delta * 2.2;
-    const input = {
-      moveX: (k["KeyD"] ? 1 : 0) - (k["KeyA"] ? 1 : 0),
-      moveZ: (k["KeyW"] || k["ArrowUp"] ? 1 : 0) - (k["KeyS"] || k["ArrowDown"] ? 1 : 0),
-      yaw: yaw.current,
-      sprint: Boolean(k["ShiftLeft"] || k["ShiftRight"]),
-      jump: Boolean(k["Space"]),
-    };
+    movementInput.yaw = yaw.current;
+
+    const keyboardMoveX = (k["KeyD"] ? 1 : 0) - (k["KeyA"] ? 1 : 0);
+    const keyboardMoveZ = (k["KeyW"] || k["ArrowUp"] ? 1 : 0) - (k["KeyS"] || k["ArrowDown"] ? 1 : 0);
+    const touchMoveX = movementInput.touchMode ? movementInput.moveX : 0;
+    const touchMoveZ = movementInput.touchMode ? movementInput.moveZ : 0;
+    const moveX = clamp(keyboardMoveX + touchMoveX, -1, 1);
+    const moveZ = clamp(keyboardMoveZ + touchMoveZ, -1, 1);
+    const sprint = Boolean(k["ShiftLeft"] || k["ShiftRight"]) || (movementInput.touchMode && movementInput.sprint);
+    const jump = Boolean(k["Space"]) || (movementInput.touchMode && movementInput.jump);
+
+    const input = { moveX, moveZ, yaw: yaw.current, sprint, jump };
     const moving = Math.abs(input.moveX) > 0.01 || Math.abs(input.moveZ) > 0.01;
     const nextLocomotion: "idle" | "walk" | "run" = !moving ? "idle" : (input.sprint ? "run" : "walk");
     if (nextLocomotion !== localLocomotionRef.current) { localLocomotionRef.current = nextLocomotion; setLocalLocomotion(nextLocomotion); }
@@ -202,6 +290,9 @@ export function CharacterController(): React.JSX.Element {
       sendAccumulator.current = 0; seq.current += 1;
       purgeRoomClient.sendPlayerInput({ moveX: input.moveX, moveZ: input.moveZ, yaw: input.yaw, sprint: input.sprint, jump: input.jump, seq: seq.current });
     }
+
+    // Consume one-shot jump from touch (keyboard is level-based).
+    if (movementInput.touchMode) movementInput.jump = false;
 
     if (localGroup.current) {
       localGroup.current.position.set(localMotion.current.x, localMotion.current.y, localMotion.current.z);

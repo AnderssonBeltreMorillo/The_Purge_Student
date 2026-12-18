@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { Canvas } from "@react-three/fiber";
 import {
   BEARD_OPTIONS,
   BODY_TYPE_OPTIONS,
@@ -9,6 +10,7 @@ import {
   type CharacterAppearance,
 } from "@purge/shared";
 import { purgeRoomClient } from "../../network/ColyseusClient";
+import { CharacterAvatar } from "../3d/CharacterAvatar";
 
 interface Props {
   readonly open: boolean;
@@ -147,14 +149,40 @@ export function CharacterEditorModal({ open, initial, onClose }: Props): React.J
             </div>
           </Section>
 
-          <Section title="Vista previa">
+                    <Section title="Vista previa 3D (en vivo)">
             <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-300">
-              <p>Tu avatar se actualiza en el bus/campus en tiempo real.</p>
+              <div className="h-56 overflow-hidden rounded-lg border border-slate-700/60 bg-gradient-to-b from-slate-800 to-slate-950">
+                <Canvas camera={{ position: [0, 1.2, 2.4], fov: 35 }} dpr={[1, 1.5]}>
+                  <ambientLight intensity={0.9} />
+                  <directionalLight position={[2, 3, 2]} intensity={1.2} />
+                  <group position={[0, -0.95, 0]}>
+                    <Suspense fallback={null}>
+                      <CharacterAvatar
+                        name="Tú"
+                        isLocal
+                        outfitId={draft.outfitId}
+                        bodyType={draft.bodyType}
+                        hairstyleId={draft.hairstyleId}
+                        skinColor={draft.skinColor}
+                        beardId={draft.beardId}
+                        hasBackpack={false}
+                        handItemId=""
+                        pose="standing"
+                        locomotion="idle"
+                      />
+                    </Suspense>
+                  </group>
+                  <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.95, 0]} receiveShadow>
+                    <circleGeometry args={[0.8, 32]} />
+                    <meshStandardMaterial color="#334155" />
+                  </mesh>
+                </Canvas>
+              </div>
               <div className="mt-3 flex items-center gap-3">
-                <div className="h-10 w-10 rounded-md border border-slate-600" style={{ backgroundColor: draft.skinColor }} />
+                <div className="h-8 w-8 rounded-md border border-slate-600" style={{ backgroundColor: draft.skinColor }} />
                 <div>
                   <p className="font-semibold text-slate-100">{OUTFIT_OPTIONS.find((o) => o.id === draft.outfitId)?.label ?? DEFAULT_CHARACTER_APPEARANCE.outfitId}</p>
-                  <p className="text-slate-400">{BODY_TYPE_OPTIONS.find((b) => b.id === draft.bodyType)?.label} · {HAIRSTYLE_OPTIONS.find((h) => h.id === draft.hairstyleId)?.label} · {BEARD_OPTIONS.find((b) => b.id === draft.beardId)?.label}</p>
+                  <p className="text-slate-400">{BODY_TYPE_OPTIONS.find((b) => b.id === draft.bodyType)?.label} - {HAIRSTYLE_OPTIONS.find((h) => h.id === draft.hairstyleId)?.label} - {BEARD_OPTIONS.find((b) => b.id === draft.beardId)?.label}</p>
                 </div>
               </div>
             </div>

@@ -1,6 +1,6 @@
 import { useFrame } from "@react-three/fiber";
 import { useRef } from "react";
-import type { Group } from "three";
+import type { Group, Mesh } from "three";
 import { getItemDefinition } from "@purge/shared";
 import type { WorldItemSnapshot } from "../../network/ColyseusClient";
 
@@ -57,24 +57,47 @@ function ItemMesh({ itemKey, isBackpack }: { itemKey: string; isBackpack: boolea
   );
 }
 
-export function InteractiveItem({ item }: { item: WorldItemSnapshot }): React.JSX.Element {
+export function InteractiveItem({ item, label: _label }: { item: WorldItemSnapshot; label?: string }): React.JSX.Element {
   const ref = useRef<Group>(null);
+  const ringRef = useRef<Mesh>(null);
+  const ringOuterRef = useRef<Mesh>(null);
+
   useFrame((state) => {
-    if (!ref.current) return;
-    ref.current.rotation.y += 0.01;
-    const pulse = 1 + Math.sin(state.clock.elapsedTime * 2.5) * 0.04;
-    ref.current.scale.setScalar(pulse);
-    ref.current.position.y = item.y + Math.sin(state.clock.elapsedTime * 2 + item.x) * 0.04;
+    const t = state.clock.elapsedTime;
+    if (ref.current) {
+      ref.current.rotation.y += 0.012;
+      // Flota visible desde y=0.30 (base) con bob suave.
+      ref.current.position.y = 0.34 + Math.sin(t * 2.0 + item.x * 0.7) * 0.05;
+    }
+    if (ringRef.current) {
+      const mat = ringRef.current.material as { opacity?: number };
+      if (typeof mat.opacity === "number") mat.opacity = 0.75 + Math.sin(t * 2.4) * 0.15;
+      const s = 1 + Math.sin(t * 2.4) * 0.04;
+      ringRef.current.scale.set(s, s, s);
+    }
+    if (ringOuterRef.current) {
+      const mat = ringOuterRef.current.material as { opacity?: number };
+      if (typeof mat.opacity === "number") mat.opacity = 0.35 + Math.sin(t * 2.4) * 0.08;
+    }
   });
 
+  const accent = item.isBackpack ? "#f59e0b" : item.itemKey === "MEDKIT" ? "#ff5a5a" : "#7dd3fc";
+
   return (
-    <group ref={ref} position={[item.x, item.y, item.z]} name={`WORLD_ITEM_${item.id}`}>
-      {/* Glow ring */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
-        <ringGeometry args={[0.28, 0.42, 24]} />
-        <meshBasicMaterial color={item.isBackpack ? "#f59e0b" : item.itemKey === "MEDKIT" ? "#f87171" : "#60a5fa"} transparent opacity={0.75} />
+    <group position={[item.x, 0, item.z]} name={`WORLD_ITEM_${item.id}`}>
+      <group ref={ref} position={[0, 0.34, 0]}>
+        <ItemMesh itemKey={item.itemKey} isBackpack={item.isBackpack} />
+      </group>
+      {/* Anillo luminoso en el suelo (y=0.04) con contraste en pisos claros/oscuros */}
+      <mesh ref={ringOuterRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.041, 0]}>
+        <ringGeometry args={[0.36, 0.46, 28]} />
+        <meshBasicMaterial color="#0b1220" transparent opacity={0.4} depthWrite={false} />
       </mesh>
-      <ItemMesh itemKey={item.itemKey} isBackpack={item.isBackpack} />
+      <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]}>
+        <ringGeometry args={[0.22, 0.36, 28]} />
+        <meshBasicMaterial color={accent} transparent opacity={0.9} depthWrite={false} />
+      </mesh>
+      <pointLight position={[0, 0.45, 0]} intensity={0.55} distance={2.2} color={accent} />
     </group>
   );
 }

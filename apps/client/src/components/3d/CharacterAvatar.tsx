@@ -1,12 +1,7 @@
-import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
-import { CanvasTexture, SRGBColorSpace } from "three";
+import { useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import { CanvasTexture, Group, SRGBColorSpace } from "three";
 import { BODY_TYPE_OPTIONS, OUTFIT_OPTIONS } from "@purge/shared";
-import { CharacterModelGltf, type CharacterAnimState } from "./CharacterModelGltf";
-
-/** The bus seat cushion sits at y=0.38 and its backrest reaches ~1.14, so lift the GLB slightly. */
-const GLB_SEATED_Y_OFFSET = 0.1;
-/** Backpack hugs the torso back (model is flipped internally to face the avatar forward axis). */
-const GLB_BACKPACK_POSITION: [number, number, number] = [0, 1.05, -0.17];
 
 export interface CharacterAvatarProps {
   readonly name: string;
@@ -28,7 +23,7 @@ function makeNameTexture(name: string, isLocal: boolean): CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (ctx) {
     ctx.clearRect(0, 0, 256, 64);
     ctx.fillStyle = isLocal ? "rgba(22,163,74,0.88)" : "rgba(15,23,42,0.82)";
@@ -56,16 +51,63 @@ function HeldItem({ itemId }: { itemId: string }): React.JSX.Element | null {
     itemId === "MEDKIT" ? [0.22, 0.14, 0.16] :
     [0.18, 0.18, 0.18];
   return (
-    <group position={[0.42, 0.75, -0.15]} rotation={[0.2, 0, 0.2]}>
+    <group position={[0.42, 0.78, -0.18]} rotation={[0.2, 0, 0.2]}>
       <mesh castShadow>
         <boxGeometry args={scale} />
-        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.15} />
+        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.12} />
       </mesh>
     </group>
   );
 }
 
-function GeometricAvatar({
+function Hair({ hairstyleId, color = "#2b1f1a" }: { hairstyleId: string; color?: string }): React.JSX.Element | null {
+  if (hairstyleId === "none") return null;
+  if (hairstyleId === "short") {
+    return <mesh position={[0, 0.22, -0.01]} castShadow><boxGeometry args={[0.36, 0.16, 0.34]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>;
+  }
+  if (hairstyleId === "fade") {
+    return <mesh position={[0, 0.2, -0.01]} castShadow><boxGeometry args={[0.34, 0.1, 0.32]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>;
+  }
+  if (hairstyleId === "curly") {
+    return (
+      <group position={[0, 0.2, 0]}>
+        <mesh castShadow><sphereGeometry args={[0.21, 10, 10]} /><meshStandardMaterial color={color} roughness={1} /></mesh>
+        <mesh position={[0.12, -0.02, 0.06]} castShadow><sphereGeometry args={[0.08, 8, 8]} /><meshStandardMaterial color={color} roughness={1} /></mesh>
+        <mesh position={[-0.12, -0.02, 0.06]} castShadow><sphereGeometry args={[0.08, 8, 8]} /><meshStandardMaterial color={color} roughness={1} /></mesh>
+      </group>
+    );
+  }
+  // ponytail
+  return (
+    <group>
+      <mesh position={[0, 0.2, -0.01]} castShadow><boxGeometry args={[0.34, 0.14, 0.34]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>
+      <mesh position={[0, 0.02, 0.2]} castShadow><boxGeometry args={[0.1, 0.34, 0.1]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>
+      <mesh position={[0, -0.18, 0.23]} castShadow><sphereGeometry args={[0.06, 8, 8]} /><meshStandardMaterial color="#475569" roughness={0.6} /></mesh>
+    </group>
+  );
+}
+
+function Beard({ beardId, color = "#2b1f1a" }: { beardId: string; color?: string }): React.JSX.Element | null {
+  if (beardId === "none") return null;
+  if (beardId === "stubble") {
+    return <mesh position={[0, -0.11, -0.13]}><boxGeometry args={[0.2, 0.04, 0.06]} /><meshStandardMaterial color={color} transparent opacity={0.45} roughness={1} /></mesh>;
+  }
+  if (beardId === "short_beard") {
+    return <mesh position={[0, -0.13, -0.12]} castShadow><boxGeometry args={[0.24, 0.1, 0.1]} /><meshStandardMaterial color={color} roughness={1} /></mesh>;
+  }
+  if (beardId === "medium_beard") {
+    return <mesh position={[0, -0.16, -0.11]} castShadow><boxGeometry args={[0.26, 0.16, 0.12]} /><meshStandardMaterial color={color} roughness={1} /></mesh>;
+  }
+  return <mesh position={[0, -0.2, -0.1]} castShadow><boxGeometry args={[0.28, 0.24, 0.14]} /><meshStandardMaterial color={color} roughness={1} /></mesh>;
+}
+
+/**
+ * Humanoide estudiantil estilizado/articulado (default).
+ * Soldado GLB desactivado por defecto para evitar el look robótico; se mantiene la ruta como opción futura.
+ */
+export function CharacterAvatar({
+  name,
+  isLocal = false,
   outfitId,
   bodyType,
   hairstyleId,
@@ -74,224 +116,198 @@ function GeometricAvatar({
   hasBackpack,
   handItemId,
   pose = "standing",
-}: Omit<CharacterAvatarProps, "name" | "isLocal" | "locomotion" | "isAttacking">): React.JSX.Element {
+  locomotion = "idle",
+  isAttacking = false,
+}: CharacterAvatarProps): React.JSX.Element {
+  const nameTex = useMemo(() => makeNameTexture(name, isLocal), [name, isLocal]);
   const outfit = OUTFIT_OPTIONS.find((o) => o.id === outfitId) ?? OUTFIT_OPTIONS[0];
   const body = BODY_TYPE_OPTIONS.find((b) => b.id === bodyType) ?? BODY_TYPE_OPTIONS[1];
 
-  const dead = pose === "dead";
-  const visualPose = dead ? "standing" : pose;
-  const torsoW = 0.55 * body.torsoScale;
-  const torsoH = 0.62;
-  const hipY = visualPose === "seated" ? 0.55 : 0.75;
-  const legH = 0.7 * body.legScale;
-  const sitLegRot = visualPose === "seated" ? -Math.PI / 2 : 0;
+  const leftArm = useRef<Group>(null);
+  const rightArm = useRef<Group>(null);
+  const leftLeg = useRef<Group>(null);
+  const rightLeg = useRef<Group>(null);
+  const hips = useRef<Group>(null);
+  const head = useRef<Group>(null);
 
-  return (
-    <group rotation={dead ? [Math.PI / 2, 0, 0] : [0, 0, 0]} position={dead ? [0, 0.15, 0] : [0, 0, 0]}>
-      {/* Piernas */}
-      <mesh position={[-0.14, visualPose === "seated" ? 0.35 : legH / 2, visualPose === "seated" ? 0.25 : 0]} rotation={[sitLegRot, 0, 0]} castShadow>
-        <boxGeometry args={[0.16, legH, 0.16]} />
-        <meshStandardMaterial color="#1f2937" />
-      </mesh>
-      <mesh position={[0.14, visualPose === "seated" ? 0.35 : legH / 2, visualPose === "seated" ? 0.25 : 0]} rotation={[sitLegRot, 0, 0]} castShadow>
-        <boxGeometry args={[0.16, legH, 0.16]} />
-        <meshStandardMaterial color="#1f2937" />
-      </mesh>
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    const moving = locomotion !== "idle" && pose === "standing";
+    const speed = locomotion === "run" ? 10 : 6;
+    const swing = moving ? Math.sin(t * speed) * (locomotion === "run" ? 0.75 : 0.45) : Math.sin(t * 1.8) * 0.05;
+    const bob = moving ? Math.abs(Math.sin(t * speed)) * 0.03 : Math.sin(t * 1.8) * 0.01;
 
-      {/* Torso / ropa */}
-      <mesh position={[0, hipY + torsoH / 2, 0]} castShadow>
-        <boxGeometry args={[torsoW, torsoH, 0.28]} />
-        <meshStandardMaterial color={outfit.primary} />
-      </mesh>
-      <mesh position={[0, hipY + torsoH / 2 + 0.05, -0.145]}>
-        <boxGeometry args={[torsoW * 0.55, 0.18, 0.02]} />
-        <meshStandardMaterial color={outfit.secondary} />
-      </mesh>
+    if (hips.current) hips.current.position.y = (pose === "seated" ? 0.58 : 0.92) + (pose === "standing" ? bob : 0);
 
-      {/* Brazos */}
-      <mesh position={[-(torsoW / 2 + 0.09), hipY + 0.28, 0]} castShadow>
-        <boxGeometry args={[0.14, 0.55, 0.14]} />
-        <meshStandardMaterial color={outfit.primary} />
-      </mesh>
-      <mesh position={[(torsoW / 2 + 0.09), hipY + 0.28, 0]} castShadow>
-        <boxGeometry args={[0.14, 0.55, 0.14]} />
-        <meshStandardMaterial color={outfit.primary} />
-      </mesh>
-      <mesh position={[-(torsoW / 2 + 0.09), hipY - 0.03, 0]} castShadow>
-        <sphereGeometry args={[0.09, 10, 10]} />
-        <meshStandardMaterial color={skinColor} />
-      </mesh>
-      <mesh position={[(torsoW / 2 + 0.09), hipY - 0.03, 0]} castShadow>
-        <sphereGeometry args={[0.09, 10, 10]} />
-        <meshStandardMaterial color={skinColor} />
-      </mesh>
+    const seatedLeg = pose === "seated" ? -1.45 : 0;
+    const seatedKnee = pose === "seated" ? 1.25 : 0;
+    if (leftLeg.current) leftLeg.current.rotation.x = seatedLeg + (moving ? swing : 0);
+    if (rightLeg.current) rightLeg.current.rotation.x = seatedLeg + (moving ? -swing : 0);
 
-      {/* Cuello + cabeza */}
-      <mesh position={[0, hipY + torsoH + 0.08, 0]} castShadow>
-        <cylinderGeometry args={[0.08, 0.1, 0.12, 10]} />
-        <meshStandardMaterial color={skinColor} />
-      </mesh>
-      <mesh position={[0, hipY + torsoH + 0.35, 0]} castShadow>
-        <boxGeometry args={[0.34, 0.38, 0.3]} />
-        <meshStandardMaterial color={skinColor} />
-      </mesh>
-      <mesh position={[-0.07, hipY + torsoH + 0.38, -0.16]}>
-        <boxGeometry args={[0.04, 0.04, 0.02]} />
-        <meshStandardMaterial color="#111827" />
-      </mesh>
-      <mesh position={[0.07, hipY + torsoH + 0.38, -0.16]}>
-        <boxGeometry args={[0.04, 0.04, 0.02]} />
-        <meshStandardMaterial color="#111827" />
-      </mesh>
+    // Arms. Seated keeps them relaxed forward; attack punches right arm.
+    const idleArm = Math.sin(t * 1.8 + 0.3) * 0.04;
+    const attackPunch = isAttacking ? -1.1 : 0;
+    if (leftArm.current) leftArm.current.rotation.x = (pose === "seated" ? -0.35 : 0.08) + (moving ? -swing * 0.8 : idleArm);
+    if (rightArm.current) rightArm.current.rotation.x = (pose === "seated" ? -0.35 : 0.08) + (moving ? swing * 0.8 : -idleArm) + attackPunch;
+    if (head.current) head.current.rotation.y = Math.sin(t * 0.8) * 0.04;
+    if (head.current) head.current.rotation.x = isAttacking ? -0.08 : 0;
 
-      {/* Cabello */}
-      {hairstyleId !== "none" && (
-        <mesh position={[0, hipY + torsoH + (hairstyleId === "curly" ? 0.58 : 0.56), hairstyleId === "ponytail" ? 0.05 : 0]} castShadow>
-          <boxGeometry
-            args={
-              hairstyleId === "curly" ? [0.38, 0.2, 0.34] :
-              hairstyleId === "ponytail" ? [0.34, 0.16, 0.36] :
-              hairstyleId === "fade" ? [0.34, 0.12, 0.32] :
-              [0.36, 0.18, 0.32]
-            }
-          />
-          <meshStandardMaterial color="#2b1f1a" />
-        </mesh>
-      )}
-      {hairstyleId === "ponytail" && (
-        <mesh position={[0, hipY + torsoH + 0.35, 0.2]} castShadow>
-          <boxGeometry args={[0.1, 0.28, 0.1]} />
-          <meshStandardMaterial color="#2b1f1a" />
-        </mesh>
-      )}
-
-      {/* Barba */}
-      {beardId !== "none" && (
-        <mesh position={[0, hipY + torsoH + (beardId === "full_beard" ? 0.2 : 0.24), -0.14]} castShadow>
-          <boxGeometry args={[0.26, beardId === "stubble" ? 0.05 : beardId === "full_beard" ? 0.16 : 0.1, 0.08]} />
-          <meshStandardMaterial color="#2b1f1a" />
-        </mesh>
-      )}
-
-      {/* Mochila equipada */}
-      {hasBackpack && (
-        <group position={[0, hipY + torsoH / 2, 0.22]}>
-          <mesh castShadow>
-            <boxGeometry args={[0.32, 0.4, 0.18]} />
-            <meshStandardMaterial color="#7c3f1d" />
-          </mesh>
-          <mesh position={[0, 0.05, 0.1]}>
-            <boxGeometry args={[0.2, 0.16, 0.04]} />
-            <meshStandardMaterial color="#9a5b2e" />
-          </mesh>
-        </group>
-      )}
-
-      <HeldItem itemId={handItemId} />
-    </group>
-  );
-}
-
-type AvatarErrorBoundaryProps = { fallback: ReactNode; children: ReactNode };
-type AvatarErrorBoundaryState = { hasError: boolean };
-
-class AvatarErrorBoundary extends Component<AvatarErrorBoundaryProps, AvatarErrorBoundaryState> {
-  public override state: AvatarErrorBoundaryState = { hasError: false };
-  public static getDerivedStateFromError(): AvatarErrorBoundaryState {
-    return { hasError: true };
-  }
-  public override render(): ReactNode {
-    if (this.state.hasError) return this.props.fallback;
-    return this.props.children;
-  }
-}
-
-let modelAvailabilityPromise: Promise<boolean> | null = null;
-function getModelAvailability(): Promise<boolean> {
-  if (modelAvailabilityPromise) return modelAvailabilityPromise;
-  modelAvailabilityPromise = (async () => {
-    try {
-      const res = await fetch("/models/character.glb", { method: "HEAD" });
-      if (!res.ok) return false;
-      const contentType = res.headers.get("content-type") ?? "";
-      // Avoid false-positive HTML fallback from dev server.
-      if (contentType.includes("text/html")) return false;
-      return true;
-    } catch {
-      return false;
-    }
-  })();
-  return modelAvailabilityPromise;
-}
-
-function resolveAnimState(props: Pick<CharacterAvatarProps, "pose" | "locomotion" | "isAttacking">): CharacterAnimState {
-  if (props.pose === "dead") return "dead";
-  if (props.pose === "seated") return "sit";
-  if (props.isAttacking) return "attack";
-  if (props.locomotion === "run" || props.locomotion === "walk") return "run";
-  return "idle";
-}
-
-export function CharacterAvatar(props: CharacterAvatarProps): React.JSX.Element {
-  const { name, isLocal = false, pose = "standing" } = props;
-  const nameTex = useMemo(() => makeNameTexture(name, isLocal), [name, isLocal]);
-  const outfit = OUTFIT_OPTIONS.find((o) => o.id === props.outfitId) ?? OUTFIT_OPTIONS[0];
-  const [modelAvailable, setModelAvailable] = useState<boolean | null>(null);
+    // Knees (children named by mesh userData not needed; use group children positions via scale hack not necessary)
+    // We model knees as separate groups inside legs: apply by traversing known refs.
+    const lKnee = leftLeg.current?.userData.knee as Group | undefined;
+    const rKnee = rightLeg.current?.userData.knee as Group | undefined;
+    const walkKnee = moving ? Math.max(0, -Math.sin(t * speed)) * (locomotion === "run" ? 0.8 : 0.45) : 0;
+    if (lKnee) lKnee.rotation.x = seatedKnee + (moving ? walkKnee : 0);
+    if (rKnee) rKnee.rotation.x = seatedKnee + (moving ? Math.max(0, Math.sin(t * speed)) * (locomotion === "run" ? 0.8 : 0.45) : 0);
+  });
 
   useEffect(() => {
-    let mounted = true;
-    void getModelAvailability().then((ok) => {
-      if (mounted) setModelAvailable(ok);
-    });
-    return () => { mounted = false; };
-  }, []);
+    // ensure knee refs exist after mount
+    if (leftLeg.current) {
+      leftLeg.current.userData.knee = leftLeg.current.children.find((c) => c.name === "knee") as Group | undefined;
+    }
+    if (rightLeg.current) {
+      rightLeg.current.userData.knee = rightLeg.current.children.find((c) => c.name === "knee") as Group | undefined;
+    }
+  });
 
-  const fallback = (
-    <GeometricAvatar
-      outfitId={props.outfitId}
-      bodyType={props.bodyType}
-      hairstyleId={props.hairstyleId}
-      skinColor={props.skinColor}
-      beardId={props.beardId}
-      hasBackpack={props.hasBackpack}
-      handItemId={props.handItemId}
-      pose={pose}
-    />
-  );
+  const torsoW = 0.42 * body.torsoScale;
+  const torsoD = 0.24 * body.torsoScale;
+  const hipW = torsoW * 0.92;
+  const armX = torsoW / 2 + 0.09;
+  const legX = hipW * 0.28;
+  const legH = 0.72 * body.legScale;
+  const upperLegH = legH * 0.52;
+  const lowerLegH = legH * 0.48;
+  const skin = skinColor;
+  const shirt = outfit.primary;
+  const pants = outfit.secondary;
+  const shoe = "#1f2937";
 
-  const showGlb = modelAvailable === true;
-  const anim = resolveAnimState(props);
+  const dead = pose === "dead";
 
   return (
-    <group>
-      {showGlb ? (
-        <AvatarErrorBoundary fallback={fallback}>
-          <Suspense fallback={fallback}>
-            <group position={pose === "seated" ? [0, GLB_SEATED_Y_OFFSET, 0] : [0, 0, 0]}>
-              <CharacterModelGltf anim={anim} accentColor={outfit.primary} />
-              {/* Backpack attached to the model back, not floating beside the body. */}
-              {pose !== "dead" && props.hasBackpack && (
-                <group position={GLB_BACKPACK_POSITION}>
-                  <mesh castShadow receiveShadow>
-                    <boxGeometry args={[0.3, 0.38, 0.14]} />
-                    <meshStandardMaterial color="#7c3f1d" roughness={0.8} />
-                  </mesh>
-                  <mesh position={[0, 0.06, 0.08]} castShadow>
-                    <boxGeometry args={[0.22, 0.16, 0.04]} />
-                    <meshStandardMaterial color="#9a5b2e" roughness={0.8} />
-                  </mesh>
-                </group>
-              )}
-              {pose !== "dead" && props.handItemId ? <HeldItem itemId={props.handItemId} /> : null}
-            </group>
-          </Suspense>
-        </AvatarErrorBoundary>
-      ) : (
-        fallback
-      )}
+    <group rotation={dead ? [Math.PI / 2, 0, 0] : [0, 0, 0]} position={dead ? [0, 0.18, 0] : [0, 0, 0]}>
+      <group ref={hips} position={[0, 0.92, 0]}>
+        {/* Hips / pelvis */}
+        <mesh position={[0, -0.05, 0]} castShadow>
+          <boxGeometry args={[hipW, 0.18, torsoD]} />
+          <meshStandardMaterial color={pants} roughness={0.8} />
+        </mesh>
 
-      {/* Etiqueta nombre (siempre visible) */}
-      <sprite position={[0, (pose === "seated" ? 1.95 : pose === "dead" ? 0.8 : 2.25), 0]} scale={[1.6, 0.4, 1]}>
+        {/* Torso / shirt */}
+        <mesh position={[0, 0.32, 0]} castShadow>
+          <boxGeometry args={[torsoW, 0.56, torsoD]} />
+          <meshStandardMaterial color={shirt} roughness={0.75} />
+        </mesh>
+        {/* Collar / chest detail */}
+        <mesh position={[0, 0.54, -0.01]} castShadow>
+          <boxGeometry args={[torsoW * 0.45, 0.1, torsoD + 0.02]} />
+          <meshStandardMaterial color={pants} roughness={0.7} />
+        </mesh>
+        {/* Backpack */}
+        {hasBackpack && !dead && (
+          <group position={[0, 0.28, 0.2]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.3, 0.38, 0.16]} />
+              <meshStandardMaterial color="#7c3f1d" roughness={0.85} />
+            </mesh>
+            <mesh position={[0, 0.05, 0.09]} castShadow>
+              <boxGeometry args={[0.2, 0.14, 0.04]} />
+              <meshStandardMaterial color="#9a5b2e" roughness={0.85} />
+            </mesh>
+          </group>
+        )}
+
+        {/* Neck + Head */}
+        <group ref={head} position={[0, 0.72, 0]}>
+          <mesh position={[0, -0.06, 0]} castShadow>
+            <cylinderGeometry args={[0.07, 0.09, 0.1, 10]} />
+            <meshStandardMaterial color={skin} roughness={0.65} />
+          </mesh>
+          <mesh castShadow>
+            <boxGeometry args={[0.3, 0.34, 0.28]} />
+            <meshStandardMaterial color={skin} roughness={0.65} />
+          </mesh>
+          {/* Eyes */}
+          <mesh position={[-0.06, 0.03, -0.145]}><boxGeometry args={[0.04, 0.035, 0.02]} /><meshStandardMaterial color="#111827" /></mesh>
+          <mesh position={[0.06, 0.03, -0.145]}><boxGeometry args={[0.04, 0.035, 0.02]} /><meshStandardMaterial color="#111827" /></mesh>
+          {/* Nose */}
+          <mesh position={[0, -0.02, -0.15]}><boxGeometry args={[0.035, 0.05, 0.03]} /><meshStandardMaterial color={skin} roughness={0.7} /></mesh>
+          <Hair hairstyleId={hairstyleId} />
+          <Beard beardId={beardId} />
+        </group>
+
+        {/* Arms */}
+        <group ref={leftArm} position={[-armX, 0.48, 0]}>
+          <mesh position={[0, -0.18, 0]} castShadow>
+            <boxGeometry args={[0.12, 0.34, 0.12]} />
+            <meshStandardMaterial color={shirt} roughness={0.75} />
+          </mesh>
+          <mesh position={[0, -0.42, 0]} castShadow>
+            <boxGeometry args={[0.1, 0.28, 0.1]} />
+            <meshStandardMaterial color={skin} roughness={0.65} />
+          </mesh>
+          <mesh position={[0, -0.6, 0]} castShadow>
+            <sphereGeometry args={[0.07, 8, 8]} />
+            <meshStandardMaterial color={skin} roughness={0.65} />
+          </mesh>
+        </group>
+        <group ref={rightArm} position={[armX, 0.48, 0]}>
+          <mesh position={[0, -0.18, 0]} castShadow>
+            <boxGeometry args={[0.12, 0.34, 0.12]} />
+            <meshStandardMaterial color={shirt} roughness={0.75} />
+          </mesh>
+          <mesh position={[0, -0.42, 0]} castShadow>
+            <boxGeometry args={[0.1, 0.28, 0.1]} />
+            <meshStandardMaterial color={skin} roughness={0.65} />
+          </mesh>
+          <mesh position={[0, -0.6, 0]} castShadow>
+            <sphereGeometry args={[0.07, 8, 8]} />
+            <meshStandardMaterial color={skin} roughness={0.65} />
+          </mesh>
+        </group>
+
+        {/* Legs (articulated with knee group) */}
+        <group ref={leftLeg} position={[-legX, -0.14, 0]}>
+          <mesh position={[0, -upperLegH / 2, 0]} castShadow>
+            <boxGeometry args={[0.16, upperLegH, 0.16]} />
+            <meshStandardMaterial color={pants} roughness={0.82} />
+          </mesh>
+          <group name="knee" position={[0, -upperLegH, 0]}>
+            <mesh position={[0, -lowerLegH / 2, 0]} castShadow>
+              <boxGeometry args={[0.13, lowerLegH, 0.14]} />
+              <meshStandardMaterial color={pants} roughness={0.82} />
+            </mesh>
+            <mesh position={[0, -lowerLegH - 0.04, -0.03]} castShadow>
+              <boxGeometry args={[0.15, 0.1, 0.28]} />
+              <meshStandardMaterial color={shoe} roughness={0.7} />
+            </mesh>
+          </group>
+        </group>
+        <group ref={rightLeg} position={[legX, -0.14, 0]}>
+          <mesh position={[0, -upperLegH / 2, 0]} castShadow>
+            <boxGeometry args={[0.16, upperLegH, 0.16]} />
+            <meshStandardMaterial color={pants} roughness={0.82} />
+          </mesh>
+          <group name="knee" position={[0, -upperLegH, 0]}>
+            <mesh position={[0, -lowerLegH / 2, 0]} castShadow>
+              <boxGeometry args={[0.13, lowerLegH, 0.14]} />
+              <meshStandardMaterial color={pants} roughness={0.82} />
+            </mesh>
+            <mesh position={[0, -lowerLegH - 0.04, -0.03]} castShadow>
+              <boxGeometry args={[0.15, 0.1, 0.28]} />
+              <meshStandardMaterial color={shoe} roughness={0.7} />
+            </mesh>
+          </group>
+        </group>
+      </group>
+
+      {/* Hand item */}
+      {!dead && <HeldItem itemId={handItemId} />}
+
+      {/* Name sprite */}
+      <sprite position={[0, pose === "seated" ? 1.85 : dead ? 0.9 : 2.25, 0]} scale={[1.6, 0.4, 1]}>
         <spriteMaterial map={nameTex} transparent depthTest={false} />
       </sprite>
     </group>

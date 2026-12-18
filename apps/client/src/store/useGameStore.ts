@@ -39,6 +39,8 @@ interface GameStore {
   readonly audioEnabled: boolean;
   readonly audioVolume: number;
   readonly nearbyPickup: NearbyPickupPrompt | null;
+  readonly touchMode: boolean;
+  readonly pointerLocked: boolean;
   // Fase 5A
   readonly userId: string;
   readonly username: string;
@@ -56,6 +58,8 @@ interface GameStore {
   readonly setAudioVolume: (volume: number) => void;
   readonly dismissNotification: () => void;
   readonly setNearbyPickup: (p: NearbyPickupPrompt | null) => void;
+  readonly setTouchMode: (enabled: boolean) => void;
+  readonly setPointerLocked: (locked: boolean) => void;
 }
 
 let notificationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,6 +117,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
   audioEnabled: false,
   audioVolume: 0.6,
   nearbyPickup: null,
+  touchMode: false,
+  pointerLocked: false,
   userId: stored.userId,
   username: stored.username,
   profile: null,
@@ -241,4 +247,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setAudioVolume: (volume) => set({ audioVolume: Math.max(0, Math.min(1, volume)) }),
   dismissNotification: () => set({ notification: null }),
   setNearbyPickup: (p) => set({ nearbyPickup: p }),
+  setTouchMode: (enabled) => set({ touchMode: enabled }),
+  setPointerLocked: (locked) => set({ pointerLocked: locked }),
 }));

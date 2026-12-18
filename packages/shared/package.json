@@ -19,7 +19,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"require('fs').cpSync('src/constants/campus-layout.json','dist/constants/campus-layout.json')\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\""
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "test": "node scripts/validate-campus-layout.mjs",
+    "validate:map": "node scripts/validate-campus-layout.mjs"
   },
   "devDependencies": {
     "typescript": "~5.9.3"

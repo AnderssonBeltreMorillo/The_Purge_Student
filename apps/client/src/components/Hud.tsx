@@ -16,6 +16,8 @@ import { useGameStore } from "../store/useGameStore";
 import { CharacterEditorModal } from "./hud/CharacterEditorModal";
 import { InventoryHUD } from "./hud/InventoryHUD";
 import { MatchSummaryModal } from "./MatchSummaryModal";
+import { MobileTouchControls } from "./ui/MobileTouchControls";
+import { movementInput, setTouchMode } from "../input/movementInput";
 
 const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
   CONNECTED: "Conectado",
@@ -112,14 +114,36 @@ export function Hud(): React.JSX.Element {
   const setAudioVolume = useGameStore((s) => s.setAudioVolume);
   const dismissNotification = useGameStore((s) => s.dismissNotification);
   const [showEditor, setShowEditor] = useState(false);
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [panelCollapsed, setPanelCollapsed] = useState(() => (typeof window !== "undefined" ? window.innerWidth < 768 : false));
   const [showScore, setShowScore] = useState(false);
   const [, setTick] = useState(0);
+  const touchMode = useGameStore((s) => s.touchMode);
+  const setStoreTouchMode = useGameStore((s) => s.setTouchMode);
+  const pointerLocked = useGameStore((s) => s.pointerLocked);
 
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 200);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    // Auto-enable touch mode on coarse pointers.
+    if (typeof window === "undefined") return;
+    const coarse = window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
+    const touch = (navigator.maxTouchPoints ?? 0) > 0;
+    if (coarse || touch) {
+      setStoreTouchMode(true);
+      setTouchMode(true);
+    }
+  }, [setStoreTouchMode]);
+
+  useEffect(() => {
+    if (showEditor && document.pointerLockElement) {
+      document.exitPointerLock?.();
+      movementInput.pointerLocked = false;
+      useGameStore.getState().setPointerLocked(false);
+    }
+  }, [showEditor]);
 
   const me = players.find((p) => p.sessionId === sessionId) ?? null;
   const myTeam = me?.teamId ? teams.find((t) => t.id === me.teamId) ?? null : null;
@@ -368,6 +392,17 @@ export function Hud(): React.JSX.Element {
               <span className="w-8 text-right text-[11px] text-slate-400">{Math.round(audioVolume * 100)}%</span>
             </div>
 
+            <div className="mt-2 flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/70 px-3 py-2">
+              <button
+                type="button"
+                onClick={() => { const next = !touchMode; setStoreTouchMode(next); setTouchMode(next); }}
+                className={`rounded-md border px-2 py-1 text-xs font-semibold transition ${touchMode ? "border-sky-400/60 bg-sky-500/15 text-sky-200" : "border-slate-500/50 bg-slate-800 text-slate-200"}`}
+              >
+                {touchMode ? "Modo Táctil: ON" : "Modo Táctil: OFF"}
+              </button>
+              <span className="text-[10px] text-slate-400">PC: clic en canvas para cámara (Pointer Lock).</span>
+            </div>
+
             <p className="mt-3 truncate font-mono text-[11px] text-slate-500" title={serverUrl}>{serverUrl}</p>
             {notification && <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-100"><span className="flex-1">{notification}</span><button type="button" onClick={dismissNotification} className="text-amber-300 hover:text-amber-100">x</button></div>}
             {error && <p className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">{error}</p>}
@@ -382,6 +417,25 @@ export function Hud(): React.JSX.Element {
           </>
         )}
       </header>
+
+      {/* Pointer lock crosshair / notice */}
+      {(phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE") && me?.isAlive && !showEditor && !touchMode && (
+        <>
+          {pointerLocked ? (
+            <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">
+              <div className="relative h-5 w-5">
+                <span className="absolute left-1/2 top-0 h-5 w-px -translate-x-1/2 bg-white/80" />
+                <span className="absolute left-0 top-1/2 h-px w-5 -translate-y-1/2 bg-white/80" />
+                <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-white/20" />
+              </div>
+            </div>
+          ) : (
+            <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-lg border border-sky-400/40 bg-slate-950/80 px-3 py-1.5 text-[11px] font-medium text-sky-100 shadow-lg backdrop-blur">
+              Clic para controlar cámara (ESC para soltar mouse)
+            </div>
+          )}
+        </>
+      )}
 
       {/* Nearby merge prompt */}
       {nearbyMergeTarget && me?.isAlive && !pendingVote && (
@@ -462,6 +516,7 @@ export function Hud(): React.JSX.Element {
       </footer>
 
       <InventoryHUD />
+      <MobileTouchControls />
       <CharacterEditorModal open={showEditor && phase === "LOBBY_BUS"} initial={myAppearance} onClose={() => setShowEditor(false)} />
     </div>
   );

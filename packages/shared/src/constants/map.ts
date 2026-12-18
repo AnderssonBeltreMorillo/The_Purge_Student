@@ -74,7 +74,7 @@ export interface CampusBuildingDef {
   readonly minZ: number;
   readonly maxX: number;
   readonly maxZ: number;
-  readonly entrance: { readonly side: string; readonly centerX: number; readonly width: number } | null;
+  readonly entrance: { readonly side: string; readonly centerX?: number; readonly centerZ?: number; readonly width: number } | null;
   readonly hallway: { readonly minX: number; readonly minZ: number; readonly maxX: number; readonly maxZ: number } | null;
   readonly rooms: readonly CampusBuildingRoom[];
 }
@@ -115,7 +115,8 @@ export const BUS_LEFT_INNER_X = -0.85; // asiento izquierdo junto al pasillo
 export const BUS_RIGHT_INNER_X = 0.85; // asiento derecho junto al pasillo
 export const BUS_WINDOW_OFFSET = 0.62; // separación hacia ventana (2 asientos contiguos por lado)
 export const BUS_SEAT_Y = 0.55;
-export const BUS_FACING_YAW = Math.PI; // mirando al frente del bus (-Z visualmente)
+/** Mirando hacia el frente del bus (parabrisas, -Z). El avatar mira por su -Z local. */
+export const BUS_FACING_YAW = 0;
 
 /** Genera los 20 asientos (5 filas x 2 izq x 2 der) con pasillo central. */
 function buildBusSeats(): readonly BusSeatDefinition[] {
@@ -253,16 +254,42 @@ export const CAMPUS_LABELS: readonly CampusLabelDef[] = Object.freeze(layout.lab
 
 export function getCampusLocationLabel(x: number, y: number, z: number): string {
   const zone = getAudioZoneForPosition(x, y, z);
+
+  // Exterior named areas (HUD labels requeridos)
+  if (zone.id === "AUDIO_ZONE_EXTERIOR" || zone.kind === "EXTERIOR" || zone.kind === "BUS") {
+    const name = zone.roomName ?? zone.name;
+    if (name === "Rotonda ITLA") return "Rotonda ITLA";
+    if (name === "Cancha ITLA") return "Cancha ITLA";
+    if (name === "Plazoleta") return "Plazoleta";
+    // fallback por posición
+    if (x >= -52 && x <= -22 && z >= 34 && z <= 58) return "Rotonda ITLA";
+    if (x >= -12 && x <= 12 && z >= 34 && z <= 58) return "Cancha ITLA";
+    return "Plazoleta";
+  }
+
   const building = zone.buildingName ?? "Campus";
   const room = zone.roomName ?? zone.name;
-  if (zone.id === "AUDIO_ZONE_EXTERIOR" || zone.kind === "EXTERIOR") {
-    return "Plazoleta Central · Exterior";
+
+  if (zone.id === "AUDIO_ZONE_INFIRMARY" || zone.kind === "INFIRMARY") {
+    return "Edificio 2 - Redes / Enfermería";
   }
-  return `${building} · ${room}`;
+  if (building.startsWith("Edificio 2")) {
+    return room && room !== building ? `Edificio 2 - Redes / ${room}` : "Edificio 2 - Redes";
+  }
+  if (building.startsWith("Edificio 3")) {
+    return room && room !== building ? `Edificio 3 - Mecatrónica / ${room}` : "Edificio 3 - Mecatrónica";
+  }
+  if (building.startsWith("Edificio 4")) {
+    return room && room !== building ? `Edificio 4 - Biblioteca / ${room}` : "Edificio 4 - Biblioteca";
+  }
+  if (building.startsWith("Edificio 1")) {
+    return room && room !== building ? `Edificio 1 / ${room}` : "Edificio 1";
+  }
+  return room && room !== building ? `${building} / ${room}` : building;
 }
 
 /* -------------------------------------------------------------------------- */
-/* Helpers geométricos (puros, usados por server y cliente)                   */
+/* Helpers geomActricos (puros, usados por server y cliente)                   */
 /* -------------------------------------------------------------------------- */
 
 /** True si el punto (x,z) está dentro del AABB en planta (ignora Y salvo rango). */

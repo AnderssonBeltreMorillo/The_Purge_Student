@@ -1,5 +1,6 @@
 import type { PlayerSnapshot, TeamSnapshot } from "../network/ColyseusClient";
 import { purgeRoomClient } from "../network/ColyseusClient";
+import { useGameStore } from "../store/useGameStore";
 
 interface Props {
   readonly players: readonly PlayerSnapshot[];
@@ -12,12 +13,14 @@ interface Props {
 
 export function MatchSummaryModal({ players, teams, sessionId, winnerType, winnerId, winnerName }: Props): React.JSX.Element {
   const me = players.find((p) => p.sessionId === sessionId) ?? null;
+  const host = useGameStore((s) => s.hostSessionId);
+  const disconnect = useGameStore((s) => s.disconnect);
   const myXpPct = me && me.xpForNextLevel > 0 ? Math.max(0, Math.min(100, (me.xpIntoCurrentLevel / me.xpForNextLevel) * 100)) : 0;
   const leveledUp = (me?.xpGained ?? 0) > 0 && me !== null && me.xpIntoCurrentLevel < me.xpGained;
 
   return (
     <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-4xl rounded-2xl border border-amber-400/40 bg-slate-950/95 p-5 shadow-2xl">
+      <div role="dialog" aria-label="Fin de partida" aria-modal="true" className="max-h-[92dvh] w-full max-w-4xl overflow-auto rounded-2xl border border-amber-400/40 bg-slate-950/95 p-5 shadow-2xl">
         <p className="text-xs font-bold uppercase tracking-[0.25em] text-amber-300">Fin de partida</p>
         <h2 className="mt-1 text-2xl font-black text-white">Ganador: {winnerType === "TEAM" ? winnerName : winnerType === "SOLO" ? `Jugador ${winnerName}` : "Sin ganador"}</h2>
 
@@ -67,8 +70,11 @@ export function MatchSummaryModal({ players, teams, sessionId, winnerType, winne
             </tbody>
           </table>
         </div>
-        <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={() => purgeRoomClient.sendResetMatchRequest()} className="rounded-lg border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-sm font-semibold text-sky-100 hover:bg-sky-500/25">Volver al Bus (Nueva Partida)</button>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+          {sessionId === host
+            ? <button type="button" onClick={() => purgeRoomClient.sendResetMatchRequest()} className="hud-btn primary">Volver al bus · Nueva partida</button>
+            : <p className="text-sm text-slate-300">Esperando al anfitrión para volver al bus.</p>}
+          <button type="button" onClick={() => void disconnect()} className="hud-btn">Salir</button>
         </div>
       </div>
     </div>

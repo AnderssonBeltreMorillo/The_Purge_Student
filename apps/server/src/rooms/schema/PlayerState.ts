@@ -1,5 +1,5 @@
 import { ArraySchema, Schema, type } from "@colyseus/schema";
-import { BASE_HEALTH, DEFAULT_CHARACTER_APPEARANCE, getSpawnPoint } from "@purge/shared";
+import { BASE_HEALTH, XP_PER_LEVEL_BASE, type AnimState, DEFAULT_CHARACTER_APPEARANCE, getSpawnPoint } from "@purge/shared";
 
 /**
  * Estado autoritativo de un jugador sincronizado por Colyseus.
@@ -63,14 +63,14 @@ export class PlayerState extends Schema {
   @type("number") level = 1;
   @type("number") totalXp = 0;
   @type("number") xpIntoCurrentLevel = 0;
-  @type("number") xpForNextLevel = 200;
+  @type("number") xpForNextLevel: number = XP_PER_LEVEL_BASE;
 
-  /** Velocidad vertical interna (no se sincroniza; usada por MovementService). */
-  velocityY = 0;
-  /** True si está apoyado en el suelo (no se sincroniza). */
-  grounded = true;
-  /** Última secuencia de input procesada (no se sincroniza). */
-  lastProcessedSeq = 0;
+  @type("number") velocityY = 0;
+  @type("boolean") grounded = true;
+  @type("number") lastProcessedSeq = 0;
+  @type("string") animState: AnimState = "seated";
+  attackReadyAt = 0;
+  inputReceivedAt = 0;
   /** Posición al iniciar canalización de botiquín (server-only). */
   healingStartX = 0;
   healingStartZ = 0;
@@ -81,14 +81,14 @@ export class PlayerState extends Schema {
     this.displayName = displayName;
   }
 
-  /** Coloca al jugador en un punto de spawn del campus mirando hacia el Edificio 2 (+Z). */
+  /** Coloca al jugador en un punto de spawn del campus mirando hacia el campus (-Z). */
   applySpawn(index: number): void {
     const p = getSpawnPoint(index);
+    this.animState = "idle";
     this.x = p.x;
     this.y = p.y;
     this.z = p.z;
-    // yaw=Math.PI => forward = +Z (hacia la fachada/entrada del Edificio 2)
-    this.rotY = Math.PI;
+    this.rotY = 0;
     this.velocityY = 0;
     this.grounded = true;
   }

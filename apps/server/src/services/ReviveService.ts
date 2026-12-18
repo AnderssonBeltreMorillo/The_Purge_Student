@@ -1,4 +1,14 @@
-import { BASE_HEALTH, REVIVE_COST_POINTS, ZONE_INFIRMARY_ED2, pointInsideAABB } from "@purge/shared";
+import {
+  BASE_HEALTH,
+  CAMPUS_COLLIDERS,
+  PLAYER_RADIUS,
+  REVIVE_COST_POINTS,
+  ZONE_INFIRMARY_ED2,
+  pointInsideAABB,
+  resolveCircleAABBCollision,
+  type GamePhase,
+} from "@purge/shared";
+import { canUseMedicalActions } from "./MedkitService.js";
 
 export interface RevivePlayerLike {
   sessionId: string;
@@ -20,22 +30,22 @@ export interface ReviveTeamLike { id: string; points: number; memberSessionIds: 
 export interface ReviveResult { ok: boolean; reason?: string }
 
 export function canRevive(params: {
-  phase: string;
+  phase: GamePhase;
   rescuer: RevivePlayerLike;
   target: RevivePlayerLike;
   team: ReviveTeamLike | null;
 }): ReviveResult {
   const { phase, rescuer, target, team } = params;
-  if (!(phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE")) {
+  if (!canUseMedicalActions(phase)) {
     return { ok: false, reason: "No se puede revivir en esta fase." };
   }
   if (!rescuer.isAlive) return { ok: false, reason: "Debes estar vivo para revivir." };
-  if (!rescuer.teamId || !team) return { ok: false, reason: "Necesitas pertenecer a un equipo." };
+  if (!rescuer.teamId || team?.id !== rescuer.teamId || !team.memberSessionIds.includes(rescuer.sessionId)) return { ok: false, reason: "Necesitas pertenecer a un equipo." };
   if (!pointInsideAABB(rescuer.x, rescuer.y, rescuer.z, ZONE_INFIRMARY_ED2)) {
     return { ok: false, reason: "Debes estar dentro de la Enfermería del Edificio 2." };
   }
   if (target.sessionId === rescuer.sessionId) return { ok: false, reason: "No puedes revivirte a ti mismo." };
-  if (target.teamId !== rescuer.teamId) return { ok: false, reason: "Solo puedes revivir a un compañero de tu equipo." };
+  if (target.teamId !== rescuer.teamId || !team.memberSessionIds.includes(target.sessionId)) return { ok: false, reason: "Solo puedes revivir a un compañero de tu equipo." };
   if (target.isAlive) return { ok: false, reason: "Ese jugador ya está vivo." };
   if (team.points < REVIVE_COST_POINTS) return { ok: false, reason: `Puntos insuficientes (se requieren ${REVIVE_COST_POINTS}).` };
   return { ok: true };
@@ -46,9 +56,15 @@ export function applyRevive(params: { rescuer: RevivePlayerLike; target: ReviveP
   team.points -= REVIVE_COST_POINTS;
   rescuer.revivesDone += 1;
   // reaparecer dentro de enfermería (zona segura)
-  target.x = (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2;
+  const spawn = resolveCircleAABBCollision(
+    (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2,
+    (ZONE_INFIRMARY_ED2.min.z + ZONE_INFIRMARY_ED2.max.z) / 2,
+    PLAYER_RADIUS,
+    CAMPUS_COLLIDERS,
+  );
+  target.x = spawn.x;
   target.y = 0;
-  target.z = (ZONE_INFIRMARY_ED2.min.z + ZONE_INFIRMARY_ED2.max.z) / 2;
+  target.z = spawn.z;
   target.hp = BASE_HEALTH;
   target.maxHp = BASE_HEALTH;
   target.isAlive = true;

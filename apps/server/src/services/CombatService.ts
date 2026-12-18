@@ -1,9 +1,15 @@
 import {
-  BASE_HEALTH,
+  ATTACK_CONE_MIN_DOT,
   getItemDefinition,
+  isItemId,
+  POINTS_PER_INDIVIDUAL_KILL,
+  POINTS_PER_TEAM_KILL,
+  POINTS_PER_SOLO_KILL,
+  campusSegmentFraction,
+  type GamePhase,
   type ItemDefinition,
-  type ItemId,
 } from "@purge/shared";
+import { dropPosition, type WorldItemLike } from "./InventoryService.js";
 
 export interface CombatPlayerLike {
   sessionId: string;
@@ -16,6 +22,7 @@ export interface CombatPlayerLike {
   maxHp: number;
   isAlive: boolean;
   lastAttackAt: number;
+  attackReadyAt: number;
   healingUntil: number;
   kills: number;
   deaths: number;
@@ -30,19 +37,12 @@ export interface CombatPlayerLike {
   hairstyleId: string;
   skinColor: string;
   beardId: string;
-  teamId?: string;
+  teamId: string;
   immunityUntil?: number;
-  pointsEarned?: number;
+  pointsEarned: number;
 }
 
-export interface DroppedWorldItem {
-  id: string;
-  itemKey: string;
-  x: number;
-  y: number;
-  z: number;
-  isBackpack: boolean;
-}
+export type DroppedWorldItem = WorldItemLike;
 
 export interface CorpseData {
   id: string;
@@ -66,136 +66,138 @@ export interface AttackResult {
   killed?: boolean;
   droppedItems?: DroppedWorldItem[];
   corpse?: CorpseData;
-  thrownStoneWorldItem?: DroppedWorldItem;
-  pointsAwardedPerMember?: number;
-  soloPointsAwarded?: number;
+  thrownWorldItem?: DroppedWorldItem;
 }
 
-function distanceXZ(ax: number, az: number, bx: number, bz: number): number {
-  return Math.hypot(ax - bx, az - bz);
-}
+type Combatant = Pick<CombatPlayerLike, "sessionId" | "x" | "y" | "z" | "rotY" | "teamId" | "isAlive" | "handItemId">;
 
 export function getWeaponFromHand(handItemId: string): ItemDefinition | null {
-  if (!handItemId) return null;
-  try {
-    const def = getItemDefinition(handItemId as ItemId);
-    if (def.kind !== "WEAPON") return null;
-    return def;
-  } catch {
-    return null;
+  if (!isItemId(handItemId)) return null;
+  const item = getItemDefinition(handItemId);
+  return item.kind === "WEAPON" ? item : null;
+}
+
+function isInFront(attacker: Combatant, target: Combatant): boolean {
+  const dx = target.x - attacker.x;
+  const dz = target.z - attacker.z;
+  const dot = -Math.sin(attacker.rotY) * dx - Math.cos(attacker.rotY) * dz;
+  return dot >= ATTACK_CONE_MIN_DOT * Math.hypot(dx, dz);
+}
+
+/** Un objetivo explícito no permite seleccionar a otro si falla la validación. */
+export function resolveAttackTarget<T extends Combatant>(
+  attacker: T,
+  players: Iterable<T>,
+  targetSessionId?: string,
+  throwStone = false,
+): T | null {
+  const weapon = getWeaponFromHand(attacker.handItemId);
+  const range = throwStone ? weapon?.throwRangeMeters : weapon?.rangeMeters;
+  let nearest: T | null = null;
+  let bestDistance = range ?? 0;
+  for (const p of players) {
+    if (targetSessionId) {
+      if (p.sessionId === targetSessionId) return p;
+      continue;
+    }
+    if (!p.isAlive || p.sessionId === attacker.sessionId || (p.teamId && p.teamId === attacker.teamId)) continue;
+    const distance = Math.hypot(p.x - attacker.x, p.y - attacker.y, p.z - attacker.z);
+    if (distance > bestDistance || !isInFront(attacker, p) || campusSegmentFraction(attacker, p) < 1) continue;
+    nearest = p;
+    bestDistance = distance;
+  }
+  return nearest;
+}
+
+interface ScoredPlayer {
+  teamId: string;
+  pointsEarned: number;
+  kills: number;
+}
+
+interface ScoredTeam {
+  points: number;
+  memberSessionIds: Iterable<string>;
+}
+
+/** Único punto de acreditación tras una baja confirmada, incluso para aliados caídos. */
+export function awardKill(
+  attacker: ScoredPlayer,
+  teams: Pick<Map<string, ScoredTeam>, "get">,
+  players: Pick<Map<string, ScoredPlayer>, "get">,
+): void {
+  attacker.kills += POINTS_PER_INDIVIDUAL_KILL;
+  if (!attacker.teamId) {
+    attacker.pointsEarned += POINTS_PER_SOLO_KILL;
+    return;
+  }
+  const team = teams.get(attacker.teamId);
+  if (!team) return;
+  team.points += POINTS_PER_TEAM_KILL;
+  for (const id of team.memberSessionIds) {
+    const member = players.get(id);
+    if (member?.teamId === attacker.teamId) member.pointsEarned += POINTS_PER_TEAM_KILL;
   }
 }
 
-export function canAttackNow(player: Pick<CombatPlayerLike, "lastAttackAt">, now: number, cooldownMs: number): boolean {
-  return now - player.lastAttackAt >= cooldownMs;
-}
-
-export function isValidAttackDistance(distance: number, rangeMeters: number): boolean {
-  return distance <= rangeMeters;
-}
-
 export function performAttack(params: {
-  phase: string;
+  phase: GamePhase;
   attacker: CombatPlayerLike;
-  target: CombatPlayerLike;
+  target: CombatPlayerLike | null;
   now: number;
   throwStone?: boolean;
   nextDroppedItemId: (suffix: string) => string;
 }): AttackResult {
   const { phase, attacker, target, now, throwStone = false, nextDroppedItemId } = params;
-
-  if (phase !== "PURGE_ACTIVE") {
-    return { ok: false, reason: "Solo puedes atacar durante la Purga Activa." };
-  }
+  if (phase !== "PURGE_ACTIVE") return { ok: false, reason: "Solo puedes atacar durante la Purga Activa." };
   if (!attacker.isAlive) return { ok: false, reason: "No puedes atacar estando eliminado." };
-  if (!target.isAlive) return { ok: false, reason: "El objetivo ya está eliminado." };
-  if (attacker.sessionId === target.sessionId) return { ok: false, reason: "No puedes atacarte." };
-
-  // Fase 4: fuego amigo / inmunidad
-  if (attacker.teamId && attacker.teamId !== "" && attacker.teamId === target.teamId) {
-    return { ok: false, reason: "No puedes atacar a un compañero de equipo." };
-  }
-  if ((attacker.immunityUntil ?? 0) > now || (target.immunityUntil ?? 0) > now) {
-    // Bloquea si alguno está en inmunidad (ventana de fusión)
-    if ((attacker.immunityUntil ?? 0) > now && (target.immunityUntil ?? 0) > now) {
-      return { ok: false, reason: "Ambos jugadores tienen inmunidad de fusión." };
-    }
-    // si atacante tiene inmunidad, igual bloqueamos para evitar abuso
-    if ((attacker.immunityUntil ?? 0) > now) {
-      return { ok: false, reason: "Tienes inmunidad temporal tras la fusión." };
-    }
-    if ((target.immunityUntil ?? 0) > now) {
-      return { ok: false, reason: "El objetivo tiene inmunidad temporal." };
-    }
-  }
+  if ((attacker.immunityUntil ?? 0) > now) return { ok: false, reason: "Tienes inmunidad temporal tras la fusión." };
+  if (attacker.healingUntil > 0) return { ok: false, reason: "Cancela la curación para atacar." };
+  if (now < attacker.attackReadyAt) return { ok: false, reason: "Ataque en cooldown." };
 
   const weapon = getWeaponFromHand(attacker.handItemId);
-  if (!weapon) {
-    return { ok: false, reason: "Necesitas un utensilio/arma en la mano para atacar (no botiquín)." };
+  if (!weapon) return { ok: false, reason: "Equipa un utensilio para atacar." };
+  const range = throwStone ? weapon.throwRangeMeters : weapon.rangeMeters;
+  if (!range) return { ok: false, reason: "Solo se pueden lanzar la Piedra y el Libro." };
+
+  if (target) {
+    if (!target.isAlive) return { ok: false, reason: "El objetivo ya está eliminado." };
+    if (attacker.sessionId === target.sessionId) return { ok: false, reason: "No puedes atacarte." };
+    if (attacker.teamId && attacker.teamId === target.teamId) return { ok: false, reason: "Fuego amigo desactivado." };
+    if ((target.immunityUntil ?? 0) > now) return { ok: false, reason: "El objetivo tiene inmunidad temporal." };
+    const distance = Math.hypot(target.x - attacker.x, target.y - attacker.y, target.z - attacker.z);
+    if (distance > range) return { ok: false, reason: `Fuera de alcance (máx. ${range} m).` };
+    if (!isInFront(attacker, target)) return { ok: false, reason: "El objetivo no está delante de ti." };
+    if (campusSegmentFraction(attacker, target) < 1) return { ok: false, reason: "Objetivo tras un obstáculo." };
   }
 
-  const isStoneThrow = throwStone === true && weapon.id === "STONE";
-  if (throwStone === true && weapon.id !== "STONE") {
-    return { ok: false, reason: "Solo la Piedra se puede lanzar." };
-  }
-
-  const range = isStoneThrow ? (weapon.throwRangeMeters ?? 8.0) : weapon.rangeMeters;
-  const cooldownMs = Math.round(weapon.useDurationSeconds * 1000);
-  if (!canAttackNow(attacker, now, cooldownMs)) {
-    return { ok: false, reason: "Ataque en cooldown." };
-  }
-
-  const dist = distanceXZ(attacker.x, attacker.z, target.x, target.z);
-  if (!isValidAttackDistance(dist, range)) {
-    // Si es lanzamiento de piedra fuera de rango, igual se considera intento inválido (no se consume).
-    return { ok: false, reason: `Fuera de alcance (${dist.toFixed(2)}m > ${range.toFixed(1)}m).` };
-  }
-
-  // Aplicar cooldown / registrar uso
+  // Incluso un fallo consume el enfriamiento del arma usada, no el de la siguiente.
   attacker.lastAttackAt = now;
-  if (!attacker.uniqueToolsUsed.includes(weapon.id)) {
-    attacker.uniqueToolsUsed.push(weapon.id);
-  }
-
-  // Daño
-  target.hp = Math.max(0, target.hp - weapon.damage);
-  // Recibir daño interrumpe curación
-  if (target.healingUntil > 0) {
-    target.healingUntil = 0;
-  }
-
-  const result: AttackResult = { ok: true, damage: weapon.damage, killed: false, droppedItems: [] };
-
-  // Lanzamiento de piedra: sale de la mano y cae en el punto de impacto (junto al objetivo)
-  if (isStoneThrow) {
+  attacker.attackReadyAt = now + Math.round(weapon.useDurationSeconds * 1000);
+  const result: AttackResult = { ok: true, killed: false };
+  if (throwStone) {
+    const dx = target ? target.x - attacker.x : -Math.sin(attacker.rotY) * range;
+    const dz = target ? target.z - attacker.z : -Math.cos(attacker.rotY) * range;
     attacker.handItemId = "";
-    result.thrownStoneWorldItem = {
-      id: nextDroppedItemId("stone_throw"),
-      itemKey: "STONE",
-      x: target.x,
-      y: 0.2,
-      z: target.z,
+    result.thrownWorldItem = {
+      id: nextDroppedItemId("throw"),
+      itemKey: weapon.id,
+      ...dropPosition(attacker, dx, dz),
       isBackpack: false,
     };
   }
 
-  if (target.hp <= 0) {
-    killPlayer(target, attacker, nextDroppedItemId, result);
-    // Puntos Fase 4 (room aplica a equipo/miembros; solo se aplica aquí directo)
-    if (attacker.teamId && attacker.teamId !== "") {
-      result.pointsAwardedPerMember = 3;
-    } else {
-      result.soloPointsAwarded = 6;
-      attacker.pointsEarned = (attacker.pointsEarned ?? 0) + 6;
-    }
-  }
-
+  if (!target) return { ...result, reason: "Sin impacto." };
+  result.damage = Math.min(target.hp, weapon.damage);
+  target.hp -= result.damage;
+  target.healingUntil = 0;
+  if (result.damage > 0 && !attacker.uniqueToolsUsed.includes(weapon.id)) attacker.uniqueToolsUsed.push(weapon.id);
+  if (target.hp <= 0) killPlayer(target, nextDroppedItemId, result);
   return result;
 }
 
 export function killPlayer(
   victim: CombatPlayerLike,
-  attacker: CombatPlayerLike | null,
   nextDroppedItemId: (suffix: string) => string,
   out: AttackResult,
 ): void {
@@ -204,42 +206,24 @@ export function killPlayer(
   victim.hp = 0;
   victim.deaths += 1;
   victim.healingUntil = 0;
-  if (attacker && attacker.sessionId !== victim.sessionId) {
-    attacker.kills += 1;
-  }
 
-  const dropped: DroppedWorldItem[] = out.droppedItems ?? [];
-  const baseX = victim.x;
-  const baseZ = victim.z;
-  let n = 0;
-  const pushDrop = (itemKey: string, isBackpack: boolean) => {
-    const angle = (n / 6) * Math.PI * 2;
-    const radius = 0.45 + (n % 3) * 0.18;
-    dropped.push({
-      id: nextDroppedItemId(`death_${victim.sessionId.slice(0, 4)}_${n}`),
-      itemKey,
-      x: baseX + Math.cos(angle) * radius,
-      y: 0.2,
-      z: baseZ + Math.sin(angle) * radius,
-      isBackpack,
-    });
-    n += 1;
-  };
-
-  // Soltar TODO: mano, bolsillo, mochila, armas mochila, botiquines mochila
-  if (victim.handItemId) pushDrop(victim.handItemId, victim.handItemId === "BACKPACK");
-  if (victim.pocketItemId) pushDrop(victim.pocketItemId, false);
-
+  // Repartir todos los despojos en una sola corona, sin superponer el séptimo al primero.
+  const contents = [victim.handItemId, victim.pocketItemId];
   if (victim.hasBackpack) {
-    // la mochila en sí
-    pushDrop("BACKPACK", true);
-    for (const weaponId of victim.backpackWeapons) {
-      if (weaponId) pushDrop(weaponId, false);
-    }
-    for (let i = 0; i < victim.backpackMedkits; i += 1) {
-      pushDrop("MEDKIT", false);
-    }
+    contents.push("BACKPACK", ...victim.backpackWeapons);
+    for (let i = 0; i < victim.backpackMedkits; i += 1) contents.push("MEDKIT");
   }
+  const drops = contents.filter(Boolean);
+  out.droppedItems = drops.map((itemKey, index) => {
+    const angle = index * (Math.PI * 2 / drops.length);
+    const radius = 0.65 + (index % 2) * 0.3;
+    return {
+      id: nextDroppedItemId(`death_${victim.sessionId}_${index}`),
+      itemKey,
+      ...dropPosition(victim, Math.cos(angle) * radius, Math.sin(angle) * radius),
+      isBackpack: itemKey === "BACKPACK",
+    };
+  });
 
   // Limpiar inventario del eliminado
   victim.handItemId = "";
@@ -248,9 +232,8 @@ export function killPlayer(
   victim.backpackWeapons = [];
   victim.backpackMedkits = 0;
 
-  out.droppedItems = dropped;
   out.corpse = {
-    id: `corpse_${victim.sessionId}_${Date.now()}`,
+    id: nextDroppedItemId(`corpse_${victim.sessionId}`),
     playerSessionId: victim.sessionId,
     displayName: victim.displayName,
     x: victim.x,
@@ -264,11 +247,4 @@ export function killPlayer(
     beardId: victim.beardId,
   };
   out.killed = true;
-}
-
-export function resetPlayerForRespawn(player: CombatPlayerLike): void {
-  player.hp = BASE_HEALTH;
-  player.maxHp = BASE_HEALTH;
-  player.isAlive = true;
-  player.healingUntil = 0;
 }

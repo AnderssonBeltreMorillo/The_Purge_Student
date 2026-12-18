@@ -1,0 +1,82 @@
+import { useEffect } from "react";
+import {
+  MEDKIT_GIVE_DISTANCE_M, MEDKIT_USE_MS, REVIVE_COST_POINTS, TEAM_MERGE_DISTANCE_M,
+  campusSegmentFraction, clamp,
+} from "@purge/shared";
+import { purgeRoomClient as room, type PlayerSnapshot } from "../../network/ColyseusClient";
+import { useGameStore } from "../../store/useGameStore";
+
+export function Interactions({ me, players, canInvite, now, revive }: {
+  me: PlayerSnapshot;
+  players: readonly PlayerSnapshot[];
+  canInvite: boolean;
+  now: number;
+  revive: () => void;
+}) {
+  const touch = useGameStore((s) => s.touchMode);
+  const near = useGameStore((s) => s.nearbyPickup);
+  const phase = useGameStore((s) => s.phase);
+  const healing = me.healingUntil > now;
+  const medical = phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
+  const hasMedkit = me.handItemId === "MEDKIT" || me.pocketItemId === "MEDKIT" || me.backpackMedkits > 0;
+  const distance = (p: PlayerSnapshot) => Math.hypot(me.x - p.x, me.y - p.y, me.z - p.z);
+  const closest = players.filter((p) => p.isAlive && p.sessionId !== me.sessionId && distance(p) <= TEAM_MERGE_DISTANCE_M)
+    .sort((a, b) => distance(a) - distance(b));
+  const invitee = canInvite ? closest.find((p) =>
+    (!me.teamId || p.teamId !== me.teamId) && campusSegmentFraction(me, p) === 1) : undefined;
+  const receiver = medical && hasMedkit && me.teamId ? closest.find((p) =>
+    p.teamId === me.teamId && distance(p) <= MEDKIT_GIVE_DISTANCE_M && campusSegmentFraction(me, p) === 1) : undefined;
+  const showRevive = medical && me.inInfirmary && me.teamId && players.some((p) => p.teamId === me.teamId && !p.isAlive);
+  const receiverId = receiver?.sessionId;
+  const inviteeId = invitee?.sessionId;
+
+  useEffect(() => {
+    function handleKey(e: KeyboardEvent) {
+      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || useGameStore.getState().modalOpen) return;
+      if (e.code === "KeyH") {
+        if (healing) room.sendUseMedkitCancel(); else room.sendUseMedkitStart();
+      }
+      if (e.code === "KeyR" && inviteeId) room.sendTeamMergeRequest(inviteeId);
+      if (e.code === "KeyT" && receiverId) room.sendGiveMedkit(receiverId);
+      if (e.code === "KeyV" && showRevive) revive();
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [healing, receiverId, inviteeId, showRevive, revive]);
+
+  if (healing) {
+    return (
+      <div className="interaction-stack">
+        <div className="channel hud-card">
+          <span>Aplicando botiquín · {((me.healingUntil - now) / 1000).toFixed(1)} s</span>
+          <progress max={MEDKIT_USE_MS} value={clamp(MEDKIT_USE_MS - me.healingUntil + now, 0, MEDKIT_USE_MS)} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="interaction-stack">
+      {showRevive && <button className="hud-btn confirm" onClick={revive}>
+        {!touch && <kbd>V</kbd>}Enfermería · Revivir ({REVIVE_COST_POINTS} pts)
+      </button>}
+      {invitee && <button className="hud-btn" onClick={() => room.sendTeamMergeRequest(invitee.sessionId)}>
+        {!touch && <kbd>R</kbd>}Hacer equipo con {invitee.displayName}
+      </button>}
+      {receiver && <button className="hud-btn confirm" onClick={() => room.sendGiveMedkit(receiver.sessionId)}>
+        {!touch && <kbd>T</kbd>}Dar botiquín a {receiver.displayName}
+      </button>}
+      {me.handItemId === "BACKPACK" && !me.hasBackpack && <button className="hud-btn" onClick={() => room.sendEquipBackpackFromHand()}>
+        {!touch && <kbd>B</kbd>}Equipar mochila en mano
+      </button>}
+      {near && <div className="flex max-w-full gap-1">
+        <button className="hud-btn loot" onClick={() => room.sendPickupItem(near.worldItemId)}>
+          {!touch && <kbd>E</kbd>}Recoger {near.label}
+        </button>
+        {near.isBackpack && !me.hasBackpack && <button className="hud-btn confirm" onClick={() => room.sendPickupItem(near.worldItemId, true)}>
+          {!touch && <kbd>F</kbd>}Equipar
+        </button>}
+      </div>}
+    </div>
+  );
+}

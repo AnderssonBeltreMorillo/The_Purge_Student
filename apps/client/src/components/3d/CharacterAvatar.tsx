@@ -1,7 +1,9 @@
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
-import { CanvasTexture, Group, SRGBColorSpace } from "three";
-import { BODY_TYPE_OPTIONS, OUTFIT_OPTIONS } from "@purge/shared";
+import { memo, useEffect, useMemo, useRef } from "react";
+import { CanvasTexture, Group, MathUtils, SRGBColorSpace, Vector3 } from "three";
+import { ATTACK_ANIMATION_MS, BODY_TYPE_OPTIONS, OUTFIT_OPTIONS, type AnimState } from "@purge/shared";
+import { bake, PaintedMesh, useOwnedGeometry } from "./LowPoly";
+import { ItemModel } from "./ItemModel";
 
 export interface CharacterAvatarProps {
   readonly name: string;
@@ -13,303 +15,244 @@ export interface CharacterAvatarProps {
   readonly beardId: string;
   readonly hasBackpack: boolean;
   readonly handItemId: string;
-  /** "standing" | "seated" | "dead" */
   readonly pose?: "standing" | "seated" | "dead";
   readonly locomotion?: "idle" | "walk" | "run";
   readonly isAttacking?: boolean;
+  readonly animState?: AnimState;
 }
 
-function makeNameTexture(name: string, isLocal: boolean): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (ctx) {
-    ctx.clearRect(0, 0, 256, 64);
-    ctx.fillStyle = isLocal ? "rgba(22,163,74,0.88)" : "rgba(15,23,42,0.82)";
-    ctx.fillRect(8, 8, 240, 48);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 28px Arial";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(name.slice(0, 16), 128, 34);
-  }
-  const t = new CanvasTexture(canvas);
-  t.colorSpace = SRGBColorSpace;
-  t.needsUpdate = true;
-  return t;
-}
-
-function HeldItem({ itemId }: { itemId: string }): React.JSX.Element | null {
-  if (!itemId) return null;
-  const color = itemId === "MEDKIT" ? "#ef4444" : itemId === "BACKPACK" ? "#92400e" : "#94a3b8";
-  const scale: [number, number, number] =
-    itemId === "BROOM" || itemId === "MOP" ? [0.06, 0.9, 0.06] :
-    itemId === "LAPTOP" ? [0.35, 0.03, 0.25] :
-    itemId === "MONITOR" ? [0.35, 0.25, 0.08] :
-    itemId === "CHAIR" ? [0.35, 0.35, 0.35] :
-    itemId === "MEDKIT" ? [0.22, 0.14, 0.16] :
-    [0.18, 0.18, 0.18];
+function NameBadge({ name, local, height }: { name: string; local: boolean; height: number }) {
+  const texture = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 384;
+    canvas.height = 72;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = local ? "#07cab0" : "#102340e6";
+      ctx.beginPath();
+      ctx.roundRect(0, 0, 384, 72, 24);
+      ctx.fill();
+      ctx.fillStyle = local ? "#082538" : "#ffffff";
+      ctx.font = "bold 40px Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(name, 192, 38, 350);
+    }
+    const tex = new CanvasTexture(canvas);
+    tex.colorSpace = SRGBColorSpace;
+    return tex;
+  }, [local, name]);
+  useEffect(() => () => texture.dispose(), [texture]);
   return (
-    <group position={[0.42, 0.78, -0.18]} rotation={[0.2, 0, 0.2]}>
-      <mesh castShadow>
-        <boxGeometry args={scale} />
-        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.12} />
-      </mesh>
-    </group>
+    <sprite position={[0, height, 0]} scale={[0.86, 0.161, 1]}>
+      <spriteMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
+    </sprite>
   );
 }
 
-function Hair({ hairstyleId, color = "#2b1f1a" }: { hairstyleId: string; color?: string }): React.JSX.Element | null {
-  if (hairstyleId === "none") return null;
-  if (hairstyleId === "short") {
-    return <mesh position={[0, 0.22, -0.01]} castShadow><boxGeometry args={[0.36, 0.16, 0.34]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>;
-  }
-  if (hairstyleId === "fade") {
-    return <mesh position={[0, 0.2, -0.01]} castShadow><boxGeometry args={[0.34, 0.1, 0.32]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>;
-  }
-  if (hairstyleId === "curly") {
-    return (
-      <group position={[0, 0.2, 0]}>
-        <mesh castShadow><sphereGeometry args={[0.21, 10, 10]} /><meshStandardMaterial color={color} roughness={1} /></mesh>
-        <mesh position={[0.12, -0.02, 0.06]} castShadow><sphereGeometry args={[0.08, 8, 8]} /><meshStandardMaterial color={color} roughness={1} /></mesh>
-        <mesh position={[-0.12, -0.02, 0.06]} castShadow><sphereGeometry args={[0.08, 8, 8]} /><meshStandardMaterial color={color} roughness={1} /></mesh>
-      </group>
-    );
-  }
-  // ponytail
-  return (
-    <group>
-      <mesh position={[0, 0.2, -0.01]} castShadow><boxGeometry args={[0.34, 0.14, 0.34]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>
-      <mesh position={[0, 0.02, 0.2]} castShadow><boxGeometry args={[0.1, 0.34, 0.1]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>
-      <mesh position={[0, -0.18, 0.23]} castShadow><sphereGeometry args={[0.06, 8, 8]} /><meshStandardMaterial color="#475569" roughness={0.6} /></mesh>
-    </group>
-  );
+const HAIR = "#241d24";
+const HAIR_LIGHT = "#412c2b";
+const INK = "#162039";
+const SNOW = "#edf5ff";
+
+function makeHead(skin: string, hair: string, beard: string) {
+  return bake((m) => {
+    m.contour(skin, [
+      [-0.15, 0.072, 0.103], [-0.107, 0.126, 0.129], [-0.014, 0.148, 0.152],
+      [0.088, 0.144, 0.153], [0.145, 0.114, 0.115], [0.173, 0.052, 0.057],
+    ], 10);
+    for (const s of [-1, 1]) {
+      m.orb(skin, [s * 0.143, -0.021, 0.015], [0.061, 0.091, 0.06]);
+      m.orb(INK, [s * 0.056, -0.009, -0.14], [0.036, 0.054, 0.024]);
+      m.box(HAIR, [s * 0.058, 0.026, -0.142], [0.057, 0.012, 0.012], [0, -s * 0.47, s * 0.11]);
+    }
+    m.orb(skin, [0, -0.041, -0.147], [0.032, 0.037, 0.035]);
+    m.box("#773c37", [0, -0.079, -0.138], [0.057, 0.009, 0.008]);
+    if (beard !== "none") {
+      const length = beard === "full_beard" ? 0.211 : beard === "short_beard" ? 0.172 : 0.149;
+      const color = beard === "stubble" ? "#62463c" : HAIR;
+      m.contour(color, [[-length, 0.077, 0.109], [-0.118, 0.13, 0.148], [-0.099, 0.136, 0.139]]);
+      for (const s of [-1, 1]) m.orb(color, [s * 0.106, -0.082, -0.07], [0.07, 0.134, 0.113]);
+    }
+    if (hair === "none") return;
+    m.contour(HAIR, [[hair === "fade" ? 0.091 : 0.053, 0.154, 0.164], [0.135, 0.159, 0.164], [0.19, 0.1, 0.099]]);
+    m.orb(HAIR, [0, 0.054, 0.084], [0.338, 0.243, 0.206]);
+    if (hair === "curly") {
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        m.orb(i % 2 ? HAIR_LIGHT : HAIR, [Math.sin(angle) * 0.116, 0.13, Math.cos(angle) * 0.117], [0.181, 0.199, 0.181]);
+      }
+      m.orb(HAIR, [0, 0.178, 0], [0.266, 0.187, 0.266]);
+    } else if (hair === "ponytail") {
+      m.orb("#08c8b1", [0, 0.067, 0.173], [0.139, 0.139, 0.106]);
+      m.orb(HAIR, [0, -0.079, 0.217], [0.155, 0.395, 0.161], [-0.26, 0, 0]);
+    } else if (hair === "short") {
+      m.orb(HAIR_LIGHT, [-0.023, 0.135, -0.094], [0.327, 0.187, 0.193], [0, 0.1, 0.25]);
+      m.orb(HAIR, [0.091, 0.097, -0.118], [0.138, 0.156, 0.13]);
+    }
+  });
 }
 
-function Beard({ beardId, color = "#2b1f1a" }: { beardId: string; color?: string }): React.JSX.Element | null {
-  if (beardId === "none") return null;
-  if (beardId === "stubble") {
-    return <mesh position={[0, -0.11, -0.13]}><boxGeometry args={[0.2, 0.04, 0.06]} /><meshStandardMaterial color={color} transparent opacity={0.45} roughness={1} /></mesh>;
-  }
-  if (beardId === "short_beard") {
-    return <mesh position={[0, -0.13, -0.12]} castShadow><boxGeometry args={[0.24, 0.1, 0.1]} /><meshStandardMaterial color={color} roughness={1} /></mesh>;
-  }
-  if (beardId === "medium_beard") {
-    return <mesh position={[0, -0.16, -0.11]} castShadow><boxGeometry args={[0.26, 0.16, 0.12]} /><meshStandardMaterial color={color} roughness={1} /></mesh>;
-  }
-  return <mesh position={[0, -0.2, -0.1]} castShadow><boxGeometry args={[0.28, 0.24, 0.14]} /><meshStandardMaterial color={color} roughness={1} /></mesh>;
+function makeTorso(outfit: typeof OUTFIT_OPTIONS[number], skin: string, backpack: boolean) {
+  const { primary, secondary, id } = outfit;
+  return bake((m) => {
+    m.contour(INK, [[-0.09, 0.164, 0.109], [0.016, 0.192, 0.125], [0.086, 0.162, 0.105]]);
+    m.contour(primary, [
+      [id === "lab_coat" ? -0.105 : 0.028, 0.195, 0.137], [0.18, 0.17, 0.117],
+      [0.364, 0.221, 0.139], [0.459, 0.226, 0.119], [0.519, 0.124, 0.097],
+    ]);
+    m.tube(skin, [0, 0.542, 0], 0.076, 0.084, 0.134);
+    m.tube(secondary, [0, 0.514, 0], 0.098, 0.119, 0.032);
+    if (id === "casual_hoodie") {
+      m.orb(secondary, [0, 0.429, 0.107], [0.346, 0.29, 0.216]);
+      for (const s of [-1, 1]) m.box(SNOW, [s * 0.045, 0.415, -0.125], [0.009, 0.148, 0.01]);
+    } else if (id === "streetwear") {
+      m.box(secondary, [0, 0.297, 0.128], [0.238, 0.065, 0.022], [0, 0, -0.26]);
+      m.box(secondary, [0, 0.297, -0.128], [0.238, 0.065, 0.022], [0, 0, 0.26]);
+    } else {
+      for (const s of [-1, 1]) {
+        m.box(secondary, [s * 0.041, 0.434, -0.127], [0.021, 0.16, 0.012], [0, 0, -s * 0.49]);
+        m.box(secondary, [s * 0.072, 0.358, 0.128], [0.102, 0.018, 0.009], [0, 0, -s * 0.19]);
+      }
+      m.box(SNOW, [0, 0.307, -0.133], [0.07, 0.103, 0.012]);
+      m.box("#049bce", [0, 0.32, -0.141], [0.049, 0.036, 0.007]);
+    }
+    if (backpack) {
+      for (const s of [-1, 1]) {
+        m.box(INK, [s * 0.146, 0.33, -0.094], [0.053, 0.355, 0.047], [0, 0, -s * 0.077]);
+        m.box(INK, [s * 0.146, 0.483, 0.01], [0.054, 0.046, 0.221]);
+      }
+    }
+  });
 }
 
-/**
- * Humanoide estudiantil estilizado/articulado (default).
- * Soldado GLB desactivado por defecto para evitar el look robótico; se mantiene la ruta como opción futura.
- */
-export function CharacterAvatar({
-  name,
-  isLocal = false,
-  outfitId,
-  bodyType,
-  hairstyleId,
-  skinColor,
-  beardId,
-  hasBackpack,
-  handItemId,
-  pose = "standing",
-  locomotion = "idle",
-  isAttacking = false,
-}: CharacterAvatarProps): React.JSX.Element {
-  const nameTex = useMemo(() => makeNameTexture(name, isLocal), [name, isLocal]);
+const thigh = bake((m) => m.contour("#263551", [[-0.417, 0.074, 0.084], [-0.173, 0.092, 0.104], [0, 0.102, 0.106]]));
+const shin = bake((m) => {
+  m.contour(INK, [[-0.382, 0.061, 0.06], [-0.112, 0.079, 0.089], [0.019, 0.073, 0.082]]);
+  m.orb("#273651", [0, -0.408, -0.041], [0.19, 0.176, 0.32]);
+  m.box(SNOW, [0, -0.457, -0.042], [0.149, 0.037, 0.26]);
+  m.box("#36bed3", [0, -0.399, 0.078], [0.091, 0.046, 0.013]);
+});
+
+const SIDES = [-1, 1] as const;
+
+export const CharacterAvatar = memo(function CharacterAvatar({
+  name, isLocal = false, outfitId, bodyType, hairstyleId, skinColor, beardId, hasBackpack, handItemId,
+  pose = "standing", locomotion = "idle", isAttacking = false, animState,
+}: CharacterAvatarProps) {
+  const action = animState ?? (pose !== "standing" ? pose : isAttacking ? "attack" : locomotion);
+  const seated = action === "seated";
+  const dead = action === "dead";
   const outfit = OUTFIT_OPTIONS.find((o) => o.id === outfitId) ?? OUTFIT_OPTIONS[0];
   const body = BODY_TYPE_OPTIONS.find((b) => b.id === bodyType) ?? BODY_TYPE_OPTIONS[1];
+  const face = useOwnedGeometry(useMemo(() => makeHead(skinColor, hairstyleId, beardId), [skinColor, hairstyleId, beardId]));
+  const shirt = useOwnedGeometry(useMemo(() => makeTorso(outfit, skinColor, hasBackpack), [outfit, skinColor, hasBackpack]));
+  const sleeve = useOwnedGeometry(useMemo(() => bake((m) => {
+    m.contour(outfit.primary, [[-0.295, 0.064, 0.068], [-0.069, 0.088, 0.09], [0.025, 0.081, 0.084], [0.059, 0.043, 0.046]]);
+    m.tube(outfit.secondary, [0, -0.263, 0], 0.072, 0.071, 0.03);
+  }), [outfit]));
+  const forearm = useOwnedGeometry(useMemo(() => bake((m) => {
+    m.contour(outfit.id === "lab_coat" ? outfit.primary : skinColor, [[-0.263, 0.045, 0.046], [-0.061, 0.063, 0.066], [0.022, 0.059, 0.062]]);
+    m.tube(INK, [0, -0.227, 0], 0.054, 0.054, 0.029);
+    m.orb(skinColor, [0, -0.299, 0], [0.131, 0.176, 0.141]);
+  }), [outfit, skinColor]));
 
-  const leftArm = useRef<Group>(null);
-  const rightArm = useRef<Group>(null);
-  const leftLeg = useRef<Group>(null);
-  const rightLeg = useRef<Group>(null);
   const hips = useRef<Group>(null);
+  const chest = useRef<Group>(null);
   const head = useRef<Group>(null);
+  const arms = useRef<Group[]>([]);
+  const elbows = useRef<Group[]>([]);
+  const legs = useRef<Group[]>([]);
+  const knees = useRef<Group[]>([]);
+  const stride = useRef(0);
+  const attack = useRef(0);
+  const collapse = useRef(0);
+  const standingHeight = body.legScale * 0.88;
+  const world = useMemo(() => new Vector3(), []);
 
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    const moving = locomotion !== "idle" && pose === "standing";
-    const speed = locomotion === "run" ? 10 : 6;
-    const swing = moving ? Math.sin(t * speed) * (locomotion === "run" ? 0.75 : 0.45) : Math.sin(t * 1.8) * 0.05;
-    const bob = moving ? Math.abs(Math.sin(t * speed)) * 0.03 : Math.sin(t * 1.8) * 0.01;
-
-    if (hips.current) hips.current.position.y = (pose === "seated" ? 0.58 : 0.92) + (pose === "standing" ? bob : 0);
-
-    const seatedLeg = pose === "seated" ? -1.45 : 0;
-    const seatedKnee = pose === "seated" ? 1.25 : 0;
-    if (leftLeg.current) leftLeg.current.rotation.x = seatedLeg + (moving ? swing : 0);
-    if (rightLeg.current) rightLeg.current.rotation.x = seatedLeg + (moving ? -swing : 0);
-
-    // Arms. Seated keeps them relaxed forward; attack punches right arm.
-    const idleArm = Math.sin(t * 1.8 + 0.3) * 0.04;
-    const attackPunch = isAttacking ? -1.1 : 0;
-    if (leftArm.current) leftArm.current.rotation.x = (pose === "seated" ? -0.35 : 0.08) + (moving ? -swing * 0.8 : idleArm);
-    if (rightArm.current) rightArm.current.rotation.x = (pose === "seated" ? -0.35 : 0.08) + (moving ? swing * 0.8 : -idleArm) + attackPunch;
-    if (head.current) head.current.rotation.y = Math.sin(t * 0.8) * 0.04;
-    if (head.current) head.current.rotation.x = isAttacking ? -0.08 : 0;
-
-    // Knees (children named by mesh userData not needed; use group children positions via scale hack not necessary)
-    // We model knees as separate groups inside legs: apply by traversing known refs.
-    const lKnee = leftLeg.current?.userData.knee as Group | undefined;
-    const rKnee = rightLeg.current?.userData.knee as Group | undefined;
-    const walkKnee = moving ? Math.max(0, -Math.sin(t * speed)) * (locomotion === "run" ? 0.8 : 0.45) : 0;
-    if (lKnee) lKnee.rotation.x = seatedKnee + (moving ? walkKnee : 0);
-    if (rKnee) rKnee.rotation.x = seatedKnee + (moving ? Math.max(0, Math.sin(t * speed)) * (locomotion === "run" ? 0.8 : 0.45) : 0);
-  });
-
-  useEffect(() => {
-    // ensure knee refs exist after mount
-    if (leftLeg.current) {
-      leftLeg.current.userData.knee = leftLeg.current.children.find((c) => c.name === "knee") as Group | undefined;
+  useFrame(({ clock, camera }, dt) => {
+    const base = hips.current;
+    if (!base || !head.current || !chest.current) return;
+    const t = clock.elapsedTime;
+    const running = action === "run";
+    const moving = action === "walk" || running;
+    if (moving) stride.current += dt * (running ? 11 : 7.4);
+    attack.current = action === "attack" ? Math.min(1, attack.current + dt * 1000 / ATTACK_ANIMATION_MS) : 0;
+    const strike = Math.sin(Math.PI * Math.sqrt(attack.current));
+    const cycle = moving ? Math.sin(stride.current) : 0;
+    const swing = cycle * (running ? 0.77 : 0.48);
+    const healing = action === "heal";
+    const breath = Math.sin(t * 2.5) * 0.008;
+    if (dead) {
+      collapse.current = MathUtils.damp(collapse.current, 1, 9, dt);
+      base.rotation.x = collapse.current * Math.PI / 2;
+      base.position.y = MathUtils.lerp(standingHeight, 0.186, collapse.current);
+      if (collapse.current > 0.999) return;
+    } else {
+      base.position.y = seated ? 0.567 : standingHeight + breath + Math.abs(cycle) * 0.04;
     }
-    if (rightLeg.current) {
-      rightLeg.current.userData.knee = rightLeg.current.children.find((c) => c.name === "knee") as Group | undefined;
-    }
+    if (!isLocal && !seated && !dead && base.getWorldPosition(world).distanceToSquared(camera.position) > 32 ** 2) return;
+    const damp = (initial: number, goal: number) => MathUtils.damp(initial, goal, 24, dt);
+    chest.current.rotation.x = damp(chest.current.rotation.x, healing || running ? -0.19 : seated ? -0.065 : -0.1 * strike);
+    chest.current.rotation.y = damp(chest.current.rotation.y, 0.52 * strike - swing * 0.19);
+    head.current.rotation.x = damp(head.current.rotation.x, healing ? -0.37 : running ? 0.13 : 0);
+    head.current.rotation.y = dead ? 0.4 : Math.sin(t * 0.84) * 0.056 - 0.32 * strike;
+    SIDES.forEach((side, i) => {
+      const right = side === 1;
+      const leg = legs.current[i], knee = knees.current[i], arm = arms.current[i], elbow = elbows.current[i];
+      const bend = Math.max(0, -side * cycle) * (running ? 1.03 : 0.53);
+      leg.rotation.x = damp(leg.rotation.x, seated ? 1.57 : swing * side + bend * 0.47);
+      knee.rotation.x = damp(knee.rotation.x, seated ? -1.57 : -bend);
+      const pump = running ? 0.93 : 0.24;
+      arm.rotation.x = damp(arm.rotation.x, seated ? 0.3 : healing ? 0.64 + side * Math.sin(t * 7) * 0.1
+        : right && strike > 0 ? strike * 1.94 : -swing * side + breath * 3);
+      arm.rotation.z = damp(arm.rotation.z, side * (dead ? 0.64 : healing ? -0.35 : 0.103));
+      elbow.rotation.x = damp(elbow.rotation.x, seated ? 1.03 : healing ? 1.61 : dead ? 0.19 : right && handItemId ? 0.65 : pump);
+    });
   });
-
-  const torsoW = 0.42 * body.torsoScale;
-  const torsoD = 0.24 * body.torsoScale;
-  const hipW = torsoW * 0.92;
-  const armX = torsoW / 2 + 0.09;
-  const legX = hipW * 0.28;
-  const legH = 0.72 * body.legScale;
-  const upperLegH = legH * 0.52;
-  const lowerLegH = legH * 0.48;
-  const skin = skinColor;
-  const shirt = outfit.primary;
-  const pants = outfit.secondary;
-  const shoe = "#1f2937";
-
-  const dead = pose === "dead";
 
   return (
-    <group rotation={dead ? [Math.PI / 2, 0, 0] : [0, 0, 0]} position={dead ? [0, 0.18, 0] : [0, 0, 0]}>
-      <group ref={hips} position={[0, 0.92, 0]}>
-        {/* Hips / pelvis */}
-        <mesh position={[0, -0.05, 0]} castShadow>
-          <boxGeometry args={[hipW, 0.18, torsoD]} />
-          <meshStandardMaterial color={pants} roughness={0.8} />
-        </mesh>
-
-        {/* Torso / shirt */}
-        <mesh position={[0, 0.32, 0]} castShadow>
-          <boxGeometry args={[torsoW, 0.56, torsoD]} />
-          <meshStandardMaterial color={shirt} roughness={0.75} />
-        </mesh>
-        {/* Collar / chest detail */}
-        <mesh position={[0, 0.54, -0.01]} castShadow>
-          <boxGeometry args={[torsoW * 0.45, 0.1, torsoD + 0.02]} />
-          <meshStandardMaterial color={pants} roughness={0.7} />
-        </mesh>
-        {/* Backpack */}
-        {hasBackpack && !dead && (
-          <group position={[0, 0.28, 0.2]}>
-            <mesh castShadow>
-              <boxGeometry args={[0.3, 0.38, 0.16]} />
-              <meshStandardMaterial color="#7c3f1d" roughness={0.85} />
-            </mesh>
-            <mesh position={[0, 0.05, 0.09]} castShadow>
-              <boxGeometry args={[0.2, 0.14, 0.04]} />
-              <meshStandardMaterial color="#9a5b2e" roughness={0.85} />
-            </mesh>
+    <group>
+      <group ref={hips} position={[0, seated ? 0.567 : standingHeight, 0]}>
+        <group ref={chest}>
+          <group scale={[body.torsoScale, 1, body.torsoScale]}>
+            <PaintedMesh geometry={shirt} />
           </group>
-        )}
-
-        {/* Neck + Head */}
-        <group ref={head} position={[0, 0.72, 0]}>
-          <mesh position={[0, -0.06, 0]} castShadow>
-            <cylinderGeometry args={[0.07, 0.09, 0.1, 10]} />
-            <meshStandardMaterial color={skin} roughness={0.65} />
-          </mesh>
-          <mesh castShadow>
-            <boxGeometry args={[0.3, 0.34, 0.28]} />
-            <meshStandardMaterial color={skin} roughness={0.65} />
-          </mesh>
-          {/* Eyes */}
-          <mesh position={[-0.06, 0.03, -0.145]}><boxGeometry args={[0.04, 0.035, 0.02]} /><meshStandardMaterial color="#111827" /></mesh>
-          <mesh position={[0.06, 0.03, -0.145]}><boxGeometry args={[0.04, 0.035, 0.02]} /><meshStandardMaterial color="#111827" /></mesh>
-          {/* Nose */}
-          <mesh position={[0, -0.02, -0.15]}><boxGeometry args={[0.035, 0.05, 0.03]} /><meshStandardMaterial color={skin} roughness={0.7} /></mesh>
-          <Hair hairstyleId={hairstyleId} />
-          <Beard beardId={beardId} />
-        </group>
-
-        {/* Arms */}
-        <group ref={leftArm} position={[-armX, 0.48, 0]}>
-          <mesh position={[0, -0.18, 0]} castShadow>
-            <boxGeometry args={[0.12, 0.34, 0.12]} />
-            <meshStandardMaterial color={shirt} roughness={0.75} />
-          </mesh>
-          <mesh position={[0, -0.42, 0]} castShadow>
-            <boxGeometry args={[0.1, 0.28, 0.1]} />
-            <meshStandardMaterial color={skin} roughness={0.65} />
-          </mesh>
-          <mesh position={[0, -0.6, 0]} castShadow>
-            <sphereGeometry args={[0.07, 8, 8]} />
-            <meshStandardMaterial color={skin} roughness={0.65} />
-          </mesh>
-        </group>
-        <group ref={rightArm} position={[armX, 0.48, 0]}>
-          <mesh position={[0, -0.18, 0]} castShadow>
-            <boxGeometry args={[0.12, 0.34, 0.12]} />
-            <meshStandardMaterial color={shirt} roughness={0.75} />
-          </mesh>
-          <mesh position={[0, -0.42, 0]} castShadow>
-            <boxGeometry args={[0.1, 0.28, 0.1]} />
-            <meshStandardMaterial color={skin} roughness={0.65} />
-          </mesh>
-          <mesh position={[0, -0.6, 0]} castShadow>
-            <sphereGeometry args={[0.07, 8, 8]} />
-            <meshStandardMaterial color={skin} roughness={0.65} />
-          </mesh>
-        </group>
-
-        {/* Legs (articulated with knee group) */}
-        <group ref={leftLeg} position={[-legX, -0.14, 0]}>
-          <mesh position={[0, -upperLegH / 2, 0]} castShadow>
-            <boxGeometry args={[0.16, upperLegH, 0.16]} />
-            <meshStandardMaterial color={pants} roughness={0.82} />
-          </mesh>
-          <group name="knee" position={[0, -upperLegH, 0]}>
-            <mesh position={[0, -lowerLegH / 2, 0]} castShadow>
-              <boxGeometry args={[0.13, lowerLegH, 0.14]} />
-              <meshStandardMaterial color={pants} roughness={0.82} />
-            </mesh>
-            <mesh position={[0, -lowerLegH - 0.04, -0.03]} castShadow>
-              <boxGeometry args={[0.15, 0.1, 0.28]} />
-              <meshStandardMaterial color={shoe} roughness={0.7} />
-            </mesh>
+          {hasBackpack && !dead && (
+            <group position={[0, 0.277, 0.221]}>
+              <ItemModel itemId="BACKPACK" />
+            </group>
+          )}
+          <group ref={head} position={[0, 0.725, -0.017]}>
+            <PaintedMesh geometry={face} />
           </group>
+          {SIDES.map((side, i) => (
+            <group key={side} ref={(node) => { if (node) arms.current[i] = node; }} position={[side * 0.228 * body.torsoScale, 0.434, 0]}>
+              <PaintedMesh geometry={sleeve} />
+              <group ref={(node) => { if (node) elbows.current[i] = node; }} position={[0, -0.283, 0]}>
+                <PaintedMesh geometry={forearm} />
+                {side === 1 && !dead && (
+                  <group position={[0.043, -0.311, -0.083]} rotation={[-0.92, 0, -0.33]} scale={0.78}>
+                    <ItemModel itemId={action === "heal" ? "MEDKIT" : handItemId} />
+                  </group>
+                )}
+              </group>
+            </group>
+          ))}
         </group>
-        <group ref={rightLeg} position={[legX, -0.14, 0]}>
-          <mesh position={[0, -upperLegH / 2, 0]} castShadow>
-            <boxGeometry args={[0.16, upperLegH, 0.16]} />
-            <meshStandardMaterial color={pants} roughness={0.82} />
-          </mesh>
-          <group name="knee" position={[0, -upperLegH, 0]}>
-            <mesh position={[0, -lowerLegH / 2, 0]} castShadow>
-              <boxGeometry args={[0.13, lowerLegH, 0.14]} />
-              <meshStandardMaterial color={pants} roughness={0.82} />
-            </mesh>
-            <mesh position={[0, -lowerLegH - 0.04, -0.03]} castShadow>
-              <boxGeometry args={[0.15, 0.1, 0.28]} />
-              <meshStandardMaterial color={shoe} roughness={0.7} />
-            </mesh>
+        {SIDES.map((side, i) => (
+          <group key={side} ref={(node) => { if (node) legs.current[i] = node; }}
+            position={[side * 0.102 * body.torsoScale, 0, 0]} scale={body.legScale} rotation={[seated ? 1.57 : 0, 0, side * 0.035]}>
+            <PaintedMesh geometry={thigh} />
+            <group ref={(node) => { if (node) knees.current[i] = node; }} position={[0, -0.405, 0]} rotation={[seated ? -1.57 : 0, 0, 0]}>
+              <PaintedMesh geometry={shin} />
+            </group>
           </group>
-        </group>
+        ))}
       </group>
-
-      {/* Hand item */}
-      {!dead && <HeldItem itemId={handItemId} />}
-
-      {/* Name sprite */}
-      <sprite position={[0, pose === "seated" ? 1.85 : dead ? 0.9 : 2.25, 0]} scale={[1.6, 0.4, 1]}>
-        <spriteMaterial map={nameTex} transparent depthTest={false} />
-      </sprite>
+      {!dead && name && (seated || !isLocal) && (
+        <NameBadge local={isLocal} name={name} height={seated ? 1.694 : 2.025} />
+      )}
     </group>
   );
-}
+});

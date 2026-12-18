@@ -14,10 +14,10 @@ export const PURGE_ACTIVE_DURATION_MS = 300_000;
 /** Pre-Purga: 1 minuto 30 segundos. */
 export const PRE_PURGE_DURATION_MS = 90_000;
 
-/** Pausa de Purgaci�n: 1 minuto 30 segundos. */
+/** Pausa de Purgación: 1 minuto 30 segundos. */
 export const PURGE_PAUSE_DURATION_MS = 90_000;
 
-// Alias expl�citos (Fase 4 spec)
+// Alias explícitos (Fase 4 spec)
 export const PRE_PURGE_MS = PRE_PURGE_DURATION_MS;
 export const PURGE_ACTIVE_MS = PURGE_ACTIVE_DURATION_MS;
 export const PURGE_PAUSE_MS = PURGE_PAUSE_DURATION_MS;
@@ -183,7 +183,7 @@ export function computeLevelProgression(totalXp: number): LevelProgression {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Fase 4 - Equipos / Fusi�n / Puntos / XP                                    */
+/* Fase 4 - Equipos / Fusión / Puntos / XP                                    */
 /* -------------------------------------------------------------------------- */
 
 export const MAX_TEAM_SIZE = TEAM_MAX_PLAYERS;
@@ -199,3 +199,15 @@ export const XP_UNIQUE_TOOL = 25;
 export const XP_TEAM_FORMED = 30;
 export const XP_REVIVE = 40;
 export const XP_VICTORY = 100;
+
+export const BUS_TRANSIT_DURATION_MS = 6_000;
+export const TEAM_MERGE_DISTANCE_M = 5;
+export const ATTACK_CONE_MIN_DOT = 0.5;
+export const LOOT_PER_PLAYER = 3;
+export const LOOT_MIN_Y = 0.35;
+export const ATTACK_ANIMATION_MS = 340;
+export const PROJECTILE_FLIGHT_MS = 250;
+export const PING_INTERVAL_MS = 5_000;
+export const INPUT_TIMEOUT_MS = 250;
+export const ACTION_WINDOW_MS = 1_000;
+export const ACTION_BURST_LIMIT = 6;

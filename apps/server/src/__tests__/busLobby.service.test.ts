@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUS_SEATS_BY_ID } from "@purge/shared";
+import { BUS_SEATS_BY_ID, BUS_SEAT_COUNT } from "@purge/shared";
 import {
   assignBusSeats,
   canStartMatch,
@@ -144,5 +144,15 @@ describe("BusLobbyService", () => {
         { sessionId: "p2", teamId: "" },
       ]).ok,
     ).toBe(true);
+  });
+
+  it("prioriza impares para solitarios y al llenarse no deja jugadores sin asiento", () => {
+    const solos = Array.from({ length: BUS_SEAT_COUNT }, (_, i) => ({ sessionId: String(i), teamId: "" }));
+    const all = assignBusSeats(solos);
+    expect(new Set(all.map((a) => a.seatId)).size).toBe(BUS_SEAT_COUNT);
+    expect(all.slice(0, BUS_SEAT_COUNT / 2).every((a) => BUS_SEATS_BY_ID[a.seatId].slot === 0)).toBe(true);
+    const mixed = assignBusSeats(solos.map((p, i) => ({ ...p, teamId: i < 15 ? String(Math.floor(i / 5)) : "" })));
+    expect(new Set(mixed.map((a) => a.seatId)).size).toBe(BUS_SEAT_COUNT);
+    expect(mixed.slice(0, 15).filter((a) => BUS_SEATS_BY_ID[a.seatId].slot === 0)).toHaveLength(9);
   });
 });

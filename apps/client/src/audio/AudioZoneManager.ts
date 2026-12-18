@@ -1,4 +1,4 @@
-import type { AudioZoneId } from "@purge/shared";
+import { CAMPUS_AUDIO_ZONES, type GamePhase } from "@purge/shared";
 
 export type AudioSceneKey =
   | "LOBBY_BUS"
@@ -13,11 +13,10 @@ export type AudioSceneKey =
 interface ZoneSound {
   key: AudioSceneKey;
   gain: GainNode;
-  sources: AudioNode[];
   stop: () => void;
 }
 
-// Noise nodes are created inline in buildSound.
+type Cue = "siren" | "cease" | "revive" | "heal" | "pickup" | "hit" | "damage" | "step";
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -35,8 +34,6 @@ function createNoiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
   return buffer;
 }
 
-// (helper removed: noise is created per-sound in buildSound)
-
 /**
  * Audio procedural por zona/fase usando Web Audio API.
  * No depende de archivos externos. Requiere gesto de usuario para iniciar.
@@ -52,21 +49,14 @@ export class AudioZoneManager {
 
   async enable(): Promise<void> {
     this.enabled = true;
-    await this.ensureContext();
+    this.ensureContext();
     this.applyVolume();
+    if (this.currentKey) this.setScene(this.currentKey);
   }
 
   disable(): void {
     this.enabled = false;
     this.applyVolume();
-  }
-
-  setEnabled(enabled: boolean): void {
-    if (enabled) {
-      void this.enable();
-    } else {
-      this.disable();
-    }
   }
 
   setVolume(volume: number): void {
@@ -75,12 +65,9 @@ export class AudioZoneManager {
   }
 
   /** Cambia la escena/ambiente activo con crossfade suave. */
-  async setScene(key: AudioSceneKey): Promise<void> {
-    if (this.currentKey === key) return;
+  setScene(key: AudioSceneKey): void {
     this.currentKey = key;
-    if (!this.enabled) return;
-    await this.ensureContext();
-    if (!this.ctx || !this.master) return;
+    if (!this.enabled || this.currentSound?.key === key || !this.ctx || !this.master) return;
 
     const next = this.buildSound(key, this.ctx, this.master);
     const prev = this.currentSound;
@@ -95,22 +82,65 @@ export class AudioZoneManager {
       prev.gain.gain.cancelScheduledValues(now);
       prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.gain.gain.value), now);
       prev.gain.gain.linearRampToValueAtTime(0.0001, now + 0.8);
-      window.setTimeout(() => {
-        try {
-          prev.stop();
-        } catch {
-          // noop
+      window.setTimeout(prev.stop, 900);
+    }
+  }
+
+  /** Una sola mezcla para ambiente, señales de fase y acciones confirmadas. */
+  play(cue: Cue): void {
+    const ctx = this.ctx;
+    const master = this.master;
+    if (!this.enabled || !ctx || ctx.state !== "running" || !master) return;
+    const tone = (from: number, to: number, length: number, volume: number, delay = 0, type: OscillatorType = "sine") => {
+      const start = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const envelope = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, start);
+      osc.frequency.exponentialRampToValueAtTime(to, start + length);
+      envelope.gain.setValueAtTime(0, start);
+      envelope.gain.linearRampToValueAtTime(volume, start + 0.008);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      osc.connect(envelope).connect(master);
+      osc.start(start);
+      osc.stop(start + length);
+    };
+    switch (cue) {
+      case "siren":
+        for (const delay of [0, 0.45, 0.9]) tone(450, 970, 0.65, 0.13, delay, "triangle");
+        break;
+      case "cease":
+        tone(740, 740, 0.4, 0.08);
+        tone(494, 494, 0.65, 0.08, 0.17);
+        break;
+      case "revive":
+        [523, 659, 784, 1046].forEach((freq, i) => tone(freq, freq, 0.32, 0.065, i * 0.1));
+        break;
+      case "heal":
+        tone(392, 784, 0.5, 0.075);
+        break;
+      case "pickup":
+        tone(610, 960, 0.13, 0.06, 0, "triangle");
+        break;
+      case "damage":
+      case "hit":
+        tone(225, 48, 0.21, cue === "damage" ? 0.21 : 0.14, 0, "triangle");
+        tone(620, 90, 0.07, 0.08);
+        break;
+      case "step": {
+        const tile = this.currentKey === "AUDIO_ZONE_BATHROOM";
+        tone(115, 61, 0.12, 0.047, 0, "triangle");
+        if (this.currentKey !== "AUDIO_ZONE_EXTERIOR") tone(530, 185, 0.06, 0.026);
+        if (tile || this.currentKey === "AUDIO_ZONE_HALLWAY") {
+          tone(tile ? 740 : 375, 145, 0.16, 0.011, tile ? 0.041 : 0.095);
         }
-      }, 900);
+        break;
+      }
     }
   }
 
   dispose(): void {
-    try {
-      this.currentSound?.stop();
-    } catch {
-      // noop
-    }
+    this.currentSound?.stop();
     this.currentSound = null;
     this.currentKey = null;
     if (this.ctx) {
@@ -118,25 +148,32 @@ export class AudioZoneManager {
     }
     this.ctx = null;
     this.master = null;
+    this.noiseBuffer = null;
+    this.enabled = false;
   }
 
-  private async ensureContext(): Promise<void> {
+  /** Se llama únicamente desde gestos, también tras suspensiones de Safari. */
+  resumeOnGesture = (): void => {
+    if (this.enabled && this.ctx && this.ctx.state !== "running") {
+      void this.ctx.resume().catch(() => { /* reintentar en el próximo gesto */ });
+    }
+  };
+
+  private ensureContext(): void {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return; // Navegador sin salida de audio disponible.
+      }
       this.master = this.ctx.createGain();
       this.master.gain.value = this.enabled ? this.volume : 0;
       this.master.connect(this.ctx.destination);
       this.noiseBuffer = createNoiseBuffer(this.ctx, 2);
     }
-    if (this.ctx.state === "suspended") {
-      try {
-        await this.ctx.resume();
-      } catch {
-        // autoplay policy; se reintentará en próximo gesto
-      }
-    }
+    this.resumeOnGesture();
   }
 
   private applyVolume(): void {
@@ -150,7 +187,6 @@ export class AudioZoneManager {
     const gain = ctx.createGain();
     gain.gain.value = 0.0001;
     gain.connect(destination);
-    const sources: AudioNode[] = [];
     const stops: Array<() => void> = [];
 
     const addNoise = (opts: { type: BiquadFilterType; freq: number; q?: number; gain: number; detune?: number }) => {
@@ -167,7 +203,6 @@ export class AudioZoneManager {
       filter.connect(g);
       g.connect(gain);
       source.start();
-      sources.push(source, filter, g);
       stops.push(() => {
         try { source.stop(); } catch { /* noop */ }
       });
@@ -183,7 +218,6 @@ export class AudioZoneManager {
       osc.connect(g);
       g.connect(gain);
       osc.start();
-      sources.push(osc, g);
       stops.push(() => {
         try { osc.stop(); } catch { /* noop */ }
       });
@@ -197,7 +231,6 @@ export class AudioZoneManager {
         lfo.connect(lfoGain);
         lfoGain.connect(g.gain);
         lfo.start();
-        sources.push(lfo, lfoGain);
         stops.push(() => {
           try { lfo.stop(); } catch { /* noop */ }
         });
@@ -257,7 +290,6 @@ export class AudioZoneManager {
     return {
       key,
       gain,
-      sources,
       stop: () => {
         stops.forEach((s) => s());
         try { gain.disconnect(); } catch { /* noop */ }
@@ -267,21 +299,20 @@ export class AudioZoneManager {
 }
 
 /** Mapea fase + zona a la escena de audio correcta. */
-export function resolveAudioScene(phase: string, zoneId: string | undefined): AudioSceneKey {
+export function resolveAudioScene(phase: GamePhase, zoneId: string | undefined): AudioSceneKey {
   if (phase === "LOBBY_BUS") return "LOBBY_BUS";
   if (phase === "BUS_TRANSIT") return "BUS_TRANSIT";
-  switch (zoneId as AudioZoneId) {
-    case "AUDIO_ZONE_EXTERIOR":
-      return "AUDIO_ZONE_EXTERIOR";
-    case "AUDIO_ZONE_CLASSROOM":
+  const kind = CAMPUS_AUDIO_ZONES.find((zone) => zone.id === zoneId)?.kind;
+  switch (kind ?? zoneId?.replace(/^AUDIO_ZONE_/, "")) {
+    case "CLASSROOM":
       return "AUDIO_ZONE_CLASSROOM";
-    case "AUDIO_ZONE_OFFICE":
+    case "OFFICE":
       return "AUDIO_ZONE_OFFICE";
-    case "AUDIO_ZONE_BATHROOM":
+    case "BATHROOM":
       return "AUDIO_ZONE_BATHROOM";
-    case "AUDIO_ZONE_INFIRMARY":
+    case "INFIRMARY":
       return "AUDIO_ZONE_INFIRMARY";
-    case "AUDIO_ZONE_HALLWAY":
+    case "HALLWAY":
       return "AUDIO_ZONE_HALLWAY";
     default:
       return "AUDIO_ZONE_EXTERIOR";

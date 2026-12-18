@@ -13,6 +13,8 @@ export class GameState extends Schema {
   /** Fase actual del flujo de partida (inicia en `LOBBY_BUS`). */
   @type("string") phase: GamePhase = INITIAL_GAME_PHASE;
 
+  @type("string") hostSessionId = "";
+
   /** Cantidad de jugadores conectados a la sala. */
   @type("number") playersCount = 0;
 

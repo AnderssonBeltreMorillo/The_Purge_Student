@@ -1,4 +1,5 @@
-import { INITIAL_GAME_PHASE, type GamePhase, type UserProfileRecord } from "@purge/shared";
+import { INITIAL_GAME_PHASE, PROJECTILE_FLIGHT_MS, XP_PER_LEVEL_BASE,
+  type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload, type GamePhase, type UserProfileRecord } from "@purge/shared";
 import { create } from "zustand";
 import {
   purgeRoomClient,
@@ -18,7 +19,28 @@ export interface NearbyPickupPrompt {
   readonly distance: number;
 }
 
+function spectatorTargets(players: readonly PlayerSnapshot[], id: string | null): PlayerSnapshot[] {
+  const me = players.find((p) => p.sessionId === id);
+  if (!me || me.isAlive) return [];
+  const alive = players.filter((p) => p.isAlive);
+  const allies = alive.filter((p) => me.teamId && p.teamId === me.teamId);
+  return allies.length ? allies : alive;
+}
+
+const emptyEvents = {
+  feedback: null, killFeed: [], projectiles: [], spectateId: null, nearbyPickup: null,
+};
+
 interface GameStore {
+  readonly hostSessionId: string;
+  readonly pingMs: number | null;
+  readonly clockOffsetMs: number;
+  readonly spectateId: string | null;
+  readonly cycleSpectator: () => void;
+  readonly modalOpen: boolean;
+  readonly feedback: CombatFeedbackPayload | null;
+  readonly killFeed: readonly KillFeedPayload[];
+  readonly projectiles: readonly ProjectilePayload[];
   readonly status: ConnectionStatus;
   readonly phase: GamePhase;
   readonly playersCount: number;
@@ -97,6 +119,16 @@ function saveIdentity(userId: string, username: string): void {
 const stored = loadStoredIdentity();
 
 export const useGameStore = create<GameStore>((set, get) => ({
+  ...emptyEvents,
+  hostSessionId: "",
+  modalOpen: false,
+  pingMs: null,
+  clockOffsetMs: 0,
+  cycleSpectator: () => set(({ players, sessionId, spectateId }) => {
+    const targets = spectatorTargets(players, sessionId);
+    const i = targets.findIndex((p) => p.sessionId === spectateId);
+    return { spectateId: targets[(i + 1) % targets.length]?.sessionId ?? null };
+  }),
   status: "DISCONNECTED",
   phase: INITIAL_GAME_PHASE,
   playersCount: 0,
@@ -116,8 +148,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   serverUrl: purgeRoomClient.url,
   audioEnabled: false,
   audioVolume: 0.6,
-  nearbyPickup: null,
-  touchMode: false,
+  touchMode: navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches,
   pointerLocked: false,
   userId: stored.userId,
   username: stored.username,
@@ -153,7 +184,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         level: 1,
         totalXp: 0,
         xpIntoCurrentLevel: 0,
-        xpForNextLevel: 200,
+        xpForNextLevel: XP_PER_LEVEL_BASE,
         appearance: { outfitId: "itla_uniform", bodyType: "standard", hairstyleId: "short", skinColor: "#C69066", beardId: "none" },
         stats: { kills: 0, deaths: 0, matchesPlayed: 0, wins: 0, totalPoints: 0, revivesDone: 0, teamsFormedCount: 0, uniqueToolsUsed: [] },
       };
@@ -186,23 +217,26 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({ status: "CONNECTING", error: null, notification: null });
 
     await purgeRoomClient.connect({
-      onStatus: (status) => set({ status }),
+      onStatus: (status) => set(status === "DISCONNECTED"
+        ? { status, ...emptyEvents, hasJoinedBus: false, modalOpen: false, phase: INITIAL_GAME_PHASE, sessionId: null, players: [], pingMs: null }
+        : { status }),
       onSessionId: (sessionId) => set({ sessionId }),
-      onState: (snapshot: PurgeRoomSnapshot) =>
-        set({
-          phase: snapshot.phase,
-          playersCount: snapshot.playersCount,
-          phaseEndsAt: snapshot.phaseEndsAt,
-          players: snapshot.players,
-          worldItems: snapshot.worldItems,
-          corpses: snapshot.corpses,
-          teams: snapshot.teams,
-          mergeProposals: snapshot.mergeProposals,
-          purgeCycleCount: snapshot.purgeCycleCount,
-          winnerType: snapshot.winnerType,
-          winnerId: snapshot.winnerId,
-          winnerName: snapshot.winnerName,
-        }),
+      onFeedback: (feedback) => set({ feedback }),
+      onFeed: (entry) => set((s) => ({ killFeed: [entry, ...s.killFeed].slice(0, 4) })),
+      onPing: (pingMs, clockOffsetMs) => set({ pingMs, clockOffsetMs }),
+      onProjectile: (shot) => {
+        set((s) => ({ projectiles: [...s.projectiles, shot] }));
+        window.setTimeout(() => set((s) => ({
+          projectiles: s.projectiles.filter((p) => p !== shot),
+        })), PROJECTILE_FLIGHT_MS);
+      },
+      onState: (snapshot: PurgeRoomSnapshot) => set((s) => {
+        const targets = spectatorTargets(snapshot.players, s.sessionId);
+        const spectateId = targets.find((p) => p.sessionId === s.spectateId)?.sessionId ?? targets[0]?.sessionId ?? null;
+        return snapshot.phase === "LOBBY_BUS" && s.phase !== snapshot.phase
+          ? { ...snapshot, ...emptyEvents, modalOpen: false }
+          : { ...snapshot, spectateId };
+      }),
       onError: (message) => {
         set({ error: message });
         if (errorTimer) clearTimeout(errorTimer);
@@ -225,6 +259,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   disconnect: async () => {
     await purgeRoomClient.disconnect();
     set({
+      ...emptyEvents, modalOpen: false, pingMs: null, clockOffsetMs: 0, hostSessionId: "",
       status: "DISCONNECTED",
       playersCount: 0,
       phase: INITIAL_GAME_PHASE,

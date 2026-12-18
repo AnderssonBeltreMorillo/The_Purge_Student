@@ -1,4 +1,4 @@
-import { MEDKIT_HEAL } from "./balance.js";
+import { MEDKIT_HEAL, MEDKIT_USE_MS } from "./balance.js";
 
 /** Tamaño de inventario de un objeto. */
 export type ItemSize = "SMALL" | "LARGE";
@@ -46,7 +46,7 @@ export interface ItemDefinition {
   readonly heal: number;
   /** Alcance cuerpo a cuerpo en metros (0 si es de uso propio). */
   readonly rangeMeters: number;
-  /** Alcance de lanzamiento en metros (solo la Piedra se puede lanzar). */
+  /** Alcance de lanzamiento en metros (Piedra o Libro). */
   readonly throwRangeMeters?: number;
   /** Duración del ataque/uso en segundos. */
   readonly useDurationSeconds: number;
@@ -87,6 +87,7 @@ export const ITEMS_CATALOG = {
     damage: 18,
     heal: 0,
     rangeMeters: 1.6,
+    throwRangeMeters: 1.6,
     useDurationSeconds: 0.8,
   },
   KEYBOARD: {
@@ -129,7 +130,7 @@ export const ITEMS_CATALOG = {
     damage: 0,
     heal: MEDKIT_HEAL,
     rangeMeters: 0,
-    useDurationSeconds: 3.0,
+    useDurationSeconds: MEDKIT_USE_MS / 1000,
   },
 
   // ------------------------------ Grandes ----------------------------------
@@ -241,4 +242,8 @@ export const WEAPONS: readonly ItemDefinition[] = Object.freeze(
 /** Recupera la definición de un objeto por su identificador. */
 export function getItemDefinition(id: ItemId): ItemDefinition {
   return ITEMS_CATALOG[id];
+}
+
+export function isItemId(value: unknown): value is ItemId {
+  return typeof value === "string" && Object.hasOwn(ITEMS_CATALOG, value);
 }

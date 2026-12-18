@@ -1,0 +1,42 @@
+import { audioZoneManager } from "../../audio/AudioZoneManager";
+import { useGameStore } from "../../store/useGameStore";
+
+export function Settings() {
+  const audio = useGameStore((s) => s.audioEnabled);
+  const volume = useGameStore((s) => s.audioVolume);
+  const touch = useGameStore((s) => s.touchMode);
+  const setAudioEnabled = useGameStore((s) => s.setAudioEnabled);
+  const setVolume = useGameStore((s) => s.setAudioVolume);
+  const setTouchMode = useGameStore((s) => s.setTouchMode);
+  const disconnect = useGameStore((s) => s.disconnect);
+
+  return (
+    <div className="space-y-4 text-sm text-slate-200">
+      <div className="flex items-center gap-3">
+        <button className="hud-btn" aria-pressed={audio} onClick={() => {
+          if (audio) audioZoneManager.disable(); else void audioZoneManager.enable();
+          setAudioEnabled(!audio);
+        }}>{audio ? "Silenciar" : "Activar audio"}</button>
+        <input className="min-w-0 flex-1 accent-sky-400" type="range" min={0} max={100} aria-label="Volumen"
+          value={Math.round(volume * 100)} onChange={(e) => setVolume(Number(e.target.value) / 100)} />
+        <span>{Math.round(volume * 100)}%</span>
+      </div>
+      <button className="hud-btn" aria-pressed={touch} onClick={() => setTouchMode(!touch)}>
+        Controles táctiles: {touch ? "activados" : "desactivados"}
+      </button>
+      <div className="space-y-2 text-xs leading-relaxed text-slate-300">
+        {touch ? <>
+          <p>Mueve el joystick al borde para correr. Desliza a la derecha de la pantalla para mirar.</p>
+          <p>Toca un objeto del inventario para intercambiarlo con el de la mano. Toca el reloj para abrir el marcador.</p>
+        </> : <>
+          <p><b>WASD</b> mover · <b>Shift</b> correr · <b>Espacio</b> saltar · <b>Esc</b> liberar ratón</p>
+          <p><b>Clic izq.</b> atacar · <b>Clic der.</b> lanzar piedra o libro · <b>Tab</b> marcador</p>
+          <p><b>E</b> recoger · <b>F</b> equipar mochila · <b>B</b> equipar desde la mano · <b>G</b> soltar · <b>2–5</b> intercambiar</p>
+          <p><b>H</b> curar o cancelar · <b>T</b> entregar botiquín · <b>R</b> hacer equipo · <b>C</b> cambiar espectador</p>
+        </>}
+        <p>Radar: flecha amarilla para tu posición, puntos verdes para aliados y cruz para la Enfermería.</p>
+      </div>
+      <button className="hud-btn danger w-full" onClick={() => void disconnect()}>Salir de la sala</button>
+    </div>
+  );
+}

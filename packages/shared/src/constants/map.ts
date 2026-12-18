@@ -196,54 +196,18 @@ export const PICKUP_MAX_DISTANCE = 2.0;
 
 export const CAMPUS_AUDIO_ZONES: readonly AudioZoneDefinition[] = Object.freeze(layout.audioZones);
 
-/** Compat: zona exterior principal. */
-export const AUDIO_ZONE_EXTERIOR: AudioZoneDefinition =
-  CAMPUS_AUDIO_ZONES.find((z) => z.id === "AUDIO_ZONE_EXTERIOR") ?? {
-    id: "AUDIO_ZONE_EXTERIOR",
-    name: "Exterior",
-    bounds: MAP_BOUNDS,
-    priority: 10,
-  };
-
-export const AUDIO_ZONE_HALLWAY: AudioZoneDefinition =
-  CAMPUS_AUDIO_ZONES.find((z) => z.id === "AUDIO_ZONE_HALLWAY") ?? {
-    id: "AUDIO_ZONE_HALLWAY",
-    name: "Pasillo",
-    bounds: { id: "AUDIO_ZONE_HALLWAY", min: { x: -2, y: 0, z: 0 }, max: { x: 2, y: 4, z: 24 } },
-    priority: 20,
-  };
-
-export const AUDIO_ZONE_CLASSROOM: AudioZoneDefinition =
-  CAMPUS_AUDIO_ZONES.find((z) => z.id === "AUDIO_ZONE_CLASSROOM") ?? {
-    id: "AUDIO_ZONE_CLASSROOM",
-    name: "Aula",
-    bounds: { id: "AUDIO_ZONE_CLASSROOM", min: { x: -12, y: 0, z: -6 }, max: { x: -2.5, y: 4, z: 8 } },
-    priority: 30,
-  };
-
-export const AUDIO_ZONE_OFFICE: AudioZoneDefinition =
-  CAMPUS_AUDIO_ZONES.find((z) => z.id === "AUDIO_ZONE_OFFICE") ?? {
-    id: "AUDIO_ZONE_OFFICE",
-    name: "Oficina",
-    bounds: { id: "AUDIO_ZONE_OFFICE", min: { x: 2.5, y: 0, z: -6 }, max: { x: 12, y: 4, z: 8 } },
-    priority: 30,
-  };
-
-export const AUDIO_ZONE_BATHROOM: AudioZoneDefinition =
-  CAMPUS_AUDIO_ZONES.find((z) => z.id === "AUDIO_ZONE_BATHROOM") ?? {
-    id: "AUDIO_ZONE_BATHROOM",
-    name: "Baño",
-    bounds: { id: "AUDIO_ZONE_BATHROOM", min: { x: -12, y: 0, z: 12 }, max: { x: -2.5, y: 4, z: 22 } },
-    priority: 30,
-  };
-
-export const AUDIO_ZONE_INFIRMARY: AudioZoneDefinition =
-  CAMPUS_AUDIO_ZONES.find((z) => z.id === "AUDIO_ZONE_INFIRMARY") ?? {
-    id: "AUDIO_ZONE_INFIRMARY",
-    name: "Enfermería Edificio 2",
-    bounds: ZONE_INFIRMARY_ED2,
-    priority: 40,
-  };
+/** Referencias semánticas; no mantener una segunda geometría de audio. */
+function zoneOfKind(kind: string): AudioZoneDefinition {
+  const zone = CAMPUS_AUDIO_ZONES.find((z) => z.kind === kind);
+  if (!zone) throw new Error("Falta zona de audio: " + kind);
+  return zone;
+}
+export const AUDIO_ZONE_EXTERIOR = zoneOfKind("EXTERIOR");
+export const AUDIO_ZONE_HALLWAY = zoneOfKind("HALLWAY");
+export const AUDIO_ZONE_CLASSROOM = zoneOfKind("CLASSROOM");
+export const AUDIO_ZONE_OFFICE = zoneOfKind("OFFICE");
+export const AUDIO_ZONE_BATHROOM = zoneOfKind("BATHROOM");
+export const AUDIO_ZONE_INFIRMARY = zoneOfKind("INFIRMARY");
 
 /** Punto interior del bus usado como referencia de zona de audio en lobby/transit. */
 export const BUS_AUDIO_ZONE_ID: AudioZoneId = "AUDIO_ZONE_BUS";
@@ -252,44 +216,59 @@ export const BUS_AUDIO_ZONE_ID: AudioZoneId = "AUDIO_ZONE_BUS";
 export const CAMPUS_BUILDINGS: readonly CampusBuildingDef[] = Object.freeze(layout.buildings);
 export const CAMPUS_LABELS: readonly CampusLabelDef[] = Object.freeze(layout.labels);
 
+export const CAMPUS_ROADS = [
+  { name: "Av. Panamericana", x: -63, z: 0, width: 10, depth: 140 },
+  { name: "ITLA Rd", x: 0, z: 63, width: 140, depth: 10 },
+  { name: "C. Cibernético ITLA Rd", x: 0, z: -63, width: 140, depth: 10 },
+  { name: "Acceso oeste", x: -46, z: 45, width: 24, depth: 8 },
+  { name: "Acceso sur", x: -35, z: 55, width: 8, depth: 20 },
+] as const;
+
+const islands = CAMPUS_COLLIDERS.filter((box) => box.id.startsWith("COL_ROTONDA_"));
+
 export function getCampusLocationLabel(x: number, y: number, z: number): string {
   const zone = getAudioZoneForPosition(x, y, z);
+  if (zone.buildingName) {
+    const room = zone.roomName;
+    return room && room !== zone.buildingName ? zone.buildingName + " / " + room : zone.buildingName;
+  }
+  const court = CAMPUS_BUILDINGS.find((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+  if (court) return court.name;
+  for (const box of islands) {
+    if (pointInsideAABB(x, 0, z, box, 5)) return "Rotonda " + box.id.slice("COL_ROTONDA_".length);
+  }
+  const road = CAMPUS_ROADS.find((r) => Math.abs(x-r.x) <= r.width/2 && Math.abs(z-r.z) <= r.depth/2);
+  if (road) return road.name;
+  if (zone.id !== AUDIO_ZONE_EXTERIOR.id) return zone.name;
+  if (x < -47) return "Paseo oeste";
+  if (x > 35) return "Paseo este";
+  return z < -8 ? "Jardines norte" : z > 14 ? "Jardines sur" : "Paseo central";
+}
 
-  // Exterior named areas (HUD labels requeridos)
-  if (zone.id === "AUDIO_ZONE_EXTERIOR" || zone.kind === "EXTERIOR" || zone.kind === "BUS") {
-    const name = zone.roomName ?? zone.name;
-    if (name === "Rotonda ITLA") return "Rotonda ITLA";
-    if (name === "Cancha ITLA") return "Cancha ITLA";
-    if (name === "Plazoleta") return "Plazoleta";
-    // fallback por posición
-    if (x >= -52 && x <= -22 && z >= 34 && z <= 58) return "Rotonda ITLA";
-    if (x >= -12 && x <= 12 && z >= 34 && z <= 58) return "Cancha ITLA";
-    return "Plazoleta";
+/** Fracción libre del segmento antes del primer sólido. Una fracción de 1 indica vía libre. */
+export function campusSegmentFraction(from: Vec3, to: Vec3, padding = 0): number {
+  let nearest = 1;
+  boxes: for (const box of CAMPUS_COLLIDERS) {
+    let enter = 0, exit = nearest;
+    for (const axis of ["x", "y", "z"] as const) {
+      const delta = to[axis] - from[axis];
+      const low = box.min[axis] - padding - from[axis];
+      const high = box.max[axis] + padding - from[axis];
+      if (delta === 0) {
+        if (low > 0 || high < 0) continue boxes;
+        continue;
+      }
+      enter = Math.max(enter, (delta > 0 ? low : high) / delta);
+      exit = Math.min(exit, (delta > 0 ? high : low) / delta);
+      if (exit < enter) continue boxes;
+    }
+    nearest = enter;
   }
-
-  const building = zone.buildingName ?? "Campus";
-  const room = zone.roomName ?? zone.name;
-
-  if (zone.id === "AUDIO_ZONE_INFIRMARY" || zone.kind === "INFIRMARY") {
-    return "Edificio 2 - Redes / Enfermería";
-  }
-  if (building.startsWith("Edificio 2")) {
-    return room && room !== building ? `Edificio 2 - Redes / ${room}` : "Edificio 2 - Redes";
-  }
-  if (building.startsWith("Edificio 3")) {
-    return room && room !== building ? `Edificio 3 - Mecatrónica / ${room}` : "Edificio 3 - Mecatrónica";
-  }
-  if (building.startsWith("Edificio 4")) {
-    return room && room !== building ? `Edificio 4 - Biblioteca / ${room}` : "Edificio 4 - Biblioteca";
-  }
-  if (building.startsWith("Edificio 1")) {
-    return room && room !== building ? `Edificio 1 / ${room}` : "Edificio 1";
-  }
-  return room && room !== building ? `${building} / ${room}` : building;
+  return nearest;
 }
 
 /* -------------------------------------------------------------------------- */
-/* Helpers geomActricos (puros, usados por server y cliente)                   */
+/* Helpers geométricos (puros, usados por server y cliente)                   */
 /* -------------------------------------------------------------------------- */
 
 /** True si el punto (x,z) está dentro del AABB en planta (ignora Y salvo rango). */

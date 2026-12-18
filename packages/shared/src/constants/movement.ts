@@ -1,3 +1,8 @@
+import {
+  CAMPUS_COLLIDERS, MAP_BOUNDS, clamp, resolveCircleAABBCollision, type AABB, type Vec3,
+} from "./map.js";
+import type { PlayerInputPayload } from "../types/network.js";
+
 /**
  * Constantes de movimiento autoritativo (Fase 1).
  * Compartidas para que el cliente pueda hacer predicción local con los mismos límites.
@@ -27,3 +32,149 @@ export const INPUT_DEADZONE = 0.05;
 
 /** Límite máximo de desplazamiento por tick (anti-teletransporte). */
 export const MAX_DISPLACEMENT_PER_TICK = SPRINT_SPEED_MPS * MOVEMENT_TICK_S * 1.5;
+
+/** Normaliza y clampea un eje de entrada a [-1, 1] con deadzone. */
+export function sanitizeAxis(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  const clamped = clamp(value, -1, 1);
+  return Math.abs(clamped) < INPUT_DEADZONE ? 0 : clamped;
+}
+
+/** Normaliza yaw a número finito. */
+export function sanitizeYaw(value: unknown, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return value;
+}
+
+export function sanitizeInput(input: Partial<PlayerInputPayload> | null | undefined): PlayerInputPayload {
+  return {
+    moveX: sanitizeAxis(input?.moveX),
+    moveZ: sanitizeAxis(input?.moveZ),
+    yaw: sanitizeYaw(input?.yaw, 0),
+    sprint: input?.sprint === true,
+    jump: input?.jump === true,
+    seq: typeof input?.seq === "number" && Number.isFinite(input.seq) ? Math.floor(input.seq) : 0,
+  };
+}
+
+/**
+ * Limita la velocidad solicitada y calcula el desplazamiento de un tick.
+ * moveZ > 0 = avanzar, moveX > 0 = strafe derecha (en espacio local de cámara).
+ */
+export function computeMovementDelta(
+  input: PlayerInputPayload,
+  yaw: number,
+): { dx: number; dz: number; speed: number } {
+  let mx = sanitizeAxis(input.moveX);
+  let mz = sanitizeAxis(input.moveZ);
+
+  // Limita magnitud a 1 (evita diagonal más rápida).
+  const mag = Math.hypot(mx, mz);
+  if (mag > 1) {
+    mx /= mag;
+    mz /= mag;
+  }
+
+  const speed = input.sprint ? SPRINT_SPEED_MPS : WALK_SPEED_MPS;
+
+  // Espacio local -> mundo usando yaw (yaw=0 mira hacia -Z).
+  const sin = Math.sin(yaw);
+  const cos = Math.cos(yaw);
+  // forward local (0,0,-1) rotado por yaw: (-sin, -cos)
+  // right local (1,0,0) rotado por yaw: (cos, -sin)
+  const worldX = mx * cos + mz * -sin;
+  const worldZ = mx * -sin + mz * -cos;
+
+  return {
+    dx: worldX * speed * MOVEMENT_TICK_S,
+    dz: worldZ * speed * MOVEMENT_TICK_S,
+    speed,
+  };
+}
+
+/** Aplica clamp a los límites del mapa. */
+export function clampToMapBounds(x: number, z: number, bounds: AABB = MAP_BOUNDS): { x: number; z: number } {
+  const minX = bounds.min.x + PLAYER_RADIUS;
+  const maxX = bounds.max.x - PLAYER_RADIUS;
+  const minZ = bounds.min.z + PLAYER_RADIUS;
+  const maxZ = bounds.max.z - PLAYER_RADIUS;
+  return {
+    x: clamp(x, minX, maxX),
+    z: clamp(z, minZ, maxZ),
+  };
+}
+
+/**
+ * Rechaza teletransporte/exceso de velocidad: si el delta solicitado excede el máximo
+ * por tick, se recorta al máximo permitido.
+ */
+export function clampDisplacement(
+  currentX: number,
+  currentZ: number,
+  targetX: number,
+  targetZ: number,
+  maxDisplacement: number = MAX_DISPLACEMENT_PER_TICK,
+): { x: number; z: number; rejectedTeleport: boolean } {
+  const dx = targetX - currentX;
+  const dz = targetZ - currentZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= maxDisplacement) {
+    return { x: targetX, z: targetZ, rejectedTeleport: false };
+  }
+  if (dist === 0) {
+    return { x: currentX, z: currentZ, rejectedTeleport: false };
+  }
+  const scale = maxDisplacement / dist;
+  return {
+    x: currentX + dx * scale,
+    z: currentZ + dz * scale,
+    rejectedTeleport: true,
+  };
+}
+
+/** Paso cinemático común para reproducir inputs sin inferir consecuencias de juego. */
+export function projectMotion(
+  player: Vec3 & { velocityY: number; grounded: boolean },
+  input: PlayerInputPayload, colliders: readonly AABB[] = CAMPUS_COLLIDERS,
+) {
+  const yaw = input.yaw;
+  const { dx, dz } = computeMovementDelta(input, yaw);
+  const requestedX = player.x + dx;
+  const requestedZ = player.z + dz;
+
+  // Anti-teleport/exceso de velocidad (defensa en profundidad).
+  const limited = clampDisplacement(player.x, player.z, requestedX, requestedZ);
+
+  // Colisión contra muros.
+  const resolved = resolveCircleAABBCollision(limited.x, limited.z, PLAYER_RADIUS, colliders);
+
+  // Clamp a límites del mapa.
+  const bounded = clampToMapBounds(resolved.x, resolved.z);
+
+  // Gravedad / salto simple.
+  let velocityY = player.velocityY;
+  let y = player.y;
+  let grounded = player.grounded;
+
+  if (grounded && input.jump) {
+    velocityY = JUMP_VELOCITY_MPS;
+    grounded = false;
+  }
+
+  if (!grounded || velocityY !== 0) {
+    velocityY -= GRAVITY_MPS2 * MOVEMENT_TICK_S;
+    y += velocityY * MOVEMENT_TICK_S;
+    if (y <= 0) {
+      y = 0;
+      velocityY = 0;
+      grounded = true;
+    }
+  } else {
+    y = 0;
+  }
+
+  return {
+    x: bounded.x, y, z: bounded.z, rotY: yaw, velocityY, grounded,
+    collided: resolved.collided, rejectedTeleport: limited.rejectedTeleport,
+  };
+}

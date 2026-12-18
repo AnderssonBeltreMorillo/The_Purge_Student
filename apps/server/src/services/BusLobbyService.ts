@@ -74,133 +74,46 @@ export function canStartMatch(players: readonly LobbyPlayerLike[]): QuorumResult
 }
 
 /**
- * Asigna asientos del bus.
- *
- * Reglas:
- * - Filas 2+2 con pasillo central (usa `BUS_SEAT_ASSIGNMENT_ORDER`).
- * - Integrantes de un mismo equipo quedan contiguos (emparejados en asientos adyacentes).
- * - Jugadores individuales o el integrante impar de un equipo (1,3,5...) ocupan un asiento
- *   "impar/solo" (aisle) sin sentar a un rival a su lado.
- *
- * La función es pura y determinística.
+ * Conserva los pares de cada equipo. Los sobrantes usan pasillo (número impar);
+ * solo se ocupan las ventanas sueltas cuando se agotan los asientos impares.
  */
 export function assignBusSeats(players: readonly LobbyPlayerLike[]): SeatAssignment[] {
+  const groups = new Map<string, LobbyPlayerLike[]>();
+  for (const player of players) {
+    const team = normalizeTeamId(player.teamId);
+    const key = team ? `team:${team}` : `solo:${player.sessionId}`;
+    const group = groups.get(key) ?? [];
+    group.push(player);
+    groups.set(key, group);
+  }
+
   const assignments: SeatAssignment[] = [];
-  const used = new Set<string>();
-
-  // Pares contiguos según orden real: [slot0,slot1] por cada lado/fila.
-  const pairPool: Array<[string, string]> = [];
-  for (let i = 0; i < BUS_SEAT_ASSIGNMENT_ORDER.length; i += 2) {
-    const a = BUS_SEAT_ASSIGNMENT_ORDER[i];
-    const b = BUS_SEAT_ASSIGNMENT_ORDER[i + 1];
-    if (a && b) pairPool.push([a, b]);
-    else if (a) pairPool.push([a, a]); // no debería ocurrir (20 es par)
-  }
-
-  // Singles disponibles (asientos sueltos que no deben emparejar rivales).
-  const singlePool: string[] = [];
-
-  const takePair = (): [string, string] | undefined => {
-    while (pairPool.length > 0) {
-      const pair = pairPool.shift();
-      if (!pair) return undefined;
-      const [a, b] = pair;
-      if (!used.has(a) && !used.has(b)) return [a, b];
-      // si uno quedó usado, rescata el libre como single
-      if (!used.has(a)) singlePool.push(a);
-      if (!used.has(b)) singlePool.push(b);
-    }
-    return undefined;
+  const windows: string[] = [];
+  let next = 0;
+  const seats = BUS_SEAT_ASSIGNMENT_ORDER;
+  const assign = (player: LobbyPlayerLike, seatId: string | undefined) => {
+    if (seatId) assignments.push({ sessionId: player.sessionId, seatId });
   };
 
-  const takeSingle = (blockNeighborForRival = false): string | undefined => {
-    while (singlePool.length > 0) {
-      const s = singlePool.shift();
-      if (s && !used.has(s)) {
-        used.add(s);
-        return s;
-      }
-    }
-    // fallback: romper un par y usar solo el primer asiento
-    const pair = takePair();
-    if (pair) {
-      const [a, b] = pair;
-      used.add(a);
-      if (!used.has(b)) {
-        if (blockNeighborForRival) {
-          // Reserva el asiento contiguo para que ningún rival quede al lado.
-          used.add(b);
-        } else {
-          singlePool.push(b);
-        }
-      }
-      return a;
-    }
-    return undefined;
-  };
-
-  const takeContiguousPair = (): [string, string] | undefined => {
-    const pair = takePair();
-    if (!pair) return undefined;
-    const [a, b] = pair;
-    used.add(a);
-    used.add(b);
-    return [a, b];
-  };
-
-  // Agrupa jugadores por equipo (orden estable por teamId, luego orden de llegada).
-  const teams = new Map<string, LobbyPlayerLike[]>();
-  const individuals: LobbyPlayerLike[] = [];
-  for (const p of players) {
-    const teamId = normalizeTeamId(p.teamId);
-    if (teamId) {
-      const list = teams.get(teamId) ?? [];
-      list.push({ ...p, teamId });
-      teams.set(teamId, list);
-    } else {
-      individuals.push(p);
-    }
-  }
-
-  const sortedTeams = [...teams.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-
-  // Equipos: pares contiguos; el sobrante impar va a asiento solo.
-  for (const [, members] of sortedTeams) {
+  // Los grupos grandes primero, de modo que ningún individual fragmente un par.
+  const ordered = [...groups.values()].sort((a, b) => b.length - a.length);
+  const pairCount = ordered.reduce((count, group) => count + Math.floor(group.length / 2), 0);
+  let spareAisles = seats.length / 2 - pairCount;
+  for (const group of ordered) {
     let i = 0;
-    while (i + 1 < members.length) {
-      const pair = takeContiguousPair();
-      if (pair) {
-        assignments.push({ sessionId: members[i].sessionId, seatId: pair[0] });
-        assignments.push({ sessionId: members[i + 1].sessionId, seatId: pair[1] });
-      } else {
-        const s1 = takeSingle();
-        const s2 = takeSingle();
-        if (s1) assignments.push({ sessionId: members[i].sessionId, seatId: s1 });
-        if (s2) assignments.push({ sessionId: members[i + 1].sessionId, seatId: s2 });
-      }
-      i += 2;
+    while (i + 1 < group.length) {
+      assign(group[i++], seats[next++]);
+      assign(group[i++], seats[next++]);
     }
-    if (i < members.length) {
-      // Miembro impar: asiento solo. El adyacente se bloquea para no sentar un rival al lado.
-      const pair = takePair();
-      if (pair) {
-        const [oddSeat, spareSeat] = pair;
-        used.add(oddSeat);
-        used.add(spareSeat);
-        assignments.push({ sessionId: members[i].sessionId, seatId: oddSeat });
-      } else {
-        const s = takeSingle(true);
-        if (s) assignments.push({ sessionId: members[i].sessionId, seatId: s });
-      }
+    if (i === group.length) continue;
+    if (spareAisles > 0) {
+      assign(group[i], seats[next++]);
+      windows.push(seats[next++]);
+      spareAisles -= 1;
+    } else {
+      assign(group[i], windows.shift());
     }
   }
-
-  // Individuales: siempre en asientos singles, bloqueando el adyacente para no sentar rivales juntos.
-  for (const p of individuals) {
-    const s = takeSingle(true);
-    if (s) assignments.push({ sessionId: p.sessionId, seatId: s });
-  }
-
   return assignments;
 }
 

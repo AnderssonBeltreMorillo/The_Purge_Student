@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyRevive, canRevive, type RevivePlayerLike, type ReviveTeamLike } from "../services/ReviveService.js";
-import { REVIVE_COST_POINTS, SPAWN_PLAYER_POINTS, ZONE_INFIRMARY_ED2 } from "@purge/shared";
+import { CAMPUS_COLLIDERS, PLAYER_RADIUS, circleIntersectsAABB, REVIVE_COST_POINTS, SPAWN_PLAYER_POINTS, ZONE_INFIRMARY_ED2 } from "@purge/shared";
 
 function makePlayer(id: string, overrides: Partial<RevivePlayerLike> = {}): RevivePlayerLike {
   return {
@@ -27,7 +27,7 @@ function makeTeam(points = 10): ReviveTeamLike {
 }
 
 describe("ReviveService", () => {
-  it("revivir exitoso dentro de ZONE_INFIRMARY_ED2 descuenta 7 puntos y reaparece con 100 HP e inventario vacío", () => {
+  it.each(["PURGE_ACTIVE", "PURGE_PAUSE"] as const)("en %s descuenta 7 puntos y revive con 100 HP e inventario vacío dentro de la enfermería", (phase) => {
     const rescuer = makePlayer("rescuer", { isAlive: true });
     const target = makePlayer("downed", {
       isAlive: false,
@@ -39,14 +39,14 @@ describe("ReviveService", () => {
       backpackWeapons: ["BROOM"],
       backpackMedkits: 2,
     });
-    const team = makeTeam(10);
+    const team = makeTeam(7);
 
-    const check = canRevive({ phase: "PURGE_ACTIVE", rescuer, target, team });
+    const check = canRevive({ phase, rescuer, target, team });
     expect(check.ok).toBe(true);
 
     applyRevive({ rescuer, target, team });
 
-    expect(team.points).toBe(10 - REVIVE_COST_POINTS);
+    expect(team.points).toBe(7 - REVIVE_COST_POINTS);
     expect(rescuer.revivesDone).toBe(1);
     expect(target.isAlive).toBe(true);
     expect(target.hp).toBe(100);
@@ -61,6 +61,7 @@ describe("ReviveService", () => {
     expect(target.x).toBeLessThanOrEqual(ZONE_INFIRMARY_ED2.max.x);
     expect(target.z).toBeGreaterThanOrEqual(ZONE_INFIRMARY_ED2.min.z);
     expect(target.z).toBeLessThanOrEqual(ZONE_INFIRMARY_ED2.max.z);
+    expect(CAMPUS_COLLIDERS.some((box) => circleIntersectsAABB(target.x, target.z, PLAYER_RADIUS, box))).toBe(false);
   });
 
   it("rechaza revivir fuera de la enfermería", () => {
@@ -82,5 +83,15 @@ describe("ReviveService", () => {
     const check = canRevive({ phase: "PURGE_ACTIVE", rescuer, target, team });
     expect(check.ok).toBe(false);
     expect(check.reason).toContain("7");
+  });
+
+  it("rechaza antes de la purga y valida la pertenencia real al equipo", () => {
+    const rescuer = makePlayer("rescuer");
+    const target = makePlayer("downed", { isAlive: false, hp: 0 });
+    const team = makeTeam(7);
+    expect(canRevive({ phase: "PRE_PURGE", rescuer, target, team }).ok).toBe(false);
+    team.memberSessionIds.pop();
+    expect(canRevive({ phase: "PURGE_PAUSE", rescuer, target, team }).ok).toBe(false);
+    expect(team.points).toBe(7);
   });
 });

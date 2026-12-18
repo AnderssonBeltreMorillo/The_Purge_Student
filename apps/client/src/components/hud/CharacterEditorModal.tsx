@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import {
   BEARD_OPTIONS,
@@ -13,7 +13,6 @@ import { purgeRoomClient } from "../../network/ColyseusClient";
 import { CharacterAvatar } from "../3d/CharacterAvatar";
 
 interface Props {
-  readonly open: boolean;
   readonly initial: CharacterAppearance;
   readonly onClose: () => void;
 }
@@ -27,14 +26,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-export function CharacterEditorModal({ open, initial, onClose }: Props): React.JSX.Element | null {
+export function CharacterEditorModal({ initial, onClose }: Props): React.JSX.Element {
   const [draft, setDraft] = useState<CharacterAppearance>(initial);
-
-  useEffect(() => {
-    if (open) setDraft(initial);
-  }, [open, initial]);
-
-  if (!open) return null;
 
   const update = (patch: Partial<CharacterAppearance>) => {
     const next = { ...draft, ...patch };
@@ -44,7 +37,7 @@ export function CharacterEditorModal({ open, initial, onClose }: Props): React.J
 
   return (
     <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-2xl border border-slate-700/70 bg-slate-950/95 p-5 shadow-2xl">
+      <div role="dialog" aria-label="Personalizar personaje" aria-modal="true" className="flex h-[90dvh] w-full max-w-2xl flex-col rounded-2xl border border-slate-700/70 bg-slate-950/95 p-4 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-sky-400">Lobby Bus</p>
@@ -60,8 +53,9 @@ export function CharacterEditorModal({ open, initial, onClose }: Props): React.J
           </button>
         </div>
 
-        <div className="mt-5 grid gap-5 sm:grid-cols-2">
-          <Section title="Outfit">
+        <div className="mt-4 grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-4 sm:grid-cols-2 sm:grid-rows-1">
+          <div className="order-last min-h-0 space-y-4 overflow-auto p-1 sm:order-first">
+          <Section title="Vestimenta">
             <div className="grid gap-2">
               {OUTFIT_OPTIONS.map((o) => (
                 <button
@@ -149,13 +143,14 @@ export function CharacterEditorModal({ open, initial, onClose }: Props): React.J
             </div>
           </Section>
 
-                    <Section title="Vista previa 3D (en vivo)">
+          </div>
+          <Section title="Vista previa 3D">
             <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-300">
-              <div className="h-56 overflow-hidden rounded-lg border border-slate-700/60 bg-gradient-to-b from-slate-800 to-slate-950">
-                <Canvas camera={{ position: [0, 1.2, 2.4], fov: 35 }} dpr={[1, 1.5]}>
+              <div className="h-[24dvh] overflow-hidden rounded-lg border border-slate-700/60 bg-gradient-to-b from-slate-800 to-slate-950 sm:h-[min(52dvh,390px)]">
+                <Canvas camera={{ position: [0, 0.15, 3.3], fov: 35 }} dpr={[1, 1.5]}>
                   <ambientLight intensity={0.9} />
                   <directionalLight position={[2, 3, 2]} intensity={1.2} />
-                  <group position={[0, -0.95, 0]}>
+                  <group position={[0, -0.95, 0]} rotation={[0, Math.PI - 0.3, 0]}>
                     <Suspense fallback={null}>
                       <CharacterAvatar
                         name="Tú"
@@ -178,7 +173,7 @@ export function CharacterEditorModal({ open, initial, onClose }: Props): React.J
                   </mesh>
                 </Canvas>
               </div>
-              <div className="mt-3 flex items-center gap-3">
+              <div className="mt-3 hidden items-center gap-3 sm:flex">
                 <div className="h-8 w-8 rounded-md border border-slate-600" style={{ backgroundColor: draft.skinColor }} />
                 <div>
                   <p className="font-semibold text-slate-100">{OUTFIT_OPTIONS.find((o) => o.id === draft.outfitId)?.label ?? DEFAULT_CHARACTER_APPEARANCE.outfitId}</p>

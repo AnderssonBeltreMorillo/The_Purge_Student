@@ -1,3 +1,4 @@
+import { XP_PER_LEVEL_BASE } from "@purge/shared";
 import { Canvas } from "@react-three/fiber";
 import { Suspense, useEffect, useState } from "react";
 import { ACESFilmicToneMapping } from "three";
@@ -38,7 +39,9 @@ function AudioBridge(): null {
   const audioEnabled = useGameStore((s) => s.audioEnabled);
   const audioVolume = useGameStore((s) => s.audioVolume);
 
-  const me = players.find((p) => p.sessionId === sessionId);
+  const spectateId = useGameStore((s) => s.spectateId);
+  const joined = useGameStore((s) => s.hasJoinedBus);
+  const me = players.find((p) => p.sessionId === (spectateId ?? sessionId));
   const zoneId = me?.zoneId;
 
   useEffect(() => {
@@ -46,9 +49,10 @@ function AudioBridge(): null {
   }, [audioVolume]);
 
   useEffect(() => {
-    if (!audioEnabled) return;
+    if (!audioEnabled || !joined) { audioZoneManager.disable(); return; }
+    void audioZoneManager.enable().catch(() => useGameStore.getState().setAudioEnabled(false));
     void audioZoneManager.setScene(resolveAudioScene(phase, zoneId));
-  }, [phase, zoneId, audioEnabled]);
+  }, [phase, zoneId, audioEnabled, joined]);
 
   useEffect(() => {
     return () => {
@@ -78,6 +82,7 @@ function AccessCard(): React.JSX.Element {
   const profileLoading = useGameStore((s) => s.profileLoading);
   const connect = useGameStore((s) => s.connect);
   const status = useGameStore((s) => s.status);
+  const error = useGameStore((s) => s.error);
   const [showRanking, setShowRanking] = useState(false);
 
   useEffect(() => {
@@ -87,7 +92,7 @@ function AccessCard(): React.JSX.Element {
   const level = profile?.level ?? 1;
   const totalXp = profile?.totalXp ?? 0;
   const into = profile?.xpIntoCurrentLevel ?? 0;
-  const next = profile?.xpForNextLevel ?? 200;
+  const next = profile?.xpForNextLevel ?? XP_PER_LEVEL_BASE;
   const pct = next > 0 ? Math.max(0, Math.min(100, (into / next) * 100)) : 0;
   const stats = profile?.stats;
 
@@ -175,10 +180,15 @@ function AccessCard(): React.JSX.Element {
 
         <div className="mt-5 flex items-center justify-between gap-3">
           <p className="text-[11px] text-slate-500">{profileLoading ? "Cargando perfil..." : "Tu perfil se guardará en tu cuenta local/nube."}</p>
+          {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
           <button
             type="button"
             disabled={status === "CONNECTING" || username.trim().length === 0}
-            onClick={() => { void bootstrapProfile().then(() => connect()); }}
+            onClick={() => {
+              void audioZoneManager.enable().then(() => useGameStore.getState().setAudioEnabled(true))
+                .catch(() => useGameStore.getState().setAudioEnabled(false));
+              void bootstrapProfile().then(() => connect());
+            }}
             className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-5 py-2.5 text-sm font-bold text-emerald-100 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {status === "CONNECTING" ? "Subiendo..." : "Subir al Bus del ITLA"}
@@ -195,7 +205,7 @@ export default function App(): React.JSX.Element {
   const status = useGameStore((s) => s.status);
   const hasJoinedBus = useGameStore((s) => s.hasJoinedBus);
   const isBus = phase === "LOBBY_BUS" || phase === "BUS_TRANSIT";
-  const showAccess = !hasJoinedBus && status !== "CONNECTED" && status !== "CONNECTING";
+  const showAccess = !hasJoinedBus && status !== "CONNECTED";
 
   useEffect(() => {
     return () => {
@@ -207,10 +217,9 @@ export default function App(): React.JSX.Element {
     <main className="relative h-dvh w-screen overflow-hidden bg-[#070b14] text-slate-100">
       <div className="absolute inset-0">
         <Canvas
-          key={isBus ? "bus" : "campus"}
-          shadows
+          shadows="basic"
           camera={{ position: isBus ? [0.2, 2.2, 7.8] : [0, 6, 10], fov: 55 }}
-          dpr={[1, 1.5]}
+          dpr={[1, 1.35]}
           gl={{ antialias: true, toneMapping: ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
         >
           <Suspense fallback={null}>

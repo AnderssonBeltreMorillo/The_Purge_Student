@@ -11,6 +11,8 @@ services:
     healthCheckPath: /health
     autoDeploy: true
     envVars:
+      - key: ALLOW_DEBUG_COMMANDS
+        value: "false"
       - key: PORT
         value: 10000
       # Secretos: se configuran manualmente en el dashboard de Render.

@@ -51,7 +51,7 @@ describe("MovementService", () => {
   it("resuelve colisión contra muros AABB (no atraviesa collider sólido)", () => {
     // Usa un collider interior real (no perímetro) para evitar interacción con clamp de bounds
     const wall = CAMPUS_COLLIDERS.find((b) =>
-      !b.id.startsWith("COLLIDER_PERIMETER") && b.max.y >= 2 && (b.max.x - b.min.x) > 2
+      b.id.startsWith("ED") && b.max.y >= 2 && (b.max.x - b.min.x) > 2
     ) ?? CAMPUS_COLLIDERS[0];
     // Colocar jugador justo al sur del muro, centrado en X, y mover hacia -Z (norte) contra el muro
     const startX = (wall.min.x + wall.max.x) / 2;

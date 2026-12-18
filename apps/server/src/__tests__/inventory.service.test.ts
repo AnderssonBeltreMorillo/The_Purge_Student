@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getBackpackCount } from "@purge/shared";
+import { CAMPUS_COLLIDERS, getBackpackCount, pointInsideAABB } from "@purge/shared";
 import {
   canPickupDistance,
+  equipBackpackFromHand,
+  swapHandWithSlot,
   generateWorldLoot,
   pickupWorldItem,
   type InventoryPlayerLike,
@@ -99,5 +101,42 @@ describe("InventoryService", () => {
     const result = pickupWorldItem(player, far);
     expect(result.ok).toBe(false);
     expect(player.handItemId).toBe("");
+  });
+
+  it.each([true, false])("rechaza una segunda mochila aunque la mano esté vacía (equipar=%s)", (equipBackpack) => {
+    const player = makePlayer({ hasBackpack: true });
+    const backpack = makeWorldItem({ itemKey: "BACKPACK", isBackpack: true });
+    const result = pickupWorldItem(player, backpack, { equipBackpack });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/ya tienes una mochila/i);
+    expect(player.handItemId).toBe("");
+  });
+
+  it("equipa sin perder el contenido del bolsillo ni dejar disponible una ranura extra", () => {
+    const backpack = makeWorldItem({ itemKey: "BACKPACK", isBackpack: true });
+    const player = makePlayer({ pocketItemId: "MEDKIT" });
+    expect(pickupWorldItem(player, backpack, { equipBackpack: true }).ok).toBe(true);
+    expect(player).toMatchObject({ pocketItemId: "", backpackMedkits: 1 });
+    expect(swapHandWithSlot(player, "pocket").ok).toBe(false);
+    const other = makePlayer({ handItemId: "BACKPACK", pocketItemId: "BOOK" });
+    expect(pickupWorldItem(other, backpack, { equipBackpack: true }).ok).toBe(false);
+    expect(equipBackpackFromHand(other).ok).toBe(true);
+    expect(other).toMatchObject({ handItemId: "", pocketItemId: "", backpackWeapons: ["BOOK"] });
+    expect(swapHandWithSlot(other, "backpack_weapon", 1.25).ok).toBe(false);
+  });
+
+  it("escala copias equilibradas, sin solapamientos ni spawns dentro de paredes", () => {
+    const small = generateWorldLoot(2).filter((item) => !item.isBackpack);
+    expect(new Set(small.map((item) => item.itemKey)).size).toBe(14);
+    const medium = generateWorldLoot(10).filter((item) => !item.isBackpack);
+    const full = generateWorldLoot(20);
+    const nonBags = full.filter((item) => !item.isBackpack);
+    expect(medium.length).toBeGreaterThan(small.length);
+    expect(nonBags.length).toBe(medium.length * 2);
+    const counts = small.map(({ itemKey }) => nonBags.filter((item) => item.itemKey === itemKey).length);
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+    expect(new Set(full.map(({ id }) => id)).size).toBe(full.length);
+    expect(new Set(full.map(({ x, z }) => `${x},${z}`)).size).toBe(full.length);
+    expect(full.every(({ x, y, z }) => y >= 0.30 && !CAMPUS_COLLIDERS.some((box) => pointInsideAABB(x, y, z, box)))).toBe(true);
   });
 });

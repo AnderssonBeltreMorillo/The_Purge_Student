@@ -1,0 +1,102 @@
+import {
+  CLIENT_MESSAGES,
+  MEDKIT_USE_MS,
+  REVIVE_COST_POINTS,
+  SERVER_MESSAGES,
+  TEAM_MERGE_TIMEOUT_MS,
+  ZONE_INFIRMARY_ED2,
+} from "@purge/shared";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { roomHarness } from "./roomHarness.js";
+
+describe("PurgeRoom: integración del combate y de los equipos", () => {
+  it("acredita una sola baja, puntos y victoria a todo el equipo aunque haya caídos", async () => {
+    const { room, send, clients } = await roomHarness(["ana", "bea", "cam"]);
+    const { players, teams, mergeProposals } = room.state;
+    send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: "bea" });
+    const proposalId = [...mergeProposals.keys()][0];
+    send("bea", CLIENT_MESSAGES.TEAM_MERGE_VOTE, { proposalId, accept: true });
+    const ana = players.get("ana")!;
+    const bea = players.get("bea")!;
+    const cam = players.get("cam")!;
+    expect(teams.size).toBe(1);
+    room.state.phase = "PURGE_ACTIVE";
+    ana.handItemId = "CHAIR";
+    bea.hp = 1;
+    cam.hp = 1;
+    cam.z = -1;
+    cam.rotY = Math.PI;
+    cam.handItemId = "STONE";
+    send("cam", CLIENT_MESSAGES.ATTACK_INTENT, { targetSessionId: "bea" });
+    expect(bea.isAlive).toBe(false);
+    expect(cam.pointsEarned).toBe(6);
+    expect(room.state.phase).toBe("PURGE_ACTIVE");
+    send("ana", CLIENT_MESSAGES.ATTACK_INTENT, { targetSessionId: "cam" });
+    expect(room.state.phase).toBe("MATCH_END");
+    expect(room.state.winnerId).toBe(ana.teamId);
+    expect(teams.get(ana.teamId)!.points).toBe(3);
+    expect(ana).toMatchObject({ kills: 1, pointsEarned: 3, xpGained: 205, level: 2 });
+    expect(bea).toMatchObject({ kills: 0, pointsEarned: 3, xpGained: 130, isAlive: false });
+    expect(cam).toMatchObject({ kills: 1, pointsEarned: 6, xpGained: 75, isAlive: false });
+    expect(room.state.corpses.size).toBe(2);
+    expect(room.state.worldItems.size).toBe(1);
+    expect(clients.get("ana")!.send).toHaveBeenCalledWith(SERVER_MESSAGES.COMBAT_FEEDBACK, expect.objectContaining({ kind: "hit" }));
+    expect(room.broadcast).toHaveBeenCalledWith(SERVER_MESSAGES.KILL_FEED, expect.objectContaining({ kind: "kill", itemId: "CHAIR" }));
+  });
+
+  it("caduca una propuesta de lobby aunque el autobús aún no haya arrancado", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { room, send } = await roomHarness(["ana", "bea"]);
+    send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: "bea" });
+    vi.advanceTimersByTime(TEAM_MERGE_TIMEOUT_MS - 1);
+    expect(room.state.mergeProposals.size).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(room.state.mergeProposals.size).toBe(0);
+    expect(room.state.teams.size).toBe(0);
+  });
+
+  it("conserva cadáver y loot tras revivir en pausa y canaliza el botiquín sin duplicarlo", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { room, send, clients } = await roomHarness(["ana", "bea", "cam"]);
+    const { players, teams, mergeProposals } = room.state;
+    send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: "bea" });
+    send("bea", CLIENT_MESSAGES.TEAM_MERGE_VOTE, { proposalId: [...mergeProposals.keys()][0], accept: true });
+    const ana = players.get("ana")!;
+    const bea = players.get("bea")!;
+    const cam = players.get("cam")!;
+    room.state.phase = "PURGE_ACTIVE";
+    bea.hp = 1;
+    bea.handItemId = "BOOK";
+    cam.handItemId = "STONE";
+    cam.z = 1;
+    send("cam", CLIENT_MESSAGES.ATTACK_INTENT, { targetSessionId: "bea" });
+    expect(bea.isAlive).toBe(false);
+
+    room.state.phase = "PURGE_PAUSE";
+    const team = teams.get(ana.teamId)!;
+    team.points = REVIVE_COST_POINTS;
+    ana.x = ZONE_INFIRMARY_ED2.min.x + 1;
+    ana.z = ZONE_INFIRMARY_ED2.min.z + 1;
+    send("ana", CLIENT_MESSAGES.REVIVE_TEAMMATE_REQUEST, { targetSessionId: "bea" });
+    expect(team.points).toBe(0);
+    expect(bea).toMatchObject({ isAlive: true, inInfirmary: true, handItemId: "", hp: 100, animState: "idle" });
+    expect(room.state.corpses.size).toBe(1);
+    expect(room.state.worldItems.size).toBe(1);
+    expect(ana.revivesDone).toBe(1);
+    ana.x = bea.x;
+    ana.z = bea.z;
+    ana.handItemId = "MEDKIT";
+    bea.hp = 50;
+    send("ana", CLIENT_MESSAGES.GIVE_MEDKIT, { targetSessionId: "bea" });
+    expect(ana.handItemId).toBe("");
+    send("bea", CLIENT_MESSAGES.USE_MEDKIT_START);
+    send("bea", CLIENT_MESSAGES.DROP_ACTIVE_ITEM);
+    vi.advanceTimersByTime(MEDKIT_USE_MS - 1);
+    expect(bea).toMatchObject({ handItemId: "MEDKIT", hp: 50, animState: "heal" });
+    vi.advanceTimersByTime(1);
+    expect(bea).toMatchObject({ handItemId: "", hp: 100, animState: "idle" });
+    expect(clients.get("bea")!.send).toHaveBeenCalledWith(SERVER_MESSAGES.COMBAT_FEEDBACK, expect.objectContaining({ kind: "heal", amount: 50 }));
+  });
+});

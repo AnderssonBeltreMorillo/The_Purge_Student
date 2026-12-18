@@ -109,6 +109,7 @@ const ed1 = { id:'ED1', name:'Edificio 1', minX:10, minZ:10, maxX:34, maxZ:34,
     room('ED1_R2','Aula 1-2','Aula 1-2','CLASSROOM', 26.5, 12, 33.5, 20),
     room('ED1_R3','Aula 1-3','Aula 1-3','CLASSROOM', 10.5, 22, 17.5, 32),
     room('ED1_R4','Cajero Banreservas','Cajero Banreservas','OFFICE', 26.5, 22, 33.5, 27),
+    room('ED1_R6','Baños','Baños','BATHROOM', 26.5, 28, 33.5, 33),
     room('ED1_R5','Pasillo Central','Pasillo Central','HALLWAY', 18, 12, 26, 32),
   ]};
 addBuildingShell(ed1);
@@ -201,7 +202,6 @@ buildings.push(futbol);
 addLabel('Cancha de Fútbol ITLA', 0, 2.5, 53.5, 'FUT', null);
 
 // ---------- Audio zones (priority-based) ----------
-addZone({ id:'AUDIO_ZONE_BUS', name:'Bus ITLA', bounds:{ id:'AUDIO_ZONE_BUS', min:{x:-5,y:0,z:-5}, max:{x:5,y:4,z:5} }, priority:100, kind:'BUS' });
 addZone({ id:'AUDIO_ZONE_EXTERIOR', name:'Plazoleta', bounds: MAP, priority:10, kind:'EXTERIOR', roomName:'Plazoleta' });
 // Exterior named areas
 addZone({ id:'AUDIO_ZONE_ROTONDA', name:'Rotonda ITLA', bounds:{ id:'AUDIO_ZONE_ROTONDA', min:{x:-52,y:0,z:34}, max:{x:-22,y:8,z:58} }, priority:20, kind:'EXTERIOR', roomName:'Rotonda ITLA' });
@@ -212,7 +212,7 @@ addZone({ id:'AUDIO_ZONE_PLAZOLETA', name:'Plazoleta', bounds:{ id:'AUDIO_ZONE_P
 function addBuildingZones(b, buildingDisplayName) {
   for (const r of b.rooms) {
     const isInfirmary = r.kind === 'INFIRMARY';
-    const zoneId = isInfirmary ? 'AUDIO_ZONE_INFIRMARY' : `AUDIO_ZONE_${r.id}`;
+    const zoneId = isInfirmary ? 'AUDIO_ZONE_INFIRMARY' : r.kind === 'BATHROOM' ? 'AUDIO_ZONE_BATHROOM' : `AUDIO_ZONE_${r.id}`;
     addZone({
       id: zoneId,
       name: r.label,
@@ -247,28 +247,32 @@ addBuildingZones(politecnico, 'Politécnico ITLA');
 const zoneInfirmaryEd2 = { id: 'ZONE_INFIRMARY_ED2', min:{x: ed2.rooms.find(r=>r.kind==='INFIRMARY').minX, y:0, z:ed2.rooms.find(r=>r.kind==='INFIRMARY').minZ}, max:{x: ed2.rooms.find(r=>r.kind==='INFIRMARY').maxX, y:4, z:ed2.rooms.find(r=>r.kind==='INFIRMARY').maxZ} };
 
 // ---------- Spawns ----------
+const ground = ([x,z]) => ({ x, y: 0, z });
 const spawnPlayerPoints = [
-  {x:-35,y:0,z:54}, {x:-33,y:0,z:54}, {x:-31,y:0,z:54}, {x:-37,y:0,z:52}, {x:-29,y:0,z:52},
-  {x:-41,y:0,z:54}, {x:-27,y:0,z:54}, {x:-35,y:0,z:56}, {x:-39,y:0,z:56}, {x:-31,y:0,z:56},
-  {x:-25,y:0,z:52}, {x:-43,y:0,z:52},
-]; // Near Rotonda ITLA, on ITLA Rd / arrival area (outside solid colliders)
-
+  [-35,54],[-33,54],[-31,54],[-37,52],[-29,52],[-41,54],[-27,54],[-35,56],[-39,56],[-31,56],[-25,52],[-43,52],
+  [-45,54],[-42,50],[-28,48],[-28,44],[-24,50],[-40,36],[-35,36],[-30,36],
+].map(ground);
 const spawnLootPoints = [
-  // ED1
-  {x:14,y:0,z:16},{x:30,y:0,z:16},{x:14,y:0,z:28},{x:22,y:0,z:24},{x:28,y:0,z:24},
-  // ED2
-  {x:-38,y:0,z:14},{x:-24,y:0,z:14},{x:-38,y:0,z:30},{x:-24,y:0,z:22},
-  // ED3
-  {x:-40,y:0,z:-31},{x:-26,y:0,z:-31},{x:-40,y:0,z:-15},{x:-26,y:0,z:-15},
-  // ED4
-  {x:6,y:0,z:-33},{x:26,y:0,z:-28},{x:6,y:0,z:-15},{x:26,y:0,z:-15},
-  // exterior/plazoleta/cancha
-  {x:0,y:0,z:2},{x:-6,y:0,z:-2},{x:6,y:0,z:6},{x:-2,y:0,z:42},{x:2,y:0,z:48},
-  {x:48,y:0,z:2},{x:48,y:0,z:28},{x:-52,y:0,z:0},{x:20,y:0,z:-6},{x:-10,y:0,z:-6},
-  // more
-  {x:-32,y:0,z:0},{x:16,y:0,z:0},{x:0,y:0,z:-40},{x:35,y:0,z:-40},{x:-50,y:0,z:40},
-];
-const spawnBackpackPoints = spawnLootPoints.slice(0, 12);
+  [15.5,16],[31.5,16],[15.5,28],[22,24],[28,24],[-39.5,14],
+  [-22.5,14],[-39.5,30],[-24,22],[-41.5,-31],[-24.5,-31],[-41.5,-15],
+  [-24.5,-15],[7.5,-33],[26,-28],[7.5,-15],[26,-15],[0,2],
+  [-6,-2],[6,6],[-2,42],[2,48],[48,2],[48,28],
+  [-52,0],[20,-6],[-10,-6],[-32,0],[16,0],[0,-40],
+  [35,-40],[-50,40],[-26,54],[-43,38],[-28,36],[-27,30],
+  [-20,20],[-36,22],[-32,16],[20,15],[24,28],[30,29],
+  [30,18],[16,24],[5,10],[-6,22],[-12,30],[20,38],
+  [36,12],[38,32],[52,22],[49,-5],[36,-26],[14,-20],
+  [20,-25],[12,-28],[-10,-30],[-30,-25],[-22,-21],[-34,-12],
+  [-52,-20],[-52,26],[28,48],[48,-38],
+].map(ground);
+const spawnBackpackPoints = [
+  [-24,18],[18,26],[-42,-24],[16,-17],[2,5],[12,40],[-48,36],[40,0],
+].map(ground);
+const interiorFloorHeight = 0.01;
+for (const b of buildings) {
+  b.interiorFloorHeight = interiorFloorHeight;
+  for (const r of b.rooms) r.floorHeight = interiorFloorHeight;
+}
 
 const layout = {
   mapBounds: MAP,
@@ -280,6 +284,7 @@ const layout = {
   audioZones,
   buildings,
   labels,
+  interiorFloorHeight,
 };
 
 fs.writeFileSync(new URL('../src/constants/campus-layout.json', import.meta.url), JSON.stringify(layout, null, 2));

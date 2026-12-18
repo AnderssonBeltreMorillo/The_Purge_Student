@@ -2,7 +2,11 @@ import {
   MAX_TEAM_SIZE,
   TEAM_MERGE_IMMUNITY_MS,
   TEAM_MERGE_TIMEOUT_MS,
+  TEAM_MERGE_DISTANCE_M,
+  campusSegmentFraction,
   formatTeamName,
+  type GamePhase,
+  type Vec3,
 } from "@purge/shared";
 
 export interface TeamPlayerLike {
@@ -32,8 +36,6 @@ export interface MergeProposalLike {
 
 export interface TeamServiceResult<T = undefined> { ok: boolean; reason?: string; value?: T }
 
-export function getTeamMembers(team: TeamLike): string[] { return [...team.memberSessionIds]; }
-
 export function getPlayerTeam(teams: Map<string, TeamLike>, player: Pick<TeamPlayerLike, "teamId">): TeamLike | null {
   if (!player.teamId) return null;
   return teams.get(player.teamId) ?? null;
@@ -59,41 +61,56 @@ export function createTeam(teams: Map<string, TeamLike>, memberIds: string[], fo
   return team;
 }
 
-export function removeMemberFromTeam(teams: Map<string, TeamLike>, player: TeamPlayerLike): void {
-  const team = getPlayerTeam(teams, player);
-  if (!team) { player.teamId = ""; return; }
-  team.memberSessionIds = team.memberSessionIds.filter((id) => id !== player.sessionId);
+/** Una negativa se aplica en el acto; la fusión decidirá el destino del resto del bando. */
+function detachPlayer(teams: Map<string, TeamLike>, players: Map<string, TeamPlayerLike>, sessionId: string): void {
+  const player = players.get(sessionId);
+  if (!player) return;
+  const team = teams.get(player.teamId);
   player.teamId = "";
-  if (team.memberSessionIds.length <= 1) {
-    // disolver: el remanente queda solo (caller sincroniza teamId)
-    teams.delete(team.id);
-  }
-}
-
-export function syncTeamMembership(teams: Map<string, TeamLike>, players: Map<string, TeamPlayerLike>): void {
-  // ensure players in deleted/invalid teams become solo and dissolve size-1 teams
-  for (const [teamId, team] of [...teams.entries()]) {
-    team.memberSessionIds = team.memberSessionIds.filter((id) => players.has(id));
-    for (const id of team.memberSessionIds) {
-      const p = players.get(id);
-      if (p) p.teamId = teamId;
-    }
-    if (team.memberSessionIds.length <= 1) {
-      for (const id of team.memberSessionIds) {
-        const p = players.get(id);
-        if (p) p.teamId = "";
-      }
-      teams.delete(teamId);
-    }
-  }
+  if (!team) return;
+  team.memberSessionIds = team.memberSessionIds.filter((id) => id !== sessionId);
+  if (!team.memberSessionIds.length) teams.delete(team.id);
 }
 
 export function hasActiveProposalForPlayer(proposals: Map<string, MergeProposalLike>, sessionId: string): boolean {
   for (const p of proposals.values()) {
     if (p.requesterSessionId === sessionId) return true;
-    if (p.pendingVoterIds.includes(sessionId) || p.acceptedIds.includes(sessionId)) return true;
+    if (p.pendingVoterIds.includes(sessionId) || p.acceptedIds.includes(sessionId) || p.rejectedIds.includes(sessionId)) return true;
   }
   return false;
+}
+
+/** Cancela solicitudes huérfanas y devuelve las que quedaron sin votos pendientes. */
+export function disconnectFromTeams(params: {
+  teams: Map<string, TeamLike>;
+  players: Map<string, TeamPlayerLike>;
+  proposals: Map<string, MergeProposalLike>;
+  sessionId: string;
+}): string[] {
+  const { teams, players, proposals, sessionId } = params;
+  const ready: string[] = [];
+  for (const [id, proposal] of proposals) {
+    if (proposal.requesterSessionId === sessionId) {
+      proposals.delete(id);
+      continue;
+    }
+    const other = (member: string) => member !== sessionId;
+    proposal.pendingVoterIds = proposal.pendingVoterIds.filter(other);
+    proposal.acceptedIds = proposal.acceptedIds.filter(other);
+    proposal.rejectedIds = proposal.rejectedIds.filter(other);
+    if (!proposal.pendingVoterIds.length) ready.push(id);
+  }
+  for (const [id, team] of teams) {
+    team.memberSessionIds = team.memberSessionIds.filter((member) => member !== sessionId);
+    if (team.memberSessionIds.length > 1) continue;
+    const sole = team.memberSessionIds[0];
+    if (sole && hasActiveProposalForPlayer(proposals, sole)) continue;
+    const remaining = players.get(sole);
+    if (remaining) remaining.teamId = "";
+    teams.delete(id);
+  }
+  players.delete(sessionId);
+  return ready;
 }
 
 export function createMergeProposal(params: {
@@ -102,6 +119,7 @@ export function createMergeProposal(params: {
   players: Map<string, TeamPlayerLike>;
   requesterSessionId: string;
   targetSessionId: string;
+  positions?: Pick<Map<string, Vec3>, "get">;
   now: number;
 }): TeamServiceResult<MergeProposalLike> {
   const { proposals, teams, players, requesterSessionId, targetSessionId, now } = params;
@@ -111,20 +129,30 @@ export function createMergeProposal(params: {
   if (requesterSessionId === targetSessionId) return { ok: false, reason: "No puedes unirte contigo mismo." };
   if (!requester.isAlive || !target.isAlive) return { ok: false, reason: "Ambos jugadores deben estar vivos para formar equipo." };
   if (requester.teamId && requester.teamId === target.teamId) return { ok: false, reason: "Ya pertenecen al mismo equipo." };
-  if (hasActiveProposalForPlayer(proposals, requesterSessionId) || hasActiveProposalForPlayer(proposals, targetSessionId)) {
-    return { ok: false, reason: "Ya hay una propuesta de equipo activa para uno de los jugadores." };
+  if (params.positions) {
+    const a = params.positions.get(requesterSessionId);
+    const b = params.positions.get(targetSessionId);
+    if (!a || !b || Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > TEAM_MERGE_DISTANCE_M || campusSegmentFraction(a, b) < 1) {
+      return { ok: false, reason: `Acércate a ${TEAM_MERGE_DISTANCE_M} m o menos, sin obstáculos, para formar equipo.` };
+    }
   }
 
-  const sideA = getSideMemberIds(teams, requester); // includes requester
+  const sideA = getSideMemberIds(teams, requester);
+  if (sideA.find((id) => players.get(id)?.isAlive) !== requesterSessionId) {
+    return { ok: false, reason: "Solo el líder del equipo puede proponer una fusión." };
+  }
   const sideB = getSideMemberIds(teams, target);
   const unique = new Set([...sideA, ...sideB]);
+  if ([...unique].some((id) => hasActiveProposalForPlayer(proposals, id))) {
+    return { ok: false, reason: "Ya hay una propuesta de equipo pendiente para este grupo." };
+  }
   if (unique.size > MAX_TEAM_SIZE) {
     return { ok: false, reason: `No se puede fusionar: máximo ${MAX_TEAM_SIZE} jugadores por equipo.` };
   }
 
   const pending = [...unique].filter((id) => id !== requesterSessionId);
   const proposal: MergeProposalLike = {
-    id: `merge_${now}_${requesterSessionId.slice(0, 4)}`,
+    id: `merge_${now}_${requesterSessionId}`,
     requesterSessionId,
     pendingVoterIds: pending,
     acceptedIds: [requesterSessionId],
@@ -137,12 +165,16 @@ export function createMergeProposal(params: {
 
 export function voteMergeProposal(params: {
   proposals: Map<string, MergeProposalLike>;
+  teams: Map<string, TeamLike>;
+  players: Map<string, TeamPlayerLike>;
+  now: number;
   proposalId: string;
   voterSessionId: string;
   accept: boolean;
 }): TeamServiceResult<MergeProposalLike> {
   const proposal = params.proposals.get(params.proposalId);
   if (!proposal) return { ok: false, reason: "La propuesta ya no existe." };
+  if (params.now >= proposal.expiresAt) return { ok: false, reason: "La propuesta ha caducado." };
   if (!proposal.pendingVoterIds.includes(params.voterSessionId)) {
     return { ok: false, reason: "No tienes una votación pendiente en esta propuesta." };
   }
@@ -150,7 +182,8 @@ export function voteMergeProposal(params: {
   if (params.accept) {
     if (!proposal.acceptedIds.includes(params.voterSessionId)) proposal.acceptedIds.push(params.voterSessionId);
   } else {
-    if (!proposal.rejectedIds.includes(params.voterSessionId)) proposal.rejectedIds.push(params.voterSessionId);
+    proposal.rejectedIds.push(params.voterSessionId);
+    detachPlayer(params.teams, params.players, params.voterSessionId);
   }
   return { ok: true, value: proposal };
 }
@@ -160,100 +193,42 @@ export function resolveMergeProposal(params: {
   players: Map<string, TeamPlayerLike>;
   proposal: MergeProposalLike;
   now: number;
-  phase: string;
-  forcedRejectIds?: string[];
+  phase: GamePhase;
   reservedTeamNumber?: number;
 }): { mergedTeamId: string | null; affectedIds: string[] } {
   const { teams, players, proposal, now, phase } = params;
-  const forcedRejectIds = params.forcedRejectIds ?? [];
-  for (const id of forcedRejectIds) {
-    if (!proposal.rejectedIds.includes(id)) proposal.rejectedIds.push(id);
-    proposal.pendingVoterIds = proposal.pendingVoterIds.filter((x) => x !== id);
-    proposal.acceptedIds = proposal.acceptedIds.filter((x) => x !== id);
+  if (proposal.pendingVoterIds.length && now < proposal.expiresAt) {
+    return { mergedTeamId: null, affectedIds: [] };
   }
-
-  // anyone still pending at resolution time counts as reject/timeout (spec)
-  for (const id of [...proposal.pendingVoterIds]) {
-    if (!proposal.rejectedIds.includes(id)) proposal.rejectedIds.push(id);
+  const accepted = [...new Set(proposal.acceptedIds)].filter((id) => players.has(id));
+  if (accepted.length > MAX_TEAM_SIZE) return { mergedTeamId: null, affectedIds: [] };
+  const reserved = params.reservedTeamNumber ?? nextTeamNumber(teams);
+  for (const id of proposal.pendingVoterIds) {
+    proposal.rejectedIds.push(id);
+    detachPlayer(teams, players, id);
   }
   proposal.pendingVoterIds = [];
+  const affectedIds = [...accepted, ...proposal.rejectedIds];
 
-  const involvedIds = [...new Set([...proposal.acceptedIds, ...proposal.rejectedIds])];
-  const acceptedSet = new Set(proposal.acceptedIds);
-
-  // compute next number BEFORE any detachments (detaching may delete empty teams)
-  const reservedNumber = params.reservedTeamNumber ?? nextTeamNumber(teams);
-
-  // rejected/timeout -> leave current team and become solo
-  for (const id of proposal.rejectedIds) {
-    const p = players.get(id);
-    if (!p) continue;
-    detachFromTeam(teams, players, id, acceptedSet);
+  if (accepted.length < 2) {
+    for (const id of accepted) detachPlayer(teams, players, id);
+    return { mergedTeamId: null, affectedIds };
   }
 
-  // accepted (including requester) form resulting team if >=2
-  const accepted = proposal.acceptedIds.filter((id) => players.has(id));
-  // detach accepted from old teams first (they are merging into new team)
-  for (const id of accepted) detachFromTeam(teams, players, id, acceptedSet);
+  // Si todo el bando rival rechazó, no se concede una nueva integración al mismo grupo.
+  const oldTeams = new Set(accepted.map((id) => players.get(id)!.teamId));
+  if (oldTeams.size === 1 && !oldTeams.has("")) return { mergedTeamId: null, affectedIds };
 
-  let mergedTeamId: string | null = null;
-  if (accepted.length >= 2) {
-    const team = createTeam(teams, accepted, reservedNumber);
-    mergedTeamId = team.id;
-    for (const id of accepted) {
-      const p = players.get(id);
-      if (!p) continue;
-      p.teamId = team.id;
-      p.teamsFormedCount += 1;
-    }
-  } else if (accepted.length === 1) {
-    const p = players.get(accepted[0]);
-    if (p) p.teamId = "";
+  let balance = 0;
+  for (const id of oldTeams) balance += teams.get(id)?.points ?? 0;
+  for (const id of accepted) detachPlayer(teams, players, id);
+  const team = createTeam(teams, accepted, reserved);
+  team.points = balance;
+  for (const id of accepted) {
+    const player = players.get(id)!;
+    player.teamId = team.id;
+    player.teamsFormedCount += 1;
+    if (phase === "PURGE_ACTIVE") player.immunityUntil = Math.max(player.immunityUntil, now + TEAM_MERGE_IMMUNITY_MS);
   }
-
-  // immunity 5s for all involved if during PURGE_ACTIVE
-  if (phase === "PURGE_ACTIVE") {
-    for (const id of involvedIds) {
-      const p = players.get(id);
-      if (p) p.immunityUntil = Math.max(p.immunityUntil, now + TEAM_MERGE_IMMUNITY_MS);
-    }
-  }
-
-  // cleanup dissolved teams
-  syncTeamMembership(teams, players);
-  // but syncTeamMembership might detach accepted members; reapply accepted team
-  if (mergedTeamId) {
-    const team = teams.get(mergedTeamId);
-    if (team) {
-      for (const id of [...team.memberSessionIds]) {
-        const p = players.get(id);
-        if (p) p.teamId = mergedTeamId;
-      }
-    }
-  }
-  return { mergedTeamId, affectedIds: involvedIds };
-}
-
-function detachFromTeam(teams: Map<string, TeamLike>, players: Map<string, TeamPlayerLike>, sessionId: string, preserveIds?: Set<string>): void {
-  const p = players.get(sessionId);
-  if (!p) return;
-  const team = p.teamId ? teams.get(p.teamId) : null;
-  if (team) {
-    team.memberSessionIds = team.memberSessionIds.filter((id) => id !== sessionId);
-    if (team.memberSessionIds.length <= 1) {
-      for (const remId of team.memberSessionIds) {
-        const rem = players.get(remId);
-        // don't strip an accepted member who will be merged into the new team
-        if (rem && !(preserveIds?.has(remId))) rem.teamId = "";
-      }
-      // only delete if no preserved members remain in it
-      const hasPreserved = team.memberSessionIds.some((id) => preserveIds?.has(id));
-      if (!hasPreserved) {
-        teams.delete(team.id);
-      } else {
-        // keep team temporarily; preserved member stays but will be detached next
-      }
-    }
-  }
-  p.teamId = "";
+  return { mergedTeamId: team.id, affectedIds };
 }

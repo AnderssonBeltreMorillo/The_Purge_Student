@@ -1,3 +1,4 @@
+import type { Vec3 } from "../constants/map.js";
 /**
  * Contratos de red compartidos entre `apps/server` y `apps/client`.
  * Ningún nombre de mensaje puede declararse fuera de este archivo.
@@ -29,6 +30,7 @@ export function isGamePhase(value: unknown): value is GamePhase {
 /** Mensajes enviados por el cliente al servidor (intenciones/inputs). */
 export const CLIENT_MESSAGES = {
   // Fase 1 - Lobby / flujo
+  PING: "ping",
   SELECT_SEAT: "select_seat",
   TOGGLE_READY: "toggle_ready",
   START_MATCH_REQUEST: "start_match_request",
@@ -78,7 +80,10 @@ export const SERVER_MESSAGES = {
   PLAYER_LEFT: "player_left",
   SEAT_ASSIGNED: "seat_assigned",
   READY_STATE: "ready_state",
-  COMBAT_RESULT: "combat_result",
+  PONG: "pong",
+  COMBAT_FEEDBACK: "combat_feedback",
+  KILL_FEED: "kill_feed",
+  PROJECTILE: "projectile",
   NOTIFICATION: "notification",
   ERROR: "error",
 } as const;
@@ -115,7 +120,8 @@ export interface ToggleReadyPayload {
 }
 
 export interface AttackIntentPayload {
-  /** true = lanzar piedra (solo si item en mano es STONE) */
+  readonly targetSessionId?: string;
+  /** Nombre histórico compatible: lanzar Piedra o Libro en mano. */
   readonly throwStone?: boolean;
 }
 
@@ -175,4 +181,33 @@ export interface MatchSummary {
   readonly winnerId: string;
   readonly winnerName: string;
   readonly players: readonly PlayerMatchResult[];
+}
+
+export type AnimState = "idle" | "walk" | "run" | "attack" | "heal" | "seated" | "dead";
+
+export interface PongPayload {
+  readonly sentAt: number;
+  readonly serverAt: number;
+}
+
+export interface CombatFeedbackPayload {
+  readonly kind: "hit" | "damage" | "heal" | "miss" | "pickup";
+  readonly amount: number;
+  readonly message: string;
+  readonly at: number;
+}
+
+export interface KillFeedPayload {
+  readonly kind: "kill" | "revive";
+  readonly actor: string;
+  readonly target: string;
+  readonly itemId: string;
+  readonly at: number;
+}
+
+export interface ProjectilePayload {
+  readonly worldItemId: string;
+  readonly itemId: string;
+  readonly from: Vec3;
+  readonly to: Vec3;
 }

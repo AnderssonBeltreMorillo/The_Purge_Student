@@ -1,6 +1,11 @@
 import { Room, type Client } from "@colyseus/core";
 import {
-  CLIENT_MESSAGES,
+  getItemDefinition, isItemId, CLIENT_MESSAGES, SERVER_MESSAGES, BUS_SEAT_COUNT, BUS_SEATS_BY_ID, BASE_HEALTH,
+  BUS_TRANSIT_DURATION_MS, INPUT_TIMEOUT_MS, ATTACK_ANIMATION_MS, REVIVE_POINTS_COST,
+  type AttackIntentPayload, type ClientMessageType, type CombatFeedbackPayload,
+  type ProjectilePayload, type KillFeedPayload, type PongPayload, type GiveMedkitPayload,
+  type PickupItemPayload, type SwapHandWithSlotPayload, type TeamMergeVotePayload,
+  type TeamMergeRequestPayload, type ReviveTeammateRequestPayload,
   ROOM_NAME,
   computeLevelProgression,
   sanitizeAppearance,
@@ -29,19 +34,17 @@ import {
   pickupWorldItem,
   swapHandWithSlot,
 } from "../services/InventoryService.js";
-import { performAttack, type CombatPlayerLike } from "../services/CombatService.js";
+import { RoomAccessService, canControlRoom } from "../services/RoomAccessService.js";
+import { awardKill, killPlayer, resolveAttackTarget, type AttackResult, performAttack, type CombatPlayerLike } from "../services/CombatService.js";
 import { cancelMedkitUse, giveMedkit, startMedkitUse, tickMedkitHealing, type MedkitPlayerLike } from "../services/MedkitService.js";
 import { TeamState } from "./schema/TeamState.js";
 import { MergeProposalState } from "./schema/MergeProposalState.js";
-import { createMergeProposal, resolveMergeProposal, voteMergeProposal, type MergeProposalLike, type TeamLike, type TeamPlayerLike } from "../services/TeamService.js";
+import { disconnectFromTeams, createMergeProposal, resolveMergeProposal, voteMergeProposal, type MergeProposalLike, type TeamLike, type TeamPlayerLike } from "../services/TeamService.js";
 import { applyRevive, canRevive } from "../services/ReviveService.js";
 import { countAliveSides, getAliveWinner, getNextPhase, getPhaseDurationMs } from "../services/MatchCycleService.js";
 import { calculateMatchXp } from "../services/XpService.js";
-import { PRE_PURGE_MS, TEAM_KILL_POINTS } from "@purge/shared";
+import { PRE_PURGE_MS } from "@purge/shared";
 import { matchRepository, userRepository } from "../repositories/index.js";
-
-const BUS_TRANSIT_DURATION_MS = 6_000;
-const MAX_PLAYERS = 32;
 
 /**
  * Sala autoritativa de The Purge Student ITLA.
@@ -59,41 +62,58 @@ export class PurgeRoom extends Room<GameState> {
   private matchStartedAt = 0;
   private matchId = "";
 
-  override onCreate(): void {
-    this.maxClients = MAX_PLAYERS;
-    this.setState(new GameState());
+  private readonly access = new RoomAccessService();
 
-    this.onMessage(CLIENT_MESSAGES.SELECT_SEAT, (client, payload: Partial<SelectSeatPayload>) => {
+  private listen<T>(type: ClientMessageType, handler: (client: Client, payload: T) => void): void {
+    this.onMessage(type, (client, payload: T) => {
+      if (!this.state.players.has(client.sessionId) || !this.access.allow(client.sessionId, type, Date.now())) return;
+      if (!canControlRoom(type, this.state.phase, client.sessionId, this.state.hostSessionId, process.env.ALLOW_DEBUG_COMMANDS)) {
+        client.send(SERVER_MESSAGES.ERROR, { code: "FORBIDDEN", message: "Acción no permitida." });
+        return;
+      }
+      handler(client, payload);
+    });
+  }
+
+  override onCreate(): void {
+    this.maxClients = BUS_SEAT_COUNT;
+    this.setState(new GameState());
+    this.startMovementLoop();
+    this.listen(CLIENT_MESSAGES.PING, (client, sentAt: number) => {
+      if (Number.isFinite(sentAt)) client.send(SERVER_MESSAGES.PONG, { sentAt, serverAt: Date.now() } satisfies PongPayload);
+    });
+
+    this.listen(CLIENT_MESSAGES.SELECT_SEAT, (client, payload: Partial<SelectSeatPayload>) => {
       this.handleSelectSeat(client, payload);
     });
 
-    this.onMessage(CLIENT_MESSAGES.TOGGLE_READY, (client, payload: Partial<ToggleReadyPayload> | undefined) => {
+    this.listen(CLIENT_MESSAGES.TOGGLE_READY, (client, payload: Partial<ToggleReadyPayload> | undefined) => {
       this.handleToggleReady(client, payload);
     });
 
     // Alias de conveniencia
-    this.onMessage(CLIENT_MESSAGES.READY, (client, payload: Partial<ToggleReadyPayload> | undefined) => {
+    this.listen(CLIENT_MESSAGES.READY, (client, payload: Partial<ToggleReadyPayload> | undefined) => {
       this.handleToggleReady(client, payload);
     });
 
-    this.onMessage(CLIENT_MESSAGES.START_MATCH_REQUEST, (client) => {
+    this.listen(CLIENT_MESSAGES.START_MATCH_REQUEST, (client) => {
       this.handleStartMatchRequest(client);
     });
 
-    this.onMessage(CLIENT_MESSAGES.PLAYER_INPUT, (client, payload: Partial<PlayerInputPayload>) => {
+    this.listen(CLIENT_MESSAGES.PLAYER_INPUT, (client, payload: Partial<PlayerInputPayload>) => {
       this.handlePlayerInput(client, payload);
     });
 
-    this.onMessage(CLIENT_MESSAGES.AUDIO_ZONE_CHANGE, (client, payload: { zoneId?: string }) => {
+    this.listen(CLIENT_MESSAGES.AUDIO_ZONE_CHANGE, (client, payload: { zoneId?: string }) => {
       // El servidor calcula la zona autoritativamente; este mensaje es opcional/informativo.
       // Lo ignoramos para evitar spoofing, pero mantenemos el handler para no romper clientes.
       void client;
       void payload;
     });
 
-    this.onMessage(CLIENT_MESSAGES.UPDATE_CHARACTER_APPEARANCE, (client, payload: unknown) => {
+    this.listen(CLIENT_MESSAGES.UPDATE_CHARACTER_APPEARANCE, (client, payload: unknown) => {
       const player = this.state.players.get(client.sessionId);
-      if (!player) return;
+      if (!player || this.state.phase !== "LOBBY_BUS") return;
       const next = sanitizeAppearance((payload ?? null) as Parameters<typeof sanitizeAppearance>[0]);
       player.outfitId = next.outfitId;
       player.bodyType = next.bodyType;
@@ -108,62 +128,59 @@ export class PurgeRoom extends Room<GameState> {
       }
     });
 
-    this.onMessage(CLIENT_MESSAGES.PICKUP_ITEM, (client, payload: { worldItemId?: string; equipBackpack?: boolean }) => {
+    this.listen(CLIENT_MESSAGES.PICKUP_ITEM, (client, payload: Partial<PickupItemPayload>) => {
       this.handlePickupItem(client, payload);
     });
 
-    this.onMessage(CLIENT_MESSAGES.EQUIP_BACKPACK_FROM_HAND, (client) => {
+    this.listen(CLIENT_MESSAGES.EQUIP_BACKPACK_FROM_HAND, (client) => {
       this.handleEquipBackpackFromHand(client);
     });
 
-    this.onMessage(CLIENT_MESSAGES.SWAP_HAND_WITH_SLOT, (client, payload: { slotKind?: "pocket" | "backpack_weapon" | "backpack_medkit"; slotIndex?: number }) => {
+    this.listen(CLIENT_MESSAGES.SWAP_HAND_WITH_SLOT, (client, payload: Partial<SwapHandWithSlotPayload>) => {
       this.handleSwapHand(client, payload);
     });
 
-    this.onMessage(CLIENT_MESSAGES.DROP_ACTIVE_ITEM, (client) => {
+    this.listen(CLIENT_MESSAGES.DROP_ACTIVE_ITEM, (client) => {
       this.handleDropActiveItem(client);
     });
 
-    this.onMessage(CLIENT_MESSAGES.ATTACK_INTENT, (client, payload: { throwStone?: boolean; targetSessionId?: string }) => {
+    this.listen(CLIENT_MESSAGES.ATTACK_INTENT, (client, payload: AttackIntentPayload) => {
       this.handleAttackIntent(client, payload);
     });
 
-    this.onMessage(CLIENT_MESSAGES.USE_MEDKIT_START, (client) => {
+    this.listen(CLIENT_MESSAGES.USE_MEDKIT_START, (client) => {
       this.handleUseMedkitStart(client);
     });
 
-    this.onMessage(CLIENT_MESSAGES.USE_MEDKIT_CANCEL, (client) => {
+    this.listen(CLIENT_MESSAGES.USE_MEDKIT_CANCEL, (client) => {
       this.handleUseMedkitCancel(client);
     });
 
-    this.onMessage(CLIENT_MESSAGES.GIVE_MEDKIT, (client, payload: { targetSessionId?: string }) => {
+    this.listen(CLIENT_MESSAGES.GIVE_MEDKIT, (client, payload: Partial<GiveMedkitPayload>) => {
       this.handleGiveMedkit(client, payload);
     });
 
-    this.onMessage(CLIENT_MESSAGES.DEBUG_START_PURGE, (client) => {
+    this.listen(CLIENT_MESSAGES.DEBUG_START_PURGE, (client) => {
       this.handleDebugStartPurge(client);
     });
 
-    this.onMessage(CLIENT_MESSAGES.DEBUG_SKIP_PHASE, (client) => {
+    this.listen(CLIENT_MESSAGES.DEBUG_SKIP_PHASE, (client) => {
       this.handleDebugSkipPhase(client);
     });
-    this.onMessage(CLIENT_MESSAGES.TEAM_MERGE_REQUEST, (client, payload: { targetSessionId?: string }) => {
+    this.listen(CLIENT_MESSAGES.TEAM_MERGE_REQUEST, (client, payload: Partial<TeamMergeRequestPayload>) => {
       this.handleTeamMergeRequest(client, payload);
     });
-    this.onMessage(CLIENT_MESSAGES.TEAM_MERGE_VOTE, (client, payload: { proposalId?: string; accept?: boolean }) => {
+    this.listen(CLIENT_MESSAGES.TEAM_MERGE_VOTE, (client, payload: Partial<TeamMergeVotePayload>) => {
       this.handleTeamMergeVote(client, payload);
     });
-    this.onMessage(CLIENT_MESSAGES.REVIVE_TEAMMATE_REQUEST, (client, payload: { targetSessionId?: string }) => {
+    this.listen(CLIENT_MESSAGES.REVIVE_TEAMMATE_REQUEST, (client, payload: Partial<ReviveTeammateRequestPayload>) => {
       this.handleReviveTeammateRequest(client, payload);
     });
-    this.onMessage(CLIENT_MESSAGES.RESET_MATCH_REQUEST, (client) => {
-      this.handleResetMatchRequest(client);
-    });
-
-    console.log(`[${ROOM_NAME}] Sala creada. Fase inicial: ${this.state.phase}`);
+    this.listen(CLIENT_MESSAGES.RESET_MATCH_REQUEST, () => this.resetMatchToLobby());
   }
 
   override async onJoin(client: Client, options?: Record<string, unknown>): Promise<void> {
+    if (this.state.phase !== "LOBBY_BUS") throw new Error("El bus ya partió.");
     const requestedName = typeof options?.username === "string" ? options.username : "";
     const requestedUserId = typeof options?.userId === "string" ? options.userId : undefined;
     const player = new PlayerState(client.sessionId, this.buildDisplayName(client, requestedName));
@@ -171,74 +188,49 @@ export class PurgeRoom extends Room<GameState> {
     this.latestInputs.set(client.sessionId, sanitizeInput(null));
     this.syncPlayersCount();
 
-    if (this.state.phase === "LOBBY_BUS") {
-      this.reassignSeats();
-    } else if (this.state.phase === "PRE_PURGE" || this.state.phase === "PURGE_ACTIVE" || this.state.phase === "PURGE_PAUSE") {
-      // Incorporación tardía: spawnea en campus.
-      player.applySpawn(this.state.players.size - 1);
-      this.refreshPlayerZone(player);
-    }
+    this.reassignSeats();
 
     void this.hydratePlayerProfile(client.sessionId, requestedUserId, requestedName).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[${ROOM_NAME}] No se pudo cargar perfil de ${client.sessionId}: ${message}`);
     });
-
-    console.log(`[${ROOM_NAME}] ${client.sessionId} conectado. Jugadores: ${this.state.playersCount}`);
   }
 
   override onLeave(client: Client): void {
     const leaving = this.state.players.get(client.sessionId);
     if (leaving) {
-      if (leaving.teamId) {
-        const team = this.state.teams.get(leaving.teamId);
-        if (team) {
-          const members = Array.from(team.memberSessionIds).filter((id) => id !== client.sessionId);
-          team.memberSessionIds = new ArraySchema<string>(...members);
-          if (team.memberSessionIds.length <= 1) {
-            team.memberSessionIds.forEach((remId) => {
-              const rem = this.state.players.get(remId);
-              if (rem) rem.teamId = "";
-            });
-            this.state.teams.delete(team.id);
-          }
-        }
+      if (this.isGameplayPhase() && leaving.isAlive) {
+        const result: AttackResult = { ok: true };
+        killPlayer(this.toCombatPlayer(leaving), (suffix) => this.nextWorldItemId(suffix), result);
+        this.placeRemains(result);
       }
-      const toResolve: string[] = [];
-      this.state.mergeProposals.forEach((p) => {
-        const involved = p.requesterSessionId === client.sessionId || p.pendingVoterIds.includes(client.sessionId) || p.acceptedIds.includes(client.sessionId) || p.rejectedIds.includes(client.sessionId);
-        if (involved) {
-          p.pendingVoterIds = new ArraySchema<string>(...Array.from(p.pendingVoterIds).filter((id) => id !== client.sessionId));
-          p.acceptedIds = new ArraySchema<string>(...Array.from(p.acceptedIds).filter((id) => id !== client.sessionId));
-          p.rejectedIds = new ArraySchema<string>(...Array.from(p.rejectedIds).filter((id) => id !== client.sessionId));
-          if (p.requesterSessionId === client.sessionId || p.pendingVoterIds.length === 0) {
-            toResolve.push(p.id);
-          }
-        }
-      });
-      for (const id of toResolve) {
-        const prop = this.state.mergeProposals.get(id);
-        if (!prop) continue;
-        if (prop.requesterSessionId === client.sessionId) {
-          this.state.mergeProposals.delete(id);
-        } else if (prop.pendingVoterIds.length === 0) {
-          this.resolveMergeProposalById(id);
-        }
+      const teams = this.getTeamsMap();
+      const players = this.getTeamPlayersMap();
+      const proposals = this.getMergeProposalsMap();
+      const ready = disconnectFromTeams({ teams, players, proposals, sessionId: client.sessionId });
+      this.state.players.delete(client.sessionId);
+      this.access.leave(client.sessionId);
+      this.syncTeamsToSchema(teams, players);
+      for (const [id, record] of this.state.mergeProposals) {
+        const proposal = proposals.get(id);
+        if (proposal) this.applyMergeProposalPlainToState(record, proposal);
+        else this.state.mergeProposals.delete(id);
       }
+      for (const id of ready) this.resolveMergeProposalById(id);
     }
 
-    this.state.players.delete(client.sessionId);
     this.latestInputs.delete(client.sessionId);
     this.syncPlayersCount();
 
     if (this.state.phase === "LOBBY_BUS") {
       this.reassignSeats();
+      this.tryStartFromLobby();
+    } else if (this.state.phase === "BUS_TRANSIT" && !canStartMatch([...this.state.players.values()]).ok) {
+      this.resetMatchToLobby();
     }
     if (this.state.phase === "PRE_PURGE" || this.state.phase === "PURGE_ACTIVE" || this.state.phase === "PURGE_PAUSE") {
       this.checkVictoryCondition();
     }
-
-    console.log(`[${ROOM_NAME}] ${client.sessionId} desconectado. Jugadores: ${this.state.playersCount}`);
   }
 
   override onDispose(): void {
@@ -255,7 +247,7 @@ export class PurgeRoom extends Room<GameState> {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
 
-    const seatId = typeof payload.seatId === "string" ? payload.seatId : "";
+    const seatId = typeof payload?.seatId === "string" ? payload.seatId : "";
     if (!seatId) return;
 
     // Solo permite seleccionar un asiento libre (o el propio).
@@ -263,14 +255,12 @@ export class PurgeRoom extends Room<GameState> {
       (p) => p.sessionId !== client.sessionId && p.seatId === seatId,
     );
     if (takenByOther) {
-      client.send("error", { code: "SEAT_TAKEN", message: "Ese asiento ya está ocupado." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "SEAT_TAKEN", message: "Ese asiento ya está ocupado." });
       return;
     }
 
-    // Validamos que el asiento exista.
-    // (Importación lazy-safe: usamos el orden conocido; validación simple por prefijo/formato)
-    if (!/^SEAT_[LR]_\d{2}$/.test(seatId)) {
-      client.send("error", { code: "SEAT_INVALID", message: "Asiento inválido." });
+    if (player.teamId || !Object.hasOwn(BUS_SEATS_BY_ID, seatId) || BUS_SEATS_BY_ID[seatId].slot !== 0) {
+      client.send(SERVER_MESSAGES.ERROR, { code: "SEAT_INVALID", message: "Elige un asiento de pasillo libre como individual." });
       return;
     }
 
@@ -307,7 +297,10 @@ export class PurgeRoom extends Room<GameState> {
     if (!player || !player.isAlive) return;
 
     const sanitized = sanitizeInput(payload);
-    this.latestInputs.set(client.sessionId, sanitized);
+    const previous = this.latestInputs.get(client.sessionId);
+    if (!Number.isSafeInteger(sanitized.seq) || sanitized.seq <= (previous?.seq ?? player.lastProcessedSeq)) return;
+    player.inputReceivedAt = Date.now();
+    this.latestInputs.set(client.sessionId, { ...sanitized, jump: sanitized.jump || !!previous?.jump });
   }
 
   /* ------------------------------------------------------------------------ */
@@ -317,11 +310,12 @@ export class PurgeRoom extends Room<GameState> {
   private tryStartFromLobby(requester?: Client): void {
     if (this.state.phase !== "LOBBY_BUS") return;
 
+    if (this.state.mergeProposals.size) return;
     const players = [...this.state.players.values()];
     const quorum = canStartMatch(players.map((p) => ({ sessionId: p.sessionId, teamId: p.teamId })));
     if (!quorum.ok) {
       if (requester) {
-        requester.send("error", { code: "QUORUM_NOT_MET", message: quorum.reason ?? "No se cumple el cuórum." });
+        requester.send(SERVER_MESSAGES.ERROR, { code: "QUORUM_NOT_MET", message: quorum.reason ?? "No se cumple el cuórum." });
       }
       return;
     }
@@ -329,7 +323,7 @@ export class PurgeRoom extends Room<GameState> {
     if (!areAllReady(players)) {
       // Si se pidió inicio explícito pero no todos están listos, no forzamos; informamos.
       if (requester) {
-        requester.send("notification", {
+        requester.send(SERVER_MESSAGES.NOTIFICATION, {
           code: "WAITING_READY",
           message: "Faltan jugadores por marcar Listo.",
         });
@@ -342,8 +336,7 @@ export class PurgeRoom extends Room<GameState> {
 
   private beginBusTransit(): void {
     this.clearPhaseTimer();
-    this.stopMovementLoop();
-
+    void this.lock();
     this.state.phase = "BUS_TRANSIT";
     this.state.phaseEndsAt = Date.now() + BUS_TRANSIT_DURATION_MS;
     if (!this.matchId) {
@@ -355,8 +348,6 @@ export class PurgeRoom extends Room<GameState> {
     for (const key of this.latestInputs.keys()) {
       this.latestInputs.set(key, sanitizeInput(null));
     }
-
-    console.log(`[${ROOM_NAME}] Cuórum cumplido. BUS_TRANSIT por ${BUS_TRANSIT_DURATION_MS}ms.`);
 
     this.phaseTimer = setTimeout(() => {
       this.beginPrePurge();
@@ -377,8 +368,6 @@ export class PurgeRoom extends Room<GameState> {
     }
 
     this.spawnWorldLoot();
-    this.startMovementLoop();
-    console.log(`[${ROOM_NAME}] PRE_PURGE iniciada. Jugadores desplegados: ${this.state.playersCount}`);
   }
 
   /* ------------------------------------------------------------------------ */
@@ -400,38 +389,38 @@ export class PurgeRoom extends Room<GameState> {
   }
 
   private simulateMovementTickAll(): void {
+    if (this.state.mergeProposals.size) this.resolveExpiredMergeProposals();
     if (this.state.phase !== "PRE_PURGE" && this.state.phase !== "PURGE_ACTIVE" && this.state.phase !== "PURGE_PAUSE") {
       return;
     }
 
     const now = Date.now();
-    this.resolveExpiredMergeProposals();
     // Fallback de avance de fase por si el timeout no disparó (seguridad)
     if (this.state.phaseEndsAt > 0 && now >= this.state.phaseEndsAt && (this.state.phase === "PRE_PURGE" || this.state.phase === "PURGE_ACTIVE" || this.state.phase === "PURGE_PAUSE")) {
       this.advancePhase();
     }
     for (const player of this.state.players.values()) {
       if (!player.isAlive) continue;
-      const input = this.latestInputs.get(player.sessionId) ?? sanitizeInput(null);
+      const last = this.latestInputs.get(player.sessionId);
+      const input = last && now - player.inputReceivedAt <= INPUT_TIMEOUT_MS
+        ? last : { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY };
+      if (last?.jump) this.latestInputs.set(player.sessionId, { ...last, jump: false });
       const result = simulateMovementTick(player, input);
+      const moving = Math.hypot(result.x - player.x, result.z - player.z) > 0.001;
       applyMovementResult(player, result, input.seq);
 
-      // Fase 3: verificar curación en tick (completa o cancela por movimiento)
-      const med = this.toMedkitPlayer(player);
-      const medResult = tickMedkitHealing(med, now);
-      if (medResult.completed || medResult.reason || player.healingUntil !== med.healingUntil) {
+      if (player.healingUntil) {
+        const med = this.toMedkitPlayer(player);
+        const medResult = tickMedkitHealing(med, now);
+        const healed = med.hp - player.hp;
         this.applyMedkitPlayer(player, med);
-        if (medResult.completed) {
-          const client = this.clients.find((c) => c.sessionId === player.sessionId);
-          client?.send("notification", { code: "MEDKIT_USED", message: `Botiquín usado (+50 HP). Vida: ${player.hp}/${player.maxHp}` });
-        } else if (medResult.reason && !medResult.ok) {
-          const client = this.clients.find((c) => c.sessionId === player.sessionId);
-          client?.send("notification", { code: "MEDKIT_CANCELLED", message: medResult.reason });
-        }
-      } else {
-        // keep in sync (healingUntil/start pos)
-        this.applyMedkitPlayer(player, med);
+        const client = this.clients.find((c) => c.sessionId === player.sessionId);
+        if (medResult.completed) this.feedback(client, "heal", healed);
+        else if (!medResult.ok && medResult.reason) this.feedback(client, "miss", 0, medResult.reason);
       }
+      player.animState = player.healingUntil ? "heal"
+        : now - player.lastAttackAt < ATTACK_ANIMATION_MS ? "attack"
+        : moving ? (input.sprint ? "run" : "walk") : "idle";
     }
   }
 
@@ -452,18 +441,17 @@ export class PurgeRoom extends Room<GameState> {
     for (const item of loot) {
       this.state.worldItems.set(item.id, new WorldItemState(item.id, item.itemKey, item.x, item.y, item.z, item.isBackpack));
     }
-    console.log(`[${ROOM_NAME}] Loot generado: ${loot.length} items (${loot.filter((i) => i.isBackpack).length} mochilas).`);
   }
 
-  private handlePickupItem(client: Client, payload: { worldItemId?: string; equipBackpack?: boolean }): void {
+  private handlePickupItem(client: Client, payload: Partial<PickupItemPayload>): void {
     if (!this.isGameplayPhase()) return;
     const player = this.state.players.get(client.sessionId);
-    if (!player || !player.isAlive) return;
+    if (!player || !player.isAlive || player.healingUntil) return;
     const worldItemId = typeof payload?.worldItemId === "string" ? payload.worldItemId : "";
     if (!worldItemId) return;
     const worldItem = this.state.worldItems.get(worldItemId);
     if (!worldItem) {
-      client.send("error", { code: "ITEM_NOT_FOUND", message: "Ese objeto ya no está disponible." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "ITEM_NOT_FOUND", message: "Ese objeto ya no está disponible." });
       return;
     }
 
@@ -475,38 +463,39 @@ export class PurgeRoom extends Room<GameState> {
     );
 
     if (!result.ok) {
-      client.send("error", { code: "PICKUP_REJECTED", message: result.reason ?? "No se pudo recoger." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "PICKUP_REJECTED", message: result.reason ?? "No se pudo recoger." });
       return;
     }
 
     this.applyInventoryPlayer(player, plainPlayer);
     this.state.worldItems.delete(worldItemId);
+    if (isItemId(worldItem.itemKey)) this.feedback(client, "pickup", 0, getItemDefinition(worldItem.itemKey).name);
   }
 
   private handleEquipBackpackFromHand(client: Client): void {
     if (!this.isGameplayPhase()) return;
     const player = this.state.players.get(client.sessionId);
-    if (!player || !player.isAlive) return;
+    if (!player || !player.isAlive || player.healingUntil) return;
     const plain = this.toInventoryPlayer(player);
     const result = equipBackpackFromHand(plain);
     if (!result.ok) {
-      client.send("error", { code: "BACKPACK_EQUIP_REJECTED", message: result.reason ?? "No se pudo equipar la mochila." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "BACKPACK_EQUIP_REJECTED", message: result.reason ?? "No se pudo equipar la mochila." });
       return;
     }
     this.applyInventoryPlayer(player, plain);
   }
 
-  private handleSwapHand(client: Client, payload: { slotKind?: "pocket" | "backpack_weapon" | "backpack_medkit"; slotIndex?: number }): void {
+  private handleSwapHand(client: Client, payload: Partial<SwapHandWithSlotPayload>): void {
     if (!this.isGameplayPhase()) return;
     const player = this.state.players.get(client.sessionId);
-    if (!player || !player.isAlive) return;
+    if (!player || !player.isAlive || player.healingUntil) return;
     const slotKind = payload?.slotKind;
     if (slotKind !== "pocket" && slotKind !== "backpack_weapon" && slotKind !== "backpack_medkit") return;
     const slotIndex = typeof payload.slotIndex === "number" ? payload.slotIndex : 0;
     const plain = this.toInventoryPlayer(player);
     const result = swapHandWithSlot(plain, slotKind, slotIndex);
     if (!result.ok) {
-      client.send("error", { code: "SWAP_REJECTED", message: result.reason ?? "No se pudo intercambiar." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "SWAP_REJECTED", message: result.reason ?? "No se pudo intercambiar." });
       return;
     }
     this.applyInventoryPlayer(player, plain);
@@ -515,12 +504,12 @@ export class PurgeRoom extends Room<GameState> {
   private handleDropActiveItem(client: Client): void {
     if (!this.isGameplayPhase()) return;
     const player = this.state.players.get(client.sessionId);
-    if (!player || !player.isAlive) return;
+    if (!player || !player.isAlive || player.healingUntil) return;
     const plain = this.toInventoryPlayer(player);
     this.lootSeq += 1;
     const result = dropActiveItem(plain, `drop_${this.lootSeq}_${client.sessionId.slice(0, 4)}`);
     if (!result.ok || !result.value) {
-      client.send("error", { code: "DROP_REJECTED", message: result.reason ?? "No se pudo soltar." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "DROP_REJECTED", message: result.reason ?? "No se pudo soltar." });
       return;
     }
     this.applyInventoryPlayer(player, plain);
@@ -559,112 +548,60 @@ export class PurgeRoom extends Room<GameState> {
   /* Fase 3: Combate / Botiquines                                             */
   /* ------------------------------------------------------------------------ */
 
-  private handleAttackIntent(client: Client, payload: { throwStone?: boolean; targetSessionId?: string }): void {
-    if (this.state.phase !== "PURGE_ACTIVE") {
-      client.send("error", { code: "ATTACK_PHASE", message: "Solo puedes atacar durante la Purga Activa." });
-      return;
-    }
-    const attacker = this.state.players.get(client.sessionId);
-    if (!attacker || !attacker.isAlive) return;
+  private feedback(client: Client | undefined, kind: CombatFeedbackPayload["kind"], amount = 0, message = ""): void {
+    client?.send(SERVER_MESSAGES.COMBAT_FEEDBACK, { kind, amount, message, at: Date.now() } satisfies CombatFeedbackPayload);
+  }
 
-    const target = this.resolveAttackTarget(attacker, payload?.targetSessionId, payload?.throwStone === true);
-    if (!target) {
-      client.send("error", { code: "NO_TARGET", message: "No hay objetivo válido en rango." });
-      return;
-    }
-
-    const now = Date.now();
-    const attackerPlain = this.toCombatPlayer(attacker);
-    const targetPlain = this.toCombatPlayer(target);
-    const result = performAttack({
-      phase: this.state.phase,
-      attacker: attackerPlain,
-      target: targetPlain,
-      now,
-      throwStone: payload?.throwStone === true,
-      nextDroppedItemId: (suffix) => this.nextWorldItemId(suffix),
-    });
-
-    if (!result.ok) {
-      client.send("error", { code: "ATTACK_REJECTED", message: result.reason ?? "Ataque rechazado." });
-      return;
-    }
-
-    this.applyCombatPlayer(attacker, attackerPlain);
-    this.applyCombatPlayer(target, targetPlain);
-
-    if (result.thrownStoneWorldItem) {
-      const d = result.thrownStoneWorldItem;
+  private placeRemains(result: AttackResult): void {
+    const c = result.corpse;
+    if (c) this.state.corpses.set(c.id, new CorpseState(c.id, c.playerSessionId, c.displayName, c.x, c.y, c.z, c.rotY, c));
+    for (const d of result.droppedItems ?? []) {
       this.state.worldItems.set(d.id, new WorldItemState(d.id, d.itemKey, d.x, d.y, d.z, d.isBackpack));
     }
-
-    if (result.killed && result.corpse) {
-      const c = result.corpse;
-      this.state.corpses.set(c.id, new CorpseState(c.id, c.playerSessionId, c.displayName, c.x, c.y, c.z, c.rotY, c));
-      for (const d of result.droppedItems ?? []) {
-        this.state.worldItems.set(d.id, new WorldItemState(d.id, d.itemKey, d.x, d.y, d.z, d.isBackpack));
-      }
-
-      // Fase 4: puntos por baja
-      if (result.pointsAwardedPerMember && attacker.teamId) {
-        const team = this.state.teams.get(attacker.teamId);
-        if (team) {
-          team.points += TEAM_KILL_POINTS;
-          team.memberSessionIds.forEach((memberId) => {
-            const member = this.state.players.get(memberId);
-            if (member) member.pointsEarned += TEAM_KILL_POINTS;
-          });
-        } else {
-          attacker.pointsEarned += TEAM_KILL_POINTS;
-        }
-      }
-      // Solo: CombatService ya sumó +6 a pointsEarned del atacante.
-
-      // detener movimiento del eliminado
-      this.latestInputs.set(target.sessionId, sanitizeInput(null));
-      const targetClient = this.clients.find((cc) => cc.sessionId === target.sessionId);
-      targetClient?.send("notification", { code: "ELIMINATED", message: "Has sido eliminado. Modo espectador." });
-      client.send("notification", { code: "KILL", message: `Eliminaste a ${target.displayName}.` });
-
-      this.checkVictoryCondition();
-    } else {
-      const targetClient = this.clients.find((cc) => cc.sessionId === target.sessionId);
-      targetClient?.send("notification", { code: "HIT", message: `Recibiste ${result.damage ?? 0} de daño. HP: ${target.hp}/${target.maxHp}` });
-    }
   }
 
-  private resolveAttackTarget(attacker: PlayerState, targetSessionId?: string, throwStone = false): PlayerState | null {
-    if (typeof targetSessionId === "string" && targetSessionId) {
-      const t = this.state.players.get(targetSessionId);
-      if (t && t.isAlive && t.sessionId !== attacker.sessionId) return t;
+  private handleAttackIntent(client: Client, payload: AttackIntentPayload): void {
+    const attacker = this.state.players.get(client.sessionId);
+    if (!attacker || !attacker.isAlive || !this.isGameplayPhase()) return;
+    const itemId = attacker.handItemId;
+    const throwStone = payload?.throwStone === true;
+    const explicit = payload?.targetSessionId;
+    if (explicit !== undefined && (typeof explicit !== "string" || !explicit)) return;
+    const target = resolveAttackTarget(attacker, this.state.players.values(), explicit, throwStone);
+    if (explicit && !target) return this.feedback(client, "miss", 0, "Objetivo no disponible.");
+
+    const attackerPlain = this.toCombatPlayer(attacker);
+    const targetPlain = target ? this.toCombatPlayer(target) : null;
+    const result = performAttack({
+      phase: this.state.phase, attacker: attackerPlain, target: targetPlain, now: Date.now(), throwStone,
+      nextDroppedItemId: (suffix) => this.nextWorldItemId(suffix),
+    });
+    if (!result.ok) return this.feedback(client, "miss", 0, result.reason ?? "Sin impacto.");
+
+    this.applyCombatPlayer(attacker, attackerPlain);
+    attacker.animState = "attack";
+    const d = result.thrownWorldItem;
+    if (d) {
+      this.state.worldItems.set(d.id, new WorldItemState(d.id, d.itemKey, d.x, d.y, d.z, d.isBackpack));
+      this.broadcast(SERVER_MESSAGES.PROJECTILE, {
+        worldItemId: d.id, itemId, from: { x: attacker.x, y: attacker.y + 1.3, z: attacker.z },
+        to: { x: d.x, y: d.y, z: d.z },
+      } satisfies ProjectilePayload);
     }
+    if (!target || !targetPlain) return this.feedback(client, "miss", 0, result.reason);
+    this.applyCombatPlayer(target, targetPlain);
+    this.feedback(client, "hit", result.damage);
+    this.feedback(this.clients.find((c) => c.sessionId === target.sessionId), "damage", result.damage);
+    if (!result.killed) return;
 
-    // Elegir objetivo vivo más cercano en rango y dentro de cono frontal.
-    const hand = attacker.handItemId;
-    const range = throwStone && hand === "STONE" ? 8.0 : this.getHandRange(hand);
-
-    let best: { p: PlayerState; d: number } | null = null;
-    const fx = -Math.sin(attacker.rotY);
-    const fz = -Math.cos(attacker.rotY);
-    for (const p of this.state.players.values()) {
-      if (p.sessionId === attacker.sessionId || !p.isAlive) continue;
-      const dx = p.x - attacker.x;
-      const dz = p.z - attacker.z;
-      const d = Math.hypot(dx, dz);
-      if (d > range + 0.5) continue;
-      const dot = d === 0 ? 1 : (dx / d) * fx + (dz / d) * fz;
-      if (dot < 0.2 && d > 1.0) continue; // roughly in front
-      if (!best || d < best.d) best = { p, d };
-    }
-    return best?.p ?? null;
-  }
-
-  private getHandRange(handItemId: string): number {
-    const ranges: Record<string, number> = {
-      STONE: 1.5, ETHERNET_CABLE: 2.6, BOOK: 1.6, KEYBOARD: 1.7, PHOTO_CAMERA: 1.6, MECHATRONICS_TOOLS: 1.7,
-      BACKPACK: 1.8, BROOM: 2.8, MOP: 2.8, SMALL_TRASH_CAN: 1.9, LAPTOP: 1.8, ROBOT_ARM: 2.2, MONITOR: 1.8, CHAIR: 2.1,
-    };
-    return ranges[handItemId] ?? 1.5;
+    target.animState = "dead";
+    this.placeRemains(result);
+    awardKill(attacker, this.state.teams, this.state.players);
+    this.latestInputs.delete(target.sessionId);
+    this.broadcast(SERVER_MESSAGES.KILL_FEED, {
+      kind: "kill", actor: attacker.displayName, target: target.displayName, itemId, at: Date.now(),
+    } satisfies KillFeedPayload);
+    this.checkVictoryCondition();
   }
 
   private handleUseMedkitStart(client: Client): void {
@@ -672,71 +609,66 @@ export class PurgeRoom extends Room<GameState> {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     const plain = this.toMedkitPlayer(player);
-    const result = startMedkitUse(plain, Date.now());
+    const result = startMedkitUse(plain, Date.now(), this.state.phase);
     this.applyMedkitPlayer(player, plain);
     if (!result.ok) {
-      client.send("error", { code: "MEDKIT_START_REJECTED", message: result.reason ?? "No se pudo usar botiquín." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_START_REJECTED", message: result.reason ?? "No se pudo usar botiquín." });
       return;
     }
-    client.send("notification", { code: "MEDKIT_START", message: "Usando botiquín... (3s)" });
+    player.animState = "heal";
   }
 
   private handleUseMedkitCancel(client: Client): void {
+    if (!this.isGameplayPhase()) return;
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     const plain = this.toMedkitPlayer(player);
     const result = cancelMedkitUse(plain);
     this.applyMedkitPlayer(player, plain);
     if (result.ok) {
-      client.send("notification", { code: "MEDKIT_CANCELLED", message: "Curación cancelada." });
+      client.send(SERVER_MESSAGES.NOTIFICATION, { code: "MEDKIT_CANCELLED", message: "Curación cancelada." });
     }
   }
 
-  private handleGiveMedkit(client: Client, payload: { targetSessionId?: string }): void {
+  private handleGiveMedkit(client: Client, payload: Partial<GiveMedkitPayload>): void {
     if (!this.isGameplayPhase()) return;
     const donor = this.state.players.get(client.sessionId);
     if (!donor) return;
     const targetId = typeof payload?.targetSessionId === "string" ? payload.targetSessionId : "";
     const receiver = targetId ? this.state.players.get(targetId) : null;
     if (!receiver) {
-      client.send("error", { code: "TARGET_NOT_FOUND", message: "Jugador objetivo no encontrado." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "TARGET_NOT_FOUND", message: "Jugador objetivo no encontrado." });
       return;
     }
     const donorPlain = this.toMedkitPlayer(donor);
     const receiverPlain = this.toMedkitPlayer(receiver);
-    const result = giveMedkit({ donor: donorPlain, receiver: receiverPlain, now: Date.now() });
+    const result = giveMedkit({ donor: donorPlain, receiver: receiverPlain, now: Date.now(), phase: this.state.phase });
     if (!result.ok) {
-      client.send("error", { code: "GIVE_MEDKIT_REJECTED", message: result.reason ?? "No se pudo entregar botiquín." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "GIVE_MEDKIT_REJECTED", message: result.reason ?? "No se pudo entregar botiquín." });
       return;
     }
     this.applyMedkitPlayer(donor, donorPlain);
     this.applyMedkitPlayer(receiver, receiverPlain);
-    client.send("notification", { code: "MEDKIT_GIVEN", message: `Entregaste un botiquín a ${receiver.displayName}.` });
+    client.send(SERVER_MESSAGES.NOTIFICATION, { code: "MEDKIT_GIVEN", message: `Entregaste un botiquín a ${receiver.displayName}.` });
     const targetClient = this.clients.find((cc) => cc.sessionId === receiver.sessionId);
-    targetClient?.send("notification", { code: "MEDKIT_RECEIVED", message: `${donor.displayName} te entregó un botiquín.` });
+    targetClient?.send(SERVER_MESSAGES.NOTIFICATION, { code: "MEDKIT_RECEIVED", message: `${donor.displayName} te entregó un botiquín.` });
   }
 
   private handleDebugStartPurge(client: Client): void {
     // Compat: adelanta a PURGE_ACTIVE desde PRE_PURGE
     if (this.state.phase !== "PRE_PURGE") {
-      client.send("error", { code: "DEBUG_PHASE", message: "Solo puedes activar la purga desde PRE_PURGE." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "DEBUG_PHASE", message: "Solo puedes activar la purga desde PRE_PURGE." });
       return;
     }
     this.setPhase("PURGE_ACTIVE", getPhaseDurationMs("PURGE_ACTIVE"));
-    console.log(`[${ROOM_NAME}] DEBUG_START_PURGE activado por ${client.sessionId}.`);
   }
 
   private handleDebugSkipPhase(client: Client): void {
     if (this.state.phase === "MATCH_END" || this.state.phase === "LOBBY_BUS" || this.state.phase === "BUS_TRANSIT") {
-      client.send("error", { code: "DEBUG_PHASE", message: "No se puede adelantar esta fase." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "DEBUG_PHASE", message: "No se puede adelantar esta fase." });
       return;
     }
     this.advancePhase();
-  }
-
-  private handleResetMatchRequest(_client: Client): void {
-    if (this.state.phase !== "MATCH_END") return;
-    this.resetMatchToLobby();
   }
 
   private nextWorldItemId(suffix: string): string {
@@ -756,6 +688,7 @@ export class PurgeRoom extends Room<GameState> {
       maxHp: player.maxHp,
       isAlive: player.isAlive,
       lastAttackAt: player.lastAttackAt,
+      attackReadyAt: player.attackReadyAt,
       healingUntil: player.healingUntil,
       kills: player.kills,
       deaths: player.deaths,
@@ -781,6 +714,7 @@ export class PurgeRoom extends Room<GameState> {
     player.maxHp = plain.maxHp;
     player.isAlive = plain.isAlive;
     player.lastAttackAt = plain.lastAttackAt;
+    player.attackReadyAt = plain.attackReadyAt;
     player.kills = plain.kills;
     player.deaths = plain.deaths;
     player.healingUntil = plain.healingUntil;
@@ -790,11 +724,11 @@ export class PurgeRoom extends Room<GameState> {
     player.hasBackpack = plain.hasBackpack;
     player.backpackMedkits = plain.backpackMedkits;
     player.backpackWeapons = new ArraySchema<string>(...plain.backpackWeapons);
-    player.pointsEarned = plain.pointsEarned ?? player.pointsEarned;
   }
 
   private toMedkitPlayer(player: PlayerState): MedkitPlayerLike {
     return {
+      teamId: player.teamId,
       sessionId: player.sessionId,
       x: player.x,
       y: player.y,
@@ -844,12 +778,11 @@ export class PurgeRoom extends Room<GameState> {
     const next = getNextPhase(this.state.phase as "PRE_PURGE" | "PURGE_ACTIVE" | "PURGE_PAUSE");
     if (!next) return;
     this.setPhase(next.phase, next.durationMs);
-    console.log(`[${ROOM_NAME}] Fase -> ${next.phase}`);
   }
 
   private resetMatchToLobby(): void {
     this.clearPhaseTimer();
-    this.stopMovementLoop();
+    void this.unlock();
     this.state.phase = "LOBBY_BUS";
     this.state.phaseEndsAt = 0;
     this.state.purgeCycleCount = 0;
@@ -864,9 +797,10 @@ export class PurgeRoom extends Room<GameState> {
     this.nextTeamSeq = 1;
     this.matchStartedAt = 0;
     this.matchId = "";
-    let index = 0;
     for (const p of this.state.players.values()) {
-      p.hp = 100; p.maxHp = 100; p.isAlive = true; p.kills = 0; p.deaths = 0; p.healingUntil = 0; p.lastAttackAt = 0;
+      p.animState = "seated"; p.zoneId = "AUDIO_ZONE_BUS"; p.inInfirmary = false;
+      p.lastProcessedSeq = 0; p.attackReadyAt = 0; p.inputReceivedAt = 0;
+      p.hp = BASE_HEALTH; p.maxHp = BASE_HEALTH; p.isAlive = true; p.kills = 0; p.deaths = 0; p.healingUntil = 0; p.lastAttackAt = 0;
       p.pointsEarned = 0; p.revivesDone = 0; p.teamsFormedCount = 0; p.immunityUntil = 0; p.xpGained = 0;
       p.handItemId = ""; p.pocketItemId = ""; p.hasBackpack = false; p.backpackMedkits = 0;
       p.backpackWeapons = new ArraySchema<string>();
@@ -875,12 +809,11 @@ export class PurgeRoom extends Room<GameState> {
       // reset position to bus-ish neutral; actual bus seat will be reassigned
       p.x = 0; p.y = 0; p.z = 0; p.rotY = 0; p.velocityY = 0; p.grounded = true;
       this.latestInputs.set(p.sessionId, sanitizeInput(null));
-      index++;
     }
     this.reassignSeats();
   }
 
-  private handleTeamMergeRequest(client: Client, payload: { targetSessionId?: string }): void {
+  private handleTeamMergeRequest(client: Client, payload: Partial<TeamMergeRequestPayload>): void {
     const requester = this.state.players.get(client.sessionId);
     const targetId = typeof payload?.targetSessionId === "string" ? payload.targetSessionId : "";
     const target = targetId ? this.state.players.get(targetId) : undefined;
@@ -892,12 +825,13 @@ export class PurgeRoom extends Room<GameState> {
     const players = this.getTeamPlayersMap();
     const result = createMergeProposal({
       proposals, teams, players,
+      positions: this.isGameplayPhase() ? this.state.players : undefined,
       requesterSessionId: requester.sessionId,
       targetSessionId: target.sessionId,
       now: Date.now(),
     });
     if (!result.ok || !result.value) {
-      client.send("error", { code: "MERGE_REJECTED", message: result.reason ?? "No se pudo crear la propuesta." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "MERGE_REJECTED", message: result.reason ?? "No se pudo crear la propuesta." });
       return;
     }
     // sync proposal to schema
@@ -911,12 +845,14 @@ export class PurgeRoom extends Room<GameState> {
     // notify voters
     for (const voterId of prop.pendingVoterIds) {
       const c = this.clients.find((cc) => cc.sessionId === voterId);
-      c?.send("notification", { code: "TEAM_MERGE_INVITE", message: `${requester.displayName} quiere formar equipo. Vota Aceptar/Rechazar.` });
+      c?.send(SERVER_MESSAGES.NOTIFICATION, { code: "TEAM_MERGE_INVITE", message: `${requester.displayName} quiere formar equipo. Vota Aceptar/Rechazar.` });
     }
-    client.send("notification", { code: "TEAM_MERGE_SENT", message: `Solicitud de equipo enviada a ${target.displayName}.` });
+    client.send(SERVER_MESSAGES.NOTIFICATION, { code: "TEAM_MERGE_SENT", message: `Solicitud de equipo enviada a ${target.displayName}.` });
   }
 
-  private handleTeamMergeVote(client: Client, payload: { proposalId?: string; accept?: boolean }): void {
+  private handleTeamMergeVote(client: Client, payload: Partial<TeamMergeVotePayload>): void {
+    if (typeof payload?.accept !== "boolean") return;
+    this.resolveExpiredMergeProposals();
     const proposalId = typeof payload?.proposalId === "string" ? payload.proposalId : "";
     const accept = payload?.accept === true;
     const propState = proposalId ? this.state.mergeProposals.get(proposalId) : undefined;
@@ -924,10 +860,16 @@ export class PurgeRoom extends Room<GameState> {
     const proposals = this.getMergeProposalsMap();
     // ensure map contains this one
     proposals.set(propState.id, this.mergeProposalToPlain(propState));
-    const result = voteMergeProposal({ proposals, proposalId: propState.id, voterSessionId: client.sessionId, accept });
+    const teams = this.getTeamsMap();
+    const players = this.getTeamPlayersMap();
+    const result = voteMergeProposal({ proposals, teams, players, now: Date.now(), proposalId: propState.id, voterSessionId: client.sessionId, accept });
     if (!result.ok || !result.value) {
-      client.send("error", { code: "MERGE_VOTE_REJECTED", message: result.reason ?? "No se pudo votar." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "MERGE_VOTE_REJECTED", message: result.reason ?? "No se pudo votar." });
       return;
+    }
+    if (!accept) {
+      this.syncTeamsToSchema(teams, players);
+      if (this.state.phase === "LOBBY_BUS") this.reassignSeats();
     }
     const p = result.value;
     this.applyMergeProposalPlainToState(propState, p);
@@ -965,31 +907,40 @@ export class PurgeRoom extends Room<GameState> {
 
     if (this.state.phase === "LOBBY_BUS") {
       this.reassignSeats();
+      this.tryStartFromLobby();
     }
     this.checkVictoryCondition();
   }
 
-  private handleReviveTeammateRequest(client: Client, payload: { targetSessionId?: string }): void {
+  private handleReviveTeammateRequest(client: Client, payload: Partial<ReviveTeammateRequestPayload>): void {
     const rescuer = this.state.players.get(client.sessionId);
     const targetId = typeof payload?.targetSessionId === "string" ? payload.targetSessionId : "";
     const target = targetId ? this.state.players.get(targetId) : undefined;
-    if (!rescuer || !target) return;
+    if (!rescuer || !target || rescuer.healingUntil) return;
     const teamState = rescuer.teamId ? this.state.teams.get(rescuer.teamId) : undefined;
     const rescuerPlain = this.toRevivePlayer(rescuer);
     const targetPlain = this.toRevivePlayer(target);
     const teamPlain = teamState ? { id: teamState.id, points: teamState.points, memberSessionIds: Array.from(teamState.memberSessionIds) } : null;
     const check = canRevive({ phase: this.state.phase, rescuer: rescuerPlain, target: targetPlain, team: teamPlain });
     if (!check.ok || !teamState || !teamPlain) {
-      client.send("error", { code: "REVIVE_REJECTED", message: check.reason ?? "No se pudo revivir." });
+      client.send(SERVER_MESSAGES.ERROR, { code: "REVIVE_REJECTED", message: check.reason ?? "No se pudo revivir." });
       return;
     }
     applyRevive({ rescuer: rescuerPlain, target: targetPlain, team: teamPlain });
     this.applyRevivePlayer(rescuer, rescuerPlain);
     this.applyRevivePlayer(target, targetPlain);
     teamState.points = teamPlain.points;
-    client.send("notification", { code: "REVIVE_OK", message: `Reviviste a ${target.displayName} (-7 pts).` });
+    target.animState = "idle";
+    target.velocityY = 0;
+    target.grounded = true;
+    target.inputReceivedAt = 0;
+    this.refreshPlayerZone(target);
+    this.broadcast(SERVER_MESSAGES.KILL_FEED, {
+      kind: "revive", actor: rescuer.displayName, target: target.displayName, itemId: "MEDKIT", at: Date.now(),
+    } satisfies KillFeedPayload);
+    client.send(SERVER_MESSAGES.NOTIFICATION, { code: "REVIVE_OK", message: `Reviviste a ${target.displayName} (-${REVIVE_POINTS_COST} pts).` });
     const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
-    targetClient?.send("notification", { code: "REVIVED", message: `Has sido revivido por ${rescuer.displayName}.` });
+    targetClient?.send(SERVER_MESSAGES.NOTIFICATION, { code: "REVIVED", message: `Has sido revivido por ${rescuer.displayName}.` });
   }
 
   private checkVictoryCondition(): void {
@@ -1020,9 +971,9 @@ export class PurgeRoom extends Room<GameState> {
       p.xpForNextLevel = progression.xpForNextLevel;
     }
     this.clearPhaseTimer();
+    this.state.mergeProposals.clear();
     this.state.phase = "MATCH_END";
     this.state.phaseEndsAt = 0;
-    console.log(`[${ROOM_NAME}] MATCH_END. Ganador: ${this.state.winnerType} ${this.state.winnerName}`);
     void this.persistMatchEnd().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[${ROOM_NAME}] Error persistiendo MATCH_END: ${message}`);
@@ -1098,6 +1049,7 @@ export class PurgeRoom extends Room<GameState> {
 
   private syncPlayersCount(): void {
     this.state.playersCount = this.state.players.size;
+    this.state.hostSessionId = this.state.players.keys().next().value ?? "";
   }
 
   private clearPhaseTimer(): void {

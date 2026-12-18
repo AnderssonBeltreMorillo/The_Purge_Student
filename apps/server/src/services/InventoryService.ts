@@ -7,8 +7,16 @@ import {
   SPAWN_LOOT_POINTS,
   getBackpackCount,
   getItemDefinition,
+  isItemId,
+  LOOT_PER_PLAYER,
+  LOOT_MIN_Y,
+  MAP_BOUNDS,
+  PLAYER_RADIUS,
+  campusSegmentFraction,
+  clamp,
+  type SwapHandWithSlotPayload,
+  type Vec3,
 } from "@purge/shared";
-import type { ItemId } from "@purge/shared";
 
 export interface InventoryPlayerLike {
   sessionId: string;
@@ -46,51 +54,47 @@ export function canPickupDistance(player: Pick<InventoryPlayerLike, "x" | "z">, 
   return distanceXZ(player.x, player.z, item.x, item.z) <= maxDistance;
 }
 
-/** Genera mochila+loot para PRE_PURGE. Puro/determinístico dado totalPlayers. */
+/** Ajusta la caída antes de cualquier pared sin atravesar los límites del mapa. */
+export function dropPosition(origin: Pick<Vec3, "x" | "z">, dx: number, dz: number): Vec3 {
+  const start = { x: origin.x, y: LOOT_MIN_Y, z: origin.z };
+  const end = { x: origin.x + dx, y: LOOT_MIN_Y, z: origin.z + dz };
+  const t = campusSegmentFraction(start, end, PLAYER_RADIUS / 2);
+  return {
+    x: clamp(origin.x + dx * t, MAP_BOUNDS.min.x + PLAYER_RADIUS, MAP_BOUNDS.max.x - PLAYER_RADIUS),
+    y: LOOT_MIN_Y,
+    z: clamp(origin.z + dz * t, MAP_BOUNDS.min.z + PLAYER_RADIUS, MAP_BOUNDS.max.z - PLAYER_RADIUS),
+  };
+}
+
+/** Al menos una vuelta del catálogo. Cada vuelta visita todo el campus. */
 export function generateWorldLoot(totalPlayers: number): WorldItemLike[] {
   const items: WorldItemLike[] = [];
-  const backpackCount = getBackpackCount(totalPlayers);
-
-  // Mochilas en puntos exclusivos
-  for (let i = 0; i < backpackCount; i += 1) {
-    const p = SPAWN_BACKPACK_POINTS[i % SPAWN_BACKPACK_POINTS.length];
-    // pequeño offset si se repiten puntos
-    const ring = Math.floor(i / SPAWN_BACKPACK_POINTS.length);
-    items.push({
-      id: `world_backpack_${i + 1}`,
-      itemKey: "BACKPACK",
-      x: p.x + ring * 0.3,
-      y: p.y,
-      z: p.z + ring * 0.3,
-      isBackpack: true,
-    });
-  }
-
-  // Distribuir ejemplares de los 14 utensilios + botiquines en SPANW_LOOT_*
-  const lootCatalog = ITEMS.filter((it) => it.id !== "BACKPACK");
-  for (let i = 0; i < lootCatalog.length; i += 1) {
-    const def = lootCatalog[i];
-    const p = SPAWN_LOOT_POINTS[i % SPAWN_LOOT_POINTS.length];
-    const ring = Math.floor(i / SPAWN_LOOT_POINTS.length);
-    items.push({
-      id: `world_loot_${i + 1}_${def.id.toLowerCase()}`,
-      itemKey: def.id,
-      x: p.x + ring * 0.25,
-      y: p.y,
-      z: p.z - ring * 0.25,
-      isBackpack: false,
-    });
-  }
-
+  const distribute = (count: number, points: readonly Vec3[], catalog: readonly string[]) => {
+    for (let i = 0; i < count; i += 1) {
+      const index = Math.floor((i % points.length) * points.length / Math.min(count, points.length));
+      const p = points[index];
+      const repeat = Math.floor(i / points.length);
+      const itemKey = catalog[i % catalog.length];
+      const pos = repeat === 0
+        ? { x: p.x, y: Math.max(p.y, LOOT_MIN_Y), z: p.z }
+        : dropPosition(p, PLAYER_RADIUS * 2 * repeat, 0);
+      items.push({
+        id: `world_${itemKey}_${i + 1}`,
+        itemKey,
+        ...pos,
+        isBackpack: itemKey === "BACKPACK",
+      });
+    }
+  };
+  const loot = ITEMS.filter((item) => item.id !== "BACKPACK").map((item) => item.id);
+  const population = Number.isFinite(totalPlayers) ? Math.max(0, Math.floor(totalPlayers)) : 0;
+  distribute(getBackpackCount(population), SPAWN_BACKPACK_POINTS, ["BACKPACK"]);
+  distribute(Math.max(loot.length, population * LOOT_PER_PLAYER), SPAWN_LOOT_POINTS, loot);
   return items;
 }
 
 export function isSmallItem(itemKey: string): boolean {
-  try {
-    return getItemDefinition(itemKey as ItemId).size === "SMALL";
-  } catch {
-    return false;
-  }
+  return isItemId(itemKey) && getItemDefinition(itemKey).size === "SMALL";
 }
 
 export function isMedkit(itemKey: string): boolean {
@@ -98,13 +102,17 @@ export function isMedkit(itemKey: string): boolean {
 }
 
 export function isWeapon(itemKey: string): boolean {
-  if (itemKey === "BACKPACK") return false;
-  try {
-    const def = getItemDefinition(itemKey as ItemId);
-    return def.kind === "WEAPON";
-  } catch {
-    return false;
-  }
+  return itemKey !== "BACKPACK" && isItemId(itemKey) && getItemDefinition(itemKey).kind === "WEAPON";
+}
+
+/** El bolsillo deja de ser una ranura al equipar la mochila. Conserva su contenido. */
+function equipBackpack(player: InventoryPlayerLike): ServiceResult {
+  if (player.hasBackpack) return { ok: false, reason: "Ya tienes una mochila equipada." };
+  if (isMedkit(player.pocketItemId)) player.backpackMedkits += 1;
+  else if (player.pocketItemId) player.backpackWeapons.push(player.pocketItemId);
+  player.pocketItemId = "";
+  player.hasBackpack = true;
+  return { ok: true };
 }
 
 /** Intenta recoger un world item. Muta player/items en memoria (servicio puro sobre objetos planos). */
@@ -113,28 +121,24 @@ export function pickupWorldItem(
   worldItem: WorldItemLike,
   options: { equipBackpack?: boolean } = {},
 ): ServiceResult {
-  if (!canPickupDistance(player, worldItem)) {
-    return { ok: false, reason: "Estás demasiado lejos para recoger ese objeto (máx. 2.0 m)." };
-  }
-
-  // Mochila
-  if (worldItem.isBackpack || worldItem.itemKey === "BACKPACK") {
-    if (!player.hasBackpack && options.equipBackpack) {
-      player.hasBackpack = true;
-      return { ok: true };
-    }
-    // tomar en mano si está vacía
-    if (player.handItemId === "") {
-      // Si no tiene mochila equipada y la toma en mano, no se equipa todavía.
-      player.handItemId = "BACKPACK";
-      // Si ya estaba equipada (raro) no aplica; pero normalmente no.
-      return { ok: true };
-    }
-    // Si tiene mochila equipada y mano ocupada, no puede recoger otra mochila.
-    return { ok: false, reason: "Mano ocupada. Suelta o guarda el objeto en mano para tomar la mochila." };
+  if (!canPickupDistance(player, worldItem) || campusSegmentFraction(player, worldItem) < 1) {
+    return { ok: false, reason: `Objeto fuera de alcance (máx. ${PICKUP_MAX_DISTANCE} m, sin paredes).` };
   }
 
   const itemKey = worldItem.itemKey;
+  if (!isItemId(itemKey)) {
+    return { ok: false, reason: "Objeto fuera del catálogo." };
+  }
+  if (itemKey === "BACKPACK") {
+    if (player.hasBackpack || player.handItemId === "BACKPACK") {
+      return { ok: false, reason: "Ya tienes una mochila." };
+    }
+    if (options.equipBackpack) return equipBackpack(player);
+    if (player.handItemId) return { ok: false, reason: "Libera la mano para tomar la mochila." };
+    player.handItemId = itemKey;
+    return { ok: true };
+  }
+
   const small = isSmallItem(itemKey);
 
   // 1) Intentar mano vacía
@@ -182,12 +186,9 @@ export function equipBackpackFromHand(player: InventoryPlayerLike): ServiceResul
   if (player.handItemId !== "BACKPACK") {
     return { ok: false, reason: "No tienes una mochila en la mano." };
   }
-  if (player.hasBackpack) {
-    return { ok: false, reason: "Ya tienes una mochila equipada." };
-  }
-  player.hasBackpack = true;
-  player.handItemId = "";
-  return { ok: true };
+  const result = equipBackpack(player);
+  if (result.ok) player.handItemId = "";
+  return result;
 }
 
 /** Suelta el objeto activo en mano al suelo frente al jugador. */
@@ -206,9 +207,7 @@ export function dropActiveItem(
   const drop: WorldItemLike = {
     id: nextWorldItemId,
     itemKey,
-    x: player.x + forwardX * 0.9,
-    y: 0.2,
-    z: player.z + forwardZ * 0.9,
+    ...dropPosition(player, forwardX * 0.9, forwardZ * 0.9),
     isBackpack: itemKey === "BACKPACK",
   };
 
@@ -219,15 +218,14 @@ export function dropActiveItem(
 
 export function swapHandWithSlot(
   player: InventoryPlayerLike,
-  slotKind: "pocket" | "backpack_weapon" | "backpack_medkit",
+  slotKind: SwapHandWithSlotPayload["slotKind"],
   slotIndex = 0,
 ): ServiceResult {
   const hand = player.handItemId;
 
   if (slotKind === "pocket") {
     if (player.hasBackpack) {
-      // Con mochila el bolsillo no se usa como slot principal, pero permitimos swap simple si hay algo.
-      // (regla: sin mochila hay bolsillo; con mochila se usa mochila). Mantener simple:
+      return { ok: false, reason: "Con mochila no se puede usar el bolsillo." };
     }
     const pocket = player.pocketItemId;
     // Validar que lo que entra al bolsillo sea SMALL (o vacío)
@@ -244,25 +242,19 @@ export function swapHandWithSlot(
   }
 
   if (slotKind === "backpack_weapon") {
-    if (slotIndex < 0 || slotIndex >= BACKPACK_UTENSIL_SLOTS) {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= BACKPACK_UTENSIL_SLOTS) {
       return { ok: false, reason: "Slot de mochila inválido." };
     }
-    // normalizar tamaño array
-    while (player.backpackWeapons.length < BACKPACK_UTENSIL_SLOTS) player.backpackWeapons.push("");
-    const current = player.backpackWeapons[slotIndex] ?? "";
-    // Si va a meter algo en mochila, debe ser arma/utensilio no-medkit y no-mochila
-    if (hand !== "" && (isMedkit(hand) || hand === "BACKPACK" || !isWeapon(hand))) {
+    if (hand && !isWeapon(hand)) {
       return { ok: false, reason: "Ese slot de mochila solo acepta utensilios/armas." };
     }
-    player.backpackWeapons[slotIndex] = hand;
-    player.handItemId = current;
-    // limpiar vacíos al final para mantener orden visual
-    compactBackpackWeapons(player);
+    const [current] = player.backpackWeapons.splice(slotIndex, 1, ...(hand ? [hand] : []));
+    player.handItemId = current ?? "";
     return { ok: true };
   }
 
   if (slotKind === "backpack_medkit") {
-    if (hand === "" ) {
+    if (hand === "") {
       // sacar botiquín a mano si hay
       if (player.backpackMedkits > 0) {
         player.backpackMedkits -= 1;
@@ -283,9 +275,4 @@ export function swapHandWithSlot(
   }
 
   return { ok: false, reason: "Slot inválido." };
-}
-
-function compactBackpackWeapons(player: InventoryPlayerLike): void {
-  const nonEmpty = player.backpackWeapons.filter((id) => id !== "");
-  player.backpackWeapons.splice(0, player.backpackWeapons.length, ...nonEmpty);
 }

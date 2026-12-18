@@ -1,21 +1,18 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
-import { getItemDefinition, PICKUP_MAX_DISTANCE } from "@purge/shared";
+import { getItemDefinition, isItemId, PICKUP_MAX_DISTANCE } from "@purge/shared";
 import { purgeRoomClient } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
 import { InteractiveItem } from "./InteractiveItem";
 
 function getLabel(itemKey: string, isBackpack: boolean): string {
   if (isBackpack || itemKey === "BACKPACK") return "Mochila";
-  try {
-    return getItemDefinition(itemKey as never).name;
-  } catch {
-    return itemKey;
-  }
+  return isItemId(itemKey) ? getItemDefinition(itemKey).name : itemKey;
 }
 
 export function WorldItemsLayer(): React.JSX.Element {
   const worldItems = useGameStore((s) => s.worldItems);
+  const projectiles = useGameStore((s) => s.projectiles);
   const sessionId = useGameStore((s) => s.sessionId);
   const phase = useGameStore((s) => s.phase);
   const setNearbyPickup = useGameStore((s) => s.setNearbyPickup);
@@ -38,7 +35,8 @@ export function WorldItemsLayer(): React.JSX.Element {
     }
 
     let best: { id: string; label: string; isBackpack: boolean; distance: number } | null = null;
-    for (const item of useGameStore.getState().worldItems) {
+    for (const item of worldItems) {
+      if (projectiles.some((p) => p.worldItemId === item.id)) continue;
       const dx = item.x - me.x;
       const dz = item.z - me.z;
       const d = Math.hypot(dx, dz);
@@ -57,7 +55,7 @@ export function WorldItemsLayer(): React.JSX.Element {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!canInteract) return;
+      if (!canInteract || e.repeat || useGameStore.getState().modalOpen) return;
       const me = useGameStore.getState().players.find((p) => p.sessionId === useGameStore.getState().sessionId);
       if (!me || !me.isAlive) return;
       const near = nearbyRef.current;
@@ -74,7 +72,7 @@ export function WorldItemsLayer(): React.JSX.Element {
 
   return (
     <group name="WORLD_ITEMS">
-      {worldItems.map((item) => (
+      {worldItems.filter((item) => !projectiles.some((p) => p.worldItemId === item.id)).map((item) => (
         <InteractiveItem key={item.id} item={item} />
       ))}
     </group>

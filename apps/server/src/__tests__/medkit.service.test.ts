@@ -3,7 +3,7 @@ import { giveMedkit, startMedkitUse, tickMedkitHealing, type MedkitPlayerLike } 
 
 function makePlayer(overrides: Partial<MedkitPlayerLike> = {}): MedkitPlayerLike {
   return {
-    sessionId: "p1",
+    sessionId: "p1", teamId: "team_1",
     x: 0, y: 0, z: 0,
     hp: 50, maxHp: 100, isAlive: true,
     healingUntil: 0, healingStartX: 0, healingStartZ: 0,
@@ -18,7 +18,7 @@ function makePlayer(overrides: Partial<MedkitPlayerLike> = {}): MedkitPlayerLike
 describe("MedkitService", () => {
   it("cura +50 HP con tope 100 y consume botiquín", () => {
     const p = makePlayer({ hp: 60, handItemId: "MEDKIT" });
-    const start = startMedkitUse(p, 1000);
+    const start = startMedkitUse(p, 1000, "PURGE_ACTIVE");
     expect(start.ok).toBe(true);
     expect(p.healingUntil).toBe(4000);
 
@@ -36,7 +36,7 @@ describe("MedkitService", () => {
 
   it("cancela al moverse (sin gastar botiquín) y puede cancelarse por daño externo", () => {
     const p = makePlayer({ hp: 50, handItemId: "MEDKIT", x: 0, z: 0 });
-    const start = startMedkitUse(p, 1000);
+    const start = startMedkitUse(p, 1000, "PURGE_ACTIVE");
     expect(start.ok).toBe(true);
 
     // simula movimiento
@@ -49,7 +49,7 @@ describe("MedkitService", () => {
 
     // daño externo: el combate pone healingUntil=0
     const p2 = makePlayer({ hp: 50, pocketItemId: "MEDKIT", handItemId: "" });
-    startMedkitUse(p2, 1000);
+    startMedkitUse(p2, 1000, "PURGE_ACTIVE");
     p2.healingUntil = 0; // daño recibido
     const tick2 = tickMedkitHealing(p2, 4000);
     expect(tick2.completed).toBe(false);
@@ -61,7 +61,7 @@ describe("MedkitService", () => {
     const donor = makePlayer({ sessionId: "donor", handItemId: "MEDKIT", x: 0, z: 0 });
     const receiver = makePlayer({ sessionId: "recv", handItemId: "", pocketItemId: "", hasBackpack: false, x: 1.5, z: 0, hp: 80 });
 
-    const ok = giveMedkit({ donor, receiver, now: 0 });
+    const ok = giveMedkit({ donor, receiver, now: 0, phase: "PURGE_ACTIVE" });
     expect(ok.ok).toBe(true);
     expect(donor.handItemId).toBe("");
     expect(receiver.handItemId).toBe("MEDKIT");
@@ -69,13 +69,53 @@ describe("MedkitService", () => {
     // demasiado lejos
     const donor2 = makePlayer({ sessionId: "d2", handItemId: "MEDKIT", x: 0, z: 0 });
     const far = makePlayer({ sessionId: "r2", x: 3, z: 0 });
-    const badDist = giveMedkit({ donor: donor2, receiver: far, now: 0 });
+    const badDist = giveMedkit({ donor: donor2, receiver: far, now: 0, phase: "PURGE_ACTIVE" });
     expect(badDist.ok).toBe(false);
 
     // sin espacio
     const donor3 = makePlayer({ sessionId: "d3", handItemId: "MEDKIT", x: 0, z: 0 });
     const full = makePlayer({ sessionId: "r3", x: 1, z: 0, handItemId: "STONE", pocketItemId: "BOOK", hasBackpack: false });
-    const noSpace = giveMedkit({ donor: donor3, receiver: full, now: 0 });
+    const noSpace = giveMedkit({ donor: donor3, receiver: full, now: 0, phase: "PURGE_ACTIVE" });
     expect(noSpace.ok).toBe(false);
+  });
+
+  it.each(["PURGE_ACTIVE", "PURGE_PAUSE"] as const)("permite entregar a 2 m y aplicar tras 3 s en %s", (phase) => {
+    const donor = makePlayer();
+    const receiver = makePlayer({ sessionId: "p2", x: 2, handItemId: "BOOK", hasBackpack: true });
+    expect(giveMedkit({ phase, donor, receiver, now: 0 }).ok).toBe(true);
+    expect(receiver.backpackMedkits).toBe(1);
+    expect(receiver.pocketItemId).toBe("");
+    expect(startMedkitUse(receiver, 100, phase).ok).toBe(true);
+    expect(tickMedkitHealing(receiver, 3099).completed).toBe(false);
+    expect(tickMedkitHealing(receiver, 3100).completed).toBe(true);
+    expect(receiver.hp).toBe(100);
+    expect(receiver.backpackMedkits).toBe(0);
+  });
+
+  it("no transfiere a rivales, al bolsillo de un portador de mochila ni fuera de fase", () => {
+    const donor = makePlayer();
+    const receiver = makePlayer({ sessionId: "p2", teamId: "team_2", handItemId: "" });
+    expect(giveMedkit({ phase: "PURGE_ACTIVE", donor, receiver, now: 0 }).ok).toBe(false);
+    receiver.teamId = donor.teamId;
+    expect(giveMedkit({ phase: "PRE_PURGE", donor, receiver, now: 0 }).ok).toBe(false);
+    expect(startMedkitUse(donor, 0, "PRE_PURGE").ok).toBe(false);
+    receiver.hasBackpack = true;
+    receiver.handItemId = "CHAIR";
+    receiver.backpackMedkits = 5;
+    expect(giveMedkit({ phase: "PURGE_PAUSE", donor, receiver, now: 0 }).ok).toBe(false);
+    expect(receiver.pocketItemId).toBe("");
+    expect(donor.handItemId).toBe("MEDKIT");
+  });
+
+  it("saltar o intentar entregar interrumpe o impide acciones incompatibles con la canalización", () => {
+    const donor = makePlayer();
+    const receiver = makePlayer({ sessionId: "p2", handItemId: "" });
+    expect(startMedkitUse(donor, 10, "PURGE_PAUSE").ok).toBe(true);
+    expect(giveMedkit({ phase: "PURGE_PAUSE", donor, receiver, now: 11 }).ok).toBe(false);
+    donor.y = 0.2;
+    expect(tickMedkitHealing(donor, 12).ok).toBe(false);
+    expect(donor.healingUntil).toBe(0);
+    expect(donor.handItemId).toBe("MEDKIT");
+    expect(startMedkitUse(donor, 13, "PURGE_ACTIVE").ok).toBe(false);
   });
 });

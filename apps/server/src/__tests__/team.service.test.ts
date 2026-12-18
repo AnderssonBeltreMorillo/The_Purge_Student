@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { TEAM_MERGE_TIMEOUT_MS } from "@purge/shared";
 import {
   createMergeProposal,
+  disconnectFromTeams,
   resolveMergeProposal,
   voteMergeProposal,
   type MergeProposalLike,
@@ -52,9 +54,9 @@ describe("TeamService", () => {
     expect(proposal.pendingVoterIds.sort()).toEqual(["B", "C", "D"].sort());
     expect(proposal.acceptedIds).toEqual(["A"]);
 
-    expect(voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "B", accept: true }).ok).toBe(true);
-    expect(voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "C", accept: true }).ok).toBe(true);
-    expect(voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "D", accept: true }).ok).toBe(true);
+    expect(voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "B", accept: true }).ok).toBe(true);
+    expect(voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "C", accept: true }).ok).toBe(true);
+    expect(voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "D", accept: true }).ok).toBe(true);
     expect(proposal.pendingVoterIds).toHaveLength(0);
 
     const res = resolveMergeProposal({ teams, players, proposal, now: 2000, phase: "PRE_PURGE" });
@@ -75,10 +77,11 @@ describe("TeamService", () => {
     const created = createMergeProposal({ proposals, teams, players, requesterSessionId: "A", targetSessionId: "C", now: 1000 });
     const proposal = created.value!;
 
-    voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "B", accept: true });
-    voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "C", accept: true });
-    voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "D", accept: false }); // rechaza D
+    voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "B", accept: true });
+    voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "C", accept: true });
+    voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "D", accept: false }); // rechaza D
 
+    expect(players.get("D")!.teamId).toBe("");
     const res = resolveMergeProposal({ teams, players, proposal, now: 2000, phase: "PRE_PURGE" });
     expect(res.mergedTeamId).toBe("team_3");
 
@@ -116,14 +119,74 @@ describe("TeamService", () => {
     const { players, teams, proposals } = setup2v2();
     const created = createMergeProposal({ proposals, teams, players, requesterSessionId: "A", targetSessionId: "C", now: 10_000 });
     const proposal = created.value!;
-    voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "B", accept: true });
-    voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "C", accept: true });
-    voteMergeProposal({ proposals, proposalId: proposal.id, voterSessionId: "D", accept: false }); // D rechaza pero recibe inmunidad
+    voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "B", accept: true });
+    voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "C", accept: true });
+    voteMergeProposal({ proposals, teams, players, now: proposal.expiresAt - TEAM_MERGE_TIMEOUT_MS, proposalId: proposal.id, voterSessionId: "D", accept: false });
 
     resolveMergeProposal({ teams, players, proposal, now: 10_000, phase: "PURGE_ACTIVE" });
 
-    for (const id of ["A", "B", "C", "D"]) {
+    expect(players.get("D")!.immunityUntil).toBe(0);
+    for (const id of ["A", "B", "C"]) {
       expect(players.get(id)!.immunityUntil).toBe(15_000);
     }
+  });
+
+  it("a los 10 s excluye a quien no responde; solo aceptantes obtienen inmunidad y se combinan saldos una vez", () => {
+    const state = setup2v2();
+    const { players, teams } = state;
+    teams.get("team_1")!.points = 3;
+    teams.get("team_2")!.points = 6;
+    const proposal = createMergeProposal({ ...state, requesterSessionId: "A", targetSessionId: "C", now: 500 }).value!;
+    expect(proposal.expiresAt).toBe(10_500);
+    for (const voterSessionId of ["B", "C"]) {
+      expect(voteMergeProposal({ ...state, proposalId: proposal.id, voterSessionId, now: 1000, accept: true }).ok).toBe(true);
+    }
+    const resolve = (now: number) => resolveMergeProposal({ ...state, proposal, now, phase: "PURGE_ACTIVE" });
+    expect(resolve(10_499).mergedTeamId).toBeNull();
+    expect(players.get("D")!.teamId).toBe("team_2");
+    expect(voteMergeProposal({ ...state, proposalId: proposal.id, voterSessionId: "D", now: 10_500, accept: true }).ok).toBe(false);
+    expect(resolve(10_500).mergedTeamId).toBe("team_3");
+    expect(teams.get("team_3")).toMatchObject({ memberSessionIds: ["A", "B", "C"], points: 9 });
+    expect(players.get("D")).toMatchObject({ teamId: "", immunityUntil: 0, teamsFormedCount: 0 });
+    for (const id of ["A", "B", "C"]) {
+      expect(players.get(id)).toMatchObject({ teamId: "team_3", immunityUntil: 15_500, teamsFormedCount: 1 });
+    }
+  });
+
+  it("impide solicitudes paralelas, remotas y de quien no lidera; un rechazo total no regala XP ni inmunidad", () => {
+    const state = setup2v2();
+    const request = { ...state, requesterSessionId: "A", targetSessionId: "C", now: 0 };
+    const positions = new Map([["A", { x: 0, y: 0, z: 0 }], ["C", { x: 10, y: 0, z: 0 }]]);
+    expect(createMergeProposal({ ...request, positions }).ok).toBe(false);
+    expect(createMergeProposal({ ...request, requesterSessionId: "B" }).ok).toBe(false);
+    const proposal = createMergeProposal(request).value!;
+    expect(createMergeProposal(request).ok).toBe(false);
+    for (const voterSessionId of ["B", "C", "D"]) {
+      voteMergeProposal({ ...state, proposalId: proposal.id, voterSessionId, now: 500, accept: voterSessionId === "B" });
+    }
+    expect(resolveMergeProposal({ ...state, proposal, now: 500, phase: "PURGE_ACTIVE" }).mergedTeamId).toBeNull();
+    expect(state.players.get("A")).toMatchObject({ teamId: "team_1", immunityUntil: 0, teamsFormedCount: 0 });
+  });
+
+  it("cancela al salir el emisor y disuelve los dos equipos que queden de uno", () => {
+    const state = setup2v2();
+    const proposal = createMergeProposal({ ...state, requesterSessionId: "A", targetSessionId: "C", now: 0 }).value!;
+    voteMergeProposal({ ...state, proposalId: proposal.id, voterSessionId: "D", now: 1, accept: false });
+    expect(disconnectFromTeams({ ...state, sessionId: "A" })).toEqual([]);
+    expect(state.proposals.size).toBe(0);
+    expect(state.teams.size).toBe(0);
+    expect([...state.players.values()].every((player) => !player.teamId)).toBe(true);
+  });
+
+  it("una desconexión del último votante pendiente permite consolidar sin esperar el timeout", () => {
+    const state = setup2v2();
+    const proposal = createMergeProposal({ ...state, requesterSessionId: "A", targetSessionId: "C", now: 0 }).value!;
+    for (const voterSessionId of ["B", "C"]) {
+      voteMergeProposal({ ...state, proposalId: proposal.id, voterSessionId, now: 1, accept: true });
+    }
+    expect(disconnectFromTeams({ ...state, sessionId: "D" })).toEqual([proposal.id]);
+    expect(state.players.has("D")).toBe(false);
+    const result = resolveMergeProposal({ ...state, proposal, now: 2, phase: "PURGE_PAUSE" });
+    expect(state.teams.get(result.mergedTeamId!)?.memberSessionIds).toEqual(["A", "B", "C"]);
   });
 });

@@ -1,5 +1,8 @@
 import {
-  INITIAL_GAME_PHASE,
+  INITIAL_GAME_PHASE, BASE_HEALTH, XP_PER_LEVEL_BASE, PING_INTERVAL_MS,
+  CLIENT_MESSAGES, SERVER_MESSAGES, type AttackIntentPayload, type AnimState,
+  type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload,
+  type PongPayload, type SwapHandWithSlotPayload,
   ROOM_NAME,
   isGamePhase,
   type ClientMessageType,
@@ -41,6 +44,10 @@ export interface PlayerSnapshot {
   readonly y: number;
   readonly z: number;
   readonly rotY: number;
+  readonly animState: AnimState;
+  readonly lastProcessedSeq: number;
+  readonly grounded: boolean;
+  readonly velocityY: number;
   readonly zoneId: string;
   readonly inInfirmary: boolean;
   // Fase 2
@@ -117,6 +124,7 @@ export interface MergeProposalSnapshot {
 }
 
 export interface PurgeRoomSnapshot {
+  readonly hostSessionId: string;
   readonly phase: GamePhase;
   readonly playersCount: number;
   readonly phaseEndsAt: number;
@@ -132,6 +140,10 @@ export interface PurgeRoomSnapshot {
 }
 
 export interface PurgeRoomHandlers {
+  readonly onFeedback: (feedback: CombatFeedbackPayload) => void;
+  readonly onFeed: (entry: KillFeedPayload) => void;
+  readonly onProjectile: (shot: ProjectilePayload) => void;
+  readonly onPing: (pingMs: number, clockOffsetMs: number) => void;
   readonly onStatus: (status: ConnectionStatus) => void;
   readonly onState: (snapshot: PurgeRoomSnapshot) => void;
   readonly onSessionId: (sessionId: string) => void;
@@ -155,6 +167,10 @@ interface PlayerStateLike {
   y?: number;
   z?: number;
   rotY?: number;
+  animState?: AnimState;
+  lastProcessedSeq?: number;
+  grounded?: boolean;
+  velocityY?: number;
   zoneId?: string;
   inInfirmary?: boolean;
   outfitId?: string;
@@ -213,6 +229,7 @@ interface CorpseLike {
 interface TeamLike { id?: string; teamNumber?: number; name?: string; points?: number; memberSessionIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; }
 interface MergeProposalLike { id?: string; requesterSessionId?: string; pendingVoterIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; acceptedIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; rejectedIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; expiresAt?: number; }
 interface PurgeRoomStateLike {
+  hostSessionId?: string;
   phase?: GamePhase;
   playersCount?: number;
   phaseEndsAt?: number;
@@ -250,6 +267,10 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     y: typeof p.y === "number" ? p.y : 0,
     z: typeof p.z === "number" ? p.z : 0,
     rotY: typeof p.rotY === "number" ? p.rotY : 0,
+    animState: p.animState ?? "idle",
+    lastProcessedSeq: p.lastProcessedSeq ?? 0,
+    grounded: p.grounded ?? true,
+    velocityY: p.velocityY ?? 0,
     zoneId: typeof p.zoneId === "string" ? p.zoneId : "AUDIO_ZONE_BUS",
     inInfirmary: p.inInfirmary === true,
     outfitId: typeof p.outfitId === "string" ? p.outfitId : "itla_uniform",
@@ -262,8 +283,8 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     hasBackpack: p.hasBackpack === true,
     backpackWeapons: toStringArray(p.backpackWeapons),
     backpackMedkits: typeof p.backpackMedkits === "number" ? p.backpackMedkits : 0,
-    hp: typeof p.hp === "number" ? p.hp : 100,
-    maxHp: typeof p.maxHp === "number" ? p.maxHp : 100,
+    hp: typeof p.hp === "number" ? p.hp : BASE_HEALTH,
+    maxHp: typeof p.maxHp === "number" ? p.maxHp : BASE_HEALTH,
     isAlive: typeof p.isAlive === "boolean" ? p.isAlive : true,
     healingUntil: typeof p.healingUntil === "number" ? p.healingUntil : 0,
     lastAttackAt: typeof p.lastAttackAt === "number" ? p.lastAttackAt : 0,
@@ -278,7 +299,7 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     level: typeof p.level === "number" ? p.level : 1,
     totalXp: typeof p.totalXp === "number" ? p.totalXp : 0,
     xpIntoCurrentLevel: typeof p.xpIntoCurrentLevel === "number" ? p.xpIntoCurrentLevel : 0,
-    xpForNextLevel: typeof p.xpForNextLevel === "number" ? p.xpForNextLevel : 200,
+    xpForNextLevel: typeof p.xpForNextLevel === "number" ? p.xpForNextLevel : XP_PER_LEVEL_BASE,
   };
 }
 
@@ -352,6 +373,7 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
     });
   }
   return {
+    hostSessionId: state?.hostSessionId ?? "",
     phase: isGamePhase(state?.phase) ? state.phase : INITIAL_GAME_PHASE,
     playersCount: typeof state?.playersCount === "number" ? state.playersCount : players.length,
     phaseEndsAt: typeof state?.phaseEndsAt === "number" ? state.phaseEndsAt : 0,
@@ -402,12 +424,23 @@ export class ColyseusRoomClient {
       emitState(room.state);
       handlers.onStatus("CONNECTED");
 
-      room.onMessage("error", (payload: { message?: string }) => {
+      room.onMessage(SERVER_MESSAGES.COMBAT_FEEDBACK, handlers.onFeedback);
+      room.onMessage(SERVER_MESSAGES.KILL_FEED, handlers.onFeed);
+      room.onMessage(SERVER_MESSAGES.PROJECTILE, handlers.onProjectile);
+      room.onMessage(SERVER_MESSAGES.PONG, ({ sentAt, serverAt }: PongPayload) => {
+        const receivedAt = Date.now();
+        handlers.onPing(receivedAt - sentAt, serverAt - Math.round((sentAt + receivedAt) / 2));
+      });
+      const ping = () => this.send(CLIENT_MESSAGES.PING, Date.now());
+      ping();
+      const timer = window.setInterval(ping, PING_INTERVAL_MS);
+
+      room.onMessage(SERVER_MESSAGES.ERROR, (payload: { message?: string }) => {
         if (payload && typeof payload.message === "string") {
           handlers.onError(payload.message);
         }
       });
-      room.onMessage("notification", (payload: { message?: string }) => {
+      room.onMessage(SERVER_MESSAGES.NOTIFICATION, (payload: { message?: string }) => {
         if (payload && typeof payload.message === "string") {
           handlers.onNotification?.(payload.message);
         }
@@ -418,6 +451,8 @@ export class ColyseusRoomClient {
       });
 
       room.onLeave(() => {
+        window.clearInterval(timer);
+        if (this.room && this.room !== room) return;
         this.room = null;
         if (!this.leavingIntentionally) {
           handlers.onStatus("DISCONNECTED");
@@ -445,40 +480,38 @@ export class ColyseusRoomClient {
   }
 
   sendSelectSeat(payload: SelectSeatPayload): void {
-    this.send("select_seat", payload);
+    this.send(CLIENT_MESSAGES.SELECT_SEAT, payload);
   }
   sendToggleReady(payload: ToggleReadyPayload): void {
-    this.send("toggle_ready", payload);
+    this.send(CLIENT_MESSAGES.TOGGLE_READY, payload);
   }
   sendStartMatchRequest(): void {
-    this.send("start_match_request");
+    this.send(CLIENT_MESSAGES.START_MATCH_REQUEST);
   }
   sendPlayerInput(payload: PlayerInputPayload): void {
-    this.send("player_input", payload);
+    this.send(CLIENT_MESSAGES.PLAYER_INPUT, payload);
   }
-  sendUpdateAppearance(payload: unknown): void { this.send("update_character_appearance", payload); }
-  sendPickupItem(worldItemId: string, equipBackpack = false): void { this.send("pickup_item", { worldItemId, equipBackpack }); }
-  sendEquipBackpackFromHand(): void { this.send("equip_backpack_from_hand", {}); }
-  sendSwapHandWithSlot(slotKind: "pocket" | "backpack_weapon" | "backpack_medkit", slotIndex = 0): void {
-    this.send("swap_hand_with_slot", { slotKind, slotIndex });
+  sendUpdateAppearance(payload: unknown): void { this.send(CLIENT_MESSAGES.UPDATE_CHARACTER_APPEARANCE, payload); }
+  sendPickupItem(worldItemId: string, equipBackpack = false): void { this.send(CLIENT_MESSAGES.PICKUP_ITEM, { worldItemId, equipBackpack }); }
+  sendEquipBackpackFromHand(): void { this.send(CLIENT_MESSAGES.EQUIP_BACKPACK_FROM_HAND, {}); }
+  sendSwapHandWithSlot(slotKind: SwapHandWithSlotPayload["slotKind"], slotIndex = 0): void {
+    this.send(CLIENT_MESSAGES.SWAP_HAND_WITH_SLOT, { slotKind, slotIndex });
   }
-  sendDropActiveItem(): void { this.send("drop_active_item", {}); }
+  sendDropActiveItem(): void { this.send(CLIENT_MESSAGES.DROP_ACTIVE_ITEM, {}); }
 
   // Fase 3
-  sendAttackIntent(payload: { throwStone?: boolean; targetSessionId?: string } = {}): void {
-    this.send("attack_intent", payload);
+  sendAttackIntent(payload: AttackIntentPayload = {}): void {
+    this.send(CLIENT_MESSAGES.ATTACK_INTENT, payload);
   }
-  sendUseMedkitStart(): void { this.send("use_medkit_start", {}); }
-  sendUseMedkitCancel(): void { this.send("use_medkit_cancel", {}); }
-  sendGiveMedkit(targetSessionId: string): void { this.send("give_medkit", { targetSessionId }); }
-  sendDebugStartPurge(): void { this.send("debug_start_purge", {}); }
+  sendUseMedkitStart(): void { this.send(CLIENT_MESSAGES.USE_MEDKIT_START, {}); }
+  sendUseMedkitCancel(): void { this.send(CLIENT_MESSAGES.USE_MEDKIT_CANCEL, {}); }
+  sendGiveMedkit(targetSessionId: string): void { this.send(CLIENT_MESSAGES.GIVE_MEDKIT, { targetSessionId }); }
 
   // Fase 4
-  sendTeamMergeRequest(targetSessionId: string): void { this.send("team_merge_request", { targetSessionId }); }
-  sendTeamMergeVote(proposalId: string, accept: boolean): void { this.send("team_merge_vote", { proposalId, accept }); }
-  sendReviveTeammate(targetSessionId: string): void { this.send("revive_teammate_request", { targetSessionId }); }
-  sendDebugSkipPhase(): void { this.send("debug_skip_phase", {}); }
-  sendResetMatchRequest(): void { this.send("reset_match_request", {}); }
+  sendTeamMergeRequest(targetSessionId: string): void { this.send(CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId }); }
+  sendTeamMergeVote(proposalId: string, accept: boolean): void { this.send(CLIENT_MESSAGES.TEAM_MERGE_VOTE, { proposalId, accept }); }
+  sendReviveTeammate(targetSessionId: string): void { this.send(CLIENT_MESSAGES.REVIVE_TEAMMATE_REQUEST, { targetSessionId }); }
+  sendResetMatchRequest(): void { this.send(CLIENT_MESSAGES.RESET_MATCH_REQUEST, {}); }
 }
 
 export const purgeRoomClient = new ColyseusRoomClient();

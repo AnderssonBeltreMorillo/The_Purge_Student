@@ -1,325 +1,250 @@
-﻿import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef, useState } from "react";
-import { Group, Vector3 } from "three";
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import { Group, Vector3, type Camera } from "three";
 import {
-  CAMPUS_COLLIDERS,
-  GRAVITY_MPS2,
-  JUMP_VELOCITY_MPS,
-  MAX_DISPLACEMENT_PER_TICK,
-  MOVEMENT_TICK_MS,
-  MOVEMENT_TICK_S,
-  PLAYER_RADIUS,
-  SPRINT_SPEED_MPS,
-  WALK_SPEED_MPS,
-  clamp,
-  resolveCircleAABBCollision,
+  MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction,
+  projectMotion, sanitizeInput, type PlayerInputPayload, type ProjectilePayload,
 } from "@purge/shared";
-import { purgeRoomClient } from "../../network/ColyseusClient";
+import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
-import type { PlayerSnapshot } from "../../network/ColyseusClient";
-import { CharacterAvatar } from "./CharacterAvatar";
 import { consumeLookDelta, movementInput, resetMovementInput } from "../../input/movementInput";
+import { CharacterAvatar } from "./CharacterAvatar";
+import { ItemModel } from "./ItemModel";
 
-interface LocalMotion {
-  x: number; y: number; z: number; rotY: number; velocityY: number; grounded: boolean;
+function Avatar({ player, local = false }: { player: PlayerSnapshot; local?: boolean }) {
+  return <CharacterAvatar name={player.displayName} isLocal={local} outfitId={player.outfitId}
+    bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor}
+    beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId}
+    animState={player.animState} />;
 }
 
-function clampDisplacementLocal(cx: number, cz: number, tx: number, tz: number): { x: number; z: number } {
-  const dx = tx - cx; const dz = tz - cz; const dist = Math.hypot(dx, dz);
-  if (dist <= MAX_DISPLACEMENT_PER_TICK || dist === 0) return { x: tx, z: tz };
-  const s = MAX_DISPLACEMENT_PER_TICK / dist;
-  return { x: cx + dx * s, z: cz + dz * s };
-}
-
-function simulateLocal(motion: LocalMotion, input: { moveX: number; moveZ: number; yaw: number; sprint: boolean; jump: boolean }): LocalMotion {
-  let mx = clamp(input.moveX, -1, 1);
-  let mz = clamp(input.moveZ, -1, 1);
-  const mag = Math.hypot(mx, mz);
-  if (mag > 1) { mx /= mag; mz /= mag; }
-  const speed = input.sprint ? SPRINT_SPEED_MPS : WALK_SPEED_MPS;
-  const sin = Math.sin(input.yaw); const cos = Math.cos(input.yaw);
-  const worldX = mx * cos + mz * -sin;
-  const worldZ = mx * -sin + mz * -cos;
-  const requestedX = motion.x + worldX * speed * MOVEMENT_TICK_S;
-  const requestedZ = motion.z + worldZ * speed * MOVEMENT_TICK_S;
-  const limited = clampDisplacementLocal(motion.x, motion.z, requestedX, requestedZ);
-  const resolved = resolveCircleAABBCollision(limited.x, limited.z, PLAYER_RADIUS, CAMPUS_COLLIDERS);
-  let vy = motion.velocityY; let y = motion.y; let grounded = motion.grounded;
-  if (grounded && input.jump) { vy = JUMP_VELOCITY_MPS; grounded = false; }
-  if (!grounded || vy !== 0) { vy -= GRAVITY_MPS2 * MOVEMENT_TICK_S; y += vy * MOVEMENT_TICK_S; if (y <= 0) { y = 0; vy = 0; grounded = true; } } else { y = 0; }
-  return { x: resolved.x, y, z: resolved.z, rotY: input.yaw, velocityY: vy, grounded };
-}
-
-function HpBar3D({ hp, maxHp }: { hp: number; maxHp: number }): React.JSX.Element {
-  const pct = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
-  const color = pct > 0.5 ? "#34d399" : pct > 0.25 ? "#fbbf24" : "#f87171";
-  return (
-    <group position={[0, 2.15, 0]}>
-      <mesh position={[0, 0, 0]}>
-        <planeGeometry args={[0.8, 0.1]} />
-        <meshBasicMaterial color="#1f2937" />
-      </mesh>
-      <mesh position={[-0.4 + (0.8 * pct) / 2, 0, 0.01]}>
-        <planeGeometry args={[0.8 * pct, 0.08]} />
-        <meshBasicMaterial color={color} />
-      </mesh>
-    </group>
-  );
-}
-
-function isGameplayPhase(phase: string): boolean {
-  return phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
-}
-
-function RemoteAvatar({ player, hitFlash }: { player: PlayerSnapshot; hitFlash: number }): React.JSX.Element {
+function RemoteAvatar({ player }: { player: PlayerSnapshot }) {
   const group = useRef<Group>(null);
-  const target = useRef(new Vector3(player.x, player.y, player.z));
+  const health = useRef<Group>(null);
+  const target = useMemo(() => new Vector3(), []);
+  const pct = clamp(player.hp / player.maxHp, 0, 1);
   const initialized = useRef(false);
-  useFrame((_state, delta) => {
-    if (!group.current) return;
-    target.current.set(player.x, player.y, player.z);
-    if (!initialized.current) { group.current.position.copy(target.current); initialized.current = true; }
-    else { group.current.position.lerp(target.current, 1 - Math.exp(-10 * delta)); }
-    let diff = player.rotY - group.current.rotation.y;
-    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-    group.current.rotation.y += diff * Math.min(1, delta * 10);
+  useFrame(({ camera }, delta) => {
+    const root = group.current;
+    if (!root || !health.current) return;
+    target.set(player.x, player.y, player.z);
+    const t = initialized.current && root.position.distanceToSquared(target) < 16 ? 1 - Math.exp(-15 * delta) : 1;
+    initialized.current = true;
+    root.position.lerp(target, t);
+    const diff = player.rotY - root.rotation.y;
+    root.rotation.y += Math.atan2(Math.sin(diff), Math.cos(diff)) * t;
+    health.current.quaternion.copy(root.quaternion).invert().multiply(camera.quaternion);
   });
-  const flash = Date.now() - hitFlash < 180;
-  // Server no sincroniza locomotion; inferencia simple por desplazamiento local.
-  const prev = (group.current?.userData.prevPos as Vector3 | undefined) ?? new Vector3(player.x, player.y, player.z);
-  const speed = prev.distanceTo(new Vector3(player.x, player.y, player.z));
-  if (group.current) group.current.userData.prevPos = new Vector3(player.x, player.y, player.z);
-  const locomotion: "idle" | "walk" | "run" = speed > 0.08 ? "run" : speed > 0.01 ? "walk" : "idle";
   return (
-    <group ref={group} position={[player.x, player.y, player.z]} rotation={[0, player.rotY, 0]}>
-      {flash && <mesh position={[0, 1.0, 0]}><sphereGeometry args={[0.7, 10, 10]} /><meshBasicMaterial color="#ff6666" transparent opacity={0.35} /></mesh>}
-      <CharacterAvatar name={player.displayName} isLocal={false} outfitId={player.outfitId} bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor} beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId} pose="standing" locomotion={locomotion} />
-      <HpBar3D hp={player.hp} maxHp={player.maxHp} />
+    <group ref={group}>
+      <Avatar player={player} />
+      <group ref={health} position={[0, 2.16, 0]}>
+        <mesh><planeGeometry args={[0.82, 0.064]} /><meshBasicMaterial color="#102340" /></mesh>
+        <mesh position={[(pct - 1) * 0.4, 0, 0.005]} scale-x={pct}>
+          <planeGeometry args={[0.8, 0.045]} />
+          <meshBasicMaterial color={pct > 0.3 ? "#34d399" : "#ff6358"} />
+        </mesh>
+      </group>
     </group>
   );
+}
+
+function Projectile({ shot }: { shot: ProjectilePayload }) {
+  const model = useRef<Group>(null);
+  const elapsed = useRef(0);
+  useFrame((_, dt) => {
+    if (!model.current) return;
+    elapsed.current += dt;
+    const t = Math.min(1, elapsed.current * 1000 / PROJECTILE_FLIGHT_MS);
+    model.current.position.lerpVectors(shot.from, shot.to, t);
+    model.current.position.y += 2.4 * t * (1 - t);
+    model.current.rotation.set(t * Math.PI * 3, t * Math.PI, 0);
+  });
+  return <group ref={model}><ItemModel itemId={shot.itemId} outline /></group>;
+}
+
+/** Selección visual solamente: ni rango, ni impacto ni daño se deciden aquí. */
+function crosshairTarget(camera: Camera): string | undefined {
+  const { players, sessionId } = useGameStore.getState();
+  const center = new Vector3();
+  let best = 0.14;
+  let target: string | undefined;
+  for (const p of players) {
+    if (p.sessionId === sessionId || !p.isAlive) continue;
+    center.set(p.x, p.y + PLAYER_HEIGHT * 0.65, p.z).project(camera);
+    const distance = Math.hypot(center.x, center.y * 0.5);
+    if (Math.abs(center.z) <= 1 && distance < best) {
+      best = distance;
+      target = p.sessionId;
+    }
+  }
+  return target;
 }
 
 export function CharacterController(): React.JSX.Element {
   const players = useGameStore((s) => s.players);
   const sessionId = useGameStore((s) => s.sessionId);
   const phase = useGameStore((s) => s.phase);
+  const modal = useGameStore((s) => s.modalOpen);
+  const watching = useGameStore((s) => s.spectateId);
+  const shots = useGameStore((s) => s.projectiles);
+  const me = players.find((p) => p.sessionId === sessionId);
+  const focus = players.find((p) => p.sessionId === watching) ?? me;
+  const playing = !!me?.isAlive && phase !== "MATCH_END";
   const { camera, gl } = useThree();
-
-  const keys = useRef<Record<string, boolean>>({});
-  const yaw = useRef(Math.PI);
-  const localMotion = useRef<LocalMotion>({ x: 0, y: 0, z: -8, rotY: Math.PI, velocityY: 0, grounded: true });
-  const initializedYaw = useRef(false);
-  const localGroup = useRef<Group>(null);
+  const keys = useRef(new Set<string>());
+  const local = useRef<Group>(null);
+  const pending = useRef<PlayerInputPayload[]>([]);
   const seq = useRef(0);
   const accumulator = useRef(0);
-  const sendAccumulator = useRef(0);
-  const prevHpRef = useRef<Record<string, number>>({});
-  const [hitFlashes, setHitFlashes] = useState<Record<string, number>>({});
-  const [swinging, setSwinging] = useState(false);
-  const [localLocomotion, setLocalLocomotion] = useState<"idle" | "walk" | "run">("idle");
-  const localLocomotionRef = useRef<"idle" | "walk" | "run">("idle");
-
-  const localPlayer = players.find((p) => p.sessionId === sessionId) ?? null;
-  const canMove = isGameplayPhase(phase) && (localPlayer?.isAlive ?? false);
-
-  useEffect(() => {
-    movementInput.yaw = yaw.current;
-  }, []);
-
-  useEffect(() => {
-    const next: Record<string, number> = {};
-    let changed = false;
-    for (const p of players) {
-      const prev = prevHpRef.current[p.sessionId];
-      if (prev !== undefined && p.hp < prev) { next[p.sessionId] = Date.now(); changed = true; }
-      prevHpRef.current[p.sessionId] = p.hp;
-    }
-    if (changed) setHitFlashes((old) => ({ ...old, ...next }));
-  }, [players]);
-
-  useEffect(() => {
-    if (!localPlayer) return;
-    const motion = localMotion.current;
-    if (!initializedYaw.current) { yaw.current = localPlayer.rotY || Math.PI; movementInput.yaw = yaw.current; initializedYaw.current = true; }
-    const dist = Math.hypot(motion.x - localPlayer.x, motion.z - localPlayer.z);
-    if (dist > 1.5 || !canMove) {
-      motion.x = localPlayer.x; motion.y = localPlayer.y; motion.z = localPlayer.z;
-      motion.rotY = localPlayer.rotY; motion.velocityY = 0; motion.grounded = true;
-    }
-  }, [localPlayer?.x, localPlayer?.y, localPlayer?.z, localPlayer?.rotY, canMove, localPlayer]);
+  const yaw = useRef(0);
+  const pitch = useRef(0.14);
+  const arm = useRef(1);
+  const previousFocus = useRef<string | null>(null);
+  const vectors = useMemo(() => ({
+    target: new Vector3(), pivot: new Vector3(), eye: new Vector3(),
+    aim: new Vector3(), visible: new Vector3(),
+  }), []);
 
   useEffect(() => {
     const canvas = gl.domElement;
-
-    const syncPointerLock = () => {
+    const reset = () => {
+      keys.current.clear();
+      resetMovementInput();
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+    };
+    const sync = () => {
       const locked = document.pointerLockElement === canvas;
       movementInput.pointerLocked = locked;
       useGameStore.getState().setPointerLocked(locked);
+      if (!locked) reset();
     };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      keys.current[e.code] = true;
-      // Safety: escape is handled by browser for pointer lock; we still clear transient state.
-      if (e.code === "Escape") movementInput.pointerLocked = false;
+    if (!playing || modal) reset();
+    const down = (event: KeyboardEvent) => {
+      if (event.code === "Escape") return reset();
+      if (modal || !playing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.code === "Space") {
+        event.preventDefault();
+        if (!event.repeat) movementInput.jump = true;
+      }
+      keys.current.add(event.code);
     };
-    const onKeyUp = (e: KeyboardEvent) => { keys.current[e.code] = false; };
-
-    const onMouseMove = (e: MouseEvent) => {
+    const up = (event: KeyboardEvent) => keys.current.delete(event.code);
+    const look = (event: MouseEvent) => {
       if (document.pointerLockElement !== canvas) return;
-      // Pointer lock: mouse movement rotates camera/yaw only. No click-drag required.
-      movementInput.lookDeltaX += e.movementX;
-      movementInput.lookDeltaY += e.movementY;
+      movementInput.lookDeltaX += event.movementX;
+      movementInput.lookDeltaY += event.movementY;
     };
-
-    const doAttack = (throwStone: boolean) => {
-      const st = useGameStore.getState();
-      const me = st.players.find((p) => p.sessionId === st.sessionId);
-      if (!me || !me.isAlive || st.phase !== "PURGE_ACTIVE") return;
-      purgeRoomClient.sendAttackIntent({ throwStone });
-      setSwinging(true);
-      window.setTimeout(() => setSwinging(false), 180);
-    };
-
-    const onCanvasPointerDown = (e: PointerEvent) => {
-      const phaseNow = useGameStore.getState().phase;
-      if (!isGameplayPhase(phaseNow)) return;
-
-      // Touch mode uses dedicated UI buttons; avoid pointer-lock/attack conflicts.
-      if (movementInput.touchMode && e.pointerType === "touch") return;
-
+    const click = (event: PointerEvent) => {
+      if (!playing || modal || event.pointerType === "touch") return;
       if (document.pointerLockElement !== canvas) {
-        // First click requests pointer lock (camera control). It does NOT attack.
-        void canvas.requestPointerLock?.();
+        if (event.button === 0) {
+          void canvas.requestPointerLock?.()?.catch(() => useGameStore.setState({
+            notification: "No se pudo capturar el cursor. Haz clic de nuevo o usa las flechas.",
+          }));
+        }
         return;
       }
-
-      if (e.button === 0) {
-        e.preventDefault();
-        doAttack(false);
-      } else if (e.button === 2) {
-        e.preventDefault();
-        doAttack(true);
-      }
+      if (event.button !== 0 && event.button !== 2) return;
+      event.preventDefault();
+      purgeRoomClient.sendAttackIntent({ throwStone: event.button === 2, targetSessionId: crosshairTarget(camera) });
     };
-
-    const onMouseDownCapture = (e: MouseEvent) => {
-      // Prevent browser drag/select behavior while controlling camera.
-      if (document.pointerLockElement === canvas) e.preventDefault();
-    };
-
-    const onContextMenu = (e: MouseEvent) => { e.preventDefault(); };
-    const onBlur = () => { keys.current = {}; resetMovementInput(); movementInput.pointerLocked = false; };
-    const onPointerLockChange = () => { syncPointerLock(); if (!movementInput.pointerLocked) { /* keep yaw */ } };
-
-    document.addEventListener("pointerlockchange", onPointerLockChange);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("blur", onBlur);
-    canvas.addEventListener("pointerdown", onCanvasPointerDown);
-    canvas.addEventListener("mousedown", onMouseDownCapture);
-    window.addEventListener("contextmenu", onContextMenu);
-    syncPointerLock();
-
+    const context = (event: Event) => event.preventDefault();
+    canvas.addEventListener("pointerdown", click);
+    canvas.addEventListener("contextmenu", context);
+    document.addEventListener("pointerlockchange", sync);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("mousemove", look);
+    window.addEventListener("blur", reset);
     return () => {
-      document.removeEventListener("pointerlockchange", onPointerLockChange);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("blur", onBlur);
-      canvas.removeEventListener("pointerdown", onCanvasPointerDown);
-      canvas.removeEventListener("mousedown", onMouseDownCapture);
-      window.removeEventListener("contextmenu", onContextMenu);
-      if (document.pointerLockElement === canvas) document.exitPointerLock?.();
-      movementInput.pointerLocked = false;
+      canvas.removeEventListener("pointerdown", click);
+      canvas.removeEventListener("contextmenu", context);
+      document.removeEventListener("pointerlockchange", sync);
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("mousemove", look);
+      window.removeEventListener("blur", reset);
+      reset();
+      sync();
     };
-  }, [gl.domElement]);
+  }, [camera, gl, modal, playing]);
 
-  // Release pointer lock when leaving gameplay (menus/modals/end).
-  useEffect(() => {
-    if (isGameplayPhase(phase)) return;
-    if (document.pointerLockElement === gl.domElement) document.exitPointerLock?.();
-    movementInput.pointerLocked = false;
-  }, [phase, gl.domElement]);
-
-  useFrame((_state, delta) => {
-    if (!canMove && localPlayer && !localPlayer.isAlive) {
-      const target = players.find((p) => p.isAlive && p.sessionId !== sessionId) ?? players.find((p) => p.isAlive) ?? null;
-      if (target) {
-        const camDistance = 6.0; const camHeight = 3.0;
-        const behindX = Math.sin(target.rotY) * camDistance;
-        const behindZ = Math.cos(target.rotY) * camDistance;
-        camera.position.lerp(new Vector3(target.x + behindX, target.y + camHeight, target.z + behindZ), 1 - Math.exp(-2.5 * delta));
-        camera.lookAt(new Vector3(target.x, target.y + 1.1, target.z));
+  useFrame((_, delta) => {
+    if (!focus || phase === "MATCH_END") return;
+    const { visible, target, pivot, eye, aim } = vectors;
+    const switched = previousFocus.current !== focus.sessionId;
+    if (switched) {
+      previousFocus.current = focus.sessionId;
+      yaw.current = focus.rotY;
+      pitch.current = 0.14;
+      pending.current = [];
+      accumulator.current = 0;
+      visible.set(focus.x, focus.y, focus.z);
+    }
+    target.set(focus.x, focus.y, focus.z);
+    if (playing && me) {
+      const look = consumeLookDelta();
+      const sensitivity = movementInput.touchMode ? 0.005 : 0.0032;
+      const key = (name: string) => Number(keys.current.has(name));
+      yaw.current += (key("ArrowLeft") - key("ArrowRight")) * delta * 2.2 - look.dx * sensitivity;
+      pitch.current = clamp(pitch.current + look.dy * sensitivity, -0.24, 0.72);
+      movementInput.yaw = yaw.current;
+      seq.current = Math.max(seq.current, me.lastProcessedSeq);
+      const queue = pending.current;
+      while (queue.length && queue[0].seq <= me.lastProcessedSeq) queue.shift();
+      accumulator.current += Math.min(delta, MOVEMENT_TICK_S * 2);
+      while (accumulator.current >= MOVEMENT_TICK_S) {
+        accumulator.current -= MOVEMENT_TICK_S;
+        const input = sanitizeInput({
+          moveX: key("KeyD") - key("KeyA") + movementInput.moveX,
+          moveZ: key("KeyW") + key("ArrowUp") - key("KeyS") - key("ArrowDown") + movementInput.moveZ,
+          sprint: !!(key("ShiftLeft") || key("ShiftRight") || movementInput.sprint),
+          jump: movementInput.jump, yaw: yaw.current, seq: ++seq.current,
+        });
+        movementInput.jump = false;
+        purgeRoomClient.sendPlayerInput(input);
+        queue.push(input);
+        if (queue.length > 32) queue.shift();
       }
-      return;
+      // Rebasar siempre sobre la última posición confirmada, sin sumar dos veces un tick.
+      let predicted: Parameters<typeof projectMotion>[0] = me;
+      for (const input of queue) predicted = projectMotion(predicted, input);
+      target.set(predicted.x, predicted.y, predicted.z);
+    } else {
+      const diff = focus.rotY - yaw.current;
+      yaw.current += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-12 * delta));
     }
-
-    if (!canMove || !localPlayer) return;
-    const k = keys.current;
-
-    // Pointer lock / touch look delta -> yaw.
-    const look = consumeLookDelta();
-    const lookSensitivity = movementInput.touchMode ? 0.005 : 0.0032;
-    if (look.dx !== 0) yaw.current -= look.dx * lookSensitivity;
-    // Keyboard fallback (kept for accessibility/testing; does not fight pointer lock).
-    if (k["ArrowLeft"]) yaw.current += delta * 2.2;
-    if (k["ArrowRight"]) yaw.current -= delta * 2.2;
-    movementInput.yaw = yaw.current;
-
-    const keyboardMoveX = (k["KeyD"] ? 1 : 0) - (k["KeyA"] ? 1 : 0);
-    const keyboardMoveZ = (k["KeyW"] || k["ArrowUp"] ? 1 : 0) - (k["KeyS"] || k["ArrowDown"] ? 1 : 0);
-    const touchMoveX = movementInput.touchMode ? movementInput.moveX : 0;
-    const touchMoveZ = movementInput.touchMode ? movementInput.moveZ : 0;
-    const moveX = clamp(keyboardMoveX + touchMoveX, -1, 1);
-    const moveZ = clamp(keyboardMoveZ + touchMoveZ, -1, 1);
-    const sprint = Boolean(k["ShiftLeft"] || k["ShiftRight"]) || (movementInput.touchMode && movementInput.sprint);
-    const jump = Boolean(k["Space"]) || (movementInput.touchMode && movementInput.jump);
-
-    const input = { moveX, moveZ, yaw: yaw.current, sprint, jump };
-    const moving = Math.abs(input.moveX) > 0.01 || Math.abs(input.moveZ) > 0.01;
-    const nextLocomotion: "idle" | "walk" | "run" = !moving ? "idle" : (input.sprint ? "run" : "walk");
-    if (nextLocomotion !== localLocomotionRef.current) { localLocomotionRef.current = nextLocomotion; setLocalLocomotion(nextLocomotion); }
-
-    accumulator.current += delta;
-    const step = MOVEMENT_TICK_MS / 1000;
-    while (accumulator.current >= step) { localMotion.current = simulateLocal(localMotion.current, input); accumulator.current -= step; }
-
-    sendAccumulator.current += delta;
-    if (sendAccumulator.current >= step) {
-      sendAccumulator.current = 0; seq.current += 1;
-      purgeRoomClient.sendPlayerInput({ moveX: input.moveX, moveZ: input.moveZ, yaw: input.yaw, sprint: input.sprint, jump: input.jump, seq: seq.current });
+    visible.lerp(target, visible.distanceToSquared(target) > 16 ? 1 : 1 - Math.exp(-(playing ? 24 : 15) * delta));
+    const sin = Math.sin(yaw.current), cos = Math.cos(yaw.current);
+    pivot.copy(visible);
+    pivot.y += PLAYER_HEIGHT * 0.86;
+    const shoulder = gl.domElement.clientWidth < gl.domElement.clientHeight ? 0.68 : 0.94;
+    const distance = 3.35 * Math.cos(pitch.current);
+    eye.set(pivot.x + sin * distance + cos * shoulder,
+      pivot.y + Math.sin(pitch.current) * 3.35, pivot.z + cos * distance - sin * shoulder);
+    // Recortar de inmediato delante del muro y amortiguar al recuperar distancia.
+    const free = campusSegmentFraction(pivot, eye, 0.19);
+    arm.current = Math.min(free, arm.current + (free - arm.current) * (1 - Math.exp(-8 * delta)));
+    camera.position.lerpVectors(pivot, eye, arm.current);
+    aim.set(pivot.x - sin * 4, pivot.y - Math.tan(pitch.current) * 4, pivot.z - cos * 4);
+    camera.lookAt(aim);
+    if (local.current) {
+      local.current.position.copy(visible);
+      local.current.rotation.y = yaw.current;
+      local.current.visible = arm.current > 0.55;
     }
-
-    // Consume one-shot jump from touch (keyboard is level-based).
-    if (movementInput.touchMode) movementInput.jump = false;
-
-    if (localGroup.current) {
-      localGroup.current.position.set(localMotion.current.x, localMotion.current.y, localMotion.current.z);
-      localGroup.current.rotation.y = localMotion.current.rotY;
+    const { feedback, clockOffsetMs } = useGameStore.getState();
+    if (feedback?.kind === "damage") {
+      const age = Date.now() + clockOffsetMs - feedback.at;
+      if (age >= 0 && age < 180) camera.rotateZ(Math.sin(age * 0.16) * 0.017 * (1 - age / 180));
     }
-
-    const camDistance = 5.2; const camHeight = 2.6;
-    const behindX = Math.sin(localMotion.current.rotY) * camDistance;
-    const behindZ = Math.cos(localMotion.current.rotY) * camDistance;
-    camera.position.lerp(new Vector3(localMotion.current.x + behindX, localMotion.current.y + camHeight, localMotion.current.z + behindZ), 1 - Math.exp(-5 * delta));
-    camera.lookAt(new Vector3(localMotion.current.x, localMotion.current.y + 1.2, localMotion.current.z));
   });
 
-  return (
-    <group name="PLAYERS">
-      {players.filter((p) => p.isAlive).map((p) => {
-        const isLocal = p.sessionId === sessionId;
-        if (isLocal) {
-          return (
-            <group key={p.sessionId} ref={localGroup} position={[p.x, p.y, p.z]} rotation={[0, p.rotY, 0]}>
-              {swinging && <mesh position={[0.45, 1.0, -0.45]} rotation={[0.5, 0, 0]}><boxGeometry args={[0.12, 0.6, 0.12]} /><meshStandardMaterial color="#fde68a" emissive="#f59e0b" emissiveIntensity={0.8} /></mesh>}
-              <CharacterAvatar name={p.displayName} isLocal outfitId={p.outfitId} bodyType={p.bodyType} hairstyleId={p.hairstyleId} skinColor={p.skinColor} beardId={p.beardId} hasBackpack={p.hasBackpack} handItemId={p.handItemId} pose="standing" locomotion={localLocomotion} isAttacking={swinging} />
-            </group>
-          );
-        }
-        return <RemoteAvatar key={p.sessionId} player={p} hitFlash={hitFlashes[p.sessionId] ?? 0} />;
-      })}
-    </group>
-  );
+  return <group name="PLAYERS">
+    {players.filter((p) => p.isAlive).map((p) => p.sessionId === sessionId
+      ? <group key={p.sessionId} ref={local}><Avatar player={p} local /></group>
+      : <RemoteAvatar key={p.sessionId} player={p} />)}
+    {shots.map((shot) => <Projectile key={shot.worldItemId} shot={shot} />)}
+  </group>;
 }

@@ -75,4 +75,28 @@ describe("constantes de balance de @purge/shared", () => {
       200, 400, 600, 800, 1_000, 1_200, 1_400, 1_600, 1_800, 2_000,
     ]);
   });
+
+  it("la tabla completa de daño, cura, alcance y enfriamiento coincide con el GDD", () => {
+    // Datos esperados independientes: identificador, tamaño, daño, cura, melee, lanzamiento, segundos.
+    expect(ITEMS.map((item) => [
+      item.id, item.size, item.damage, item.heal, item.rangeMeters, item.throwRangeMeters, item.useDurationSeconds,
+    ])).toEqual([
+      ["STONE", "SMALL", 15, 0, 1.5, 8, 0.9],
+      ["ETHERNET_CABLE", "SMALL", 16, 0, 2.6, undefined, 0.8],
+      ["BOOK", "SMALL", 18, 0, 1.6, 1.6, 0.8],
+      ["KEYBOARD", "SMALL", 20, 0, 1.7, undefined, 0.9],
+      ["PHOTO_CAMERA", "SMALL", 22, 0, 1.6, undefined, 1],
+      ["MECHATRONICS_TOOLS", "SMALL", 25, 0, 1.7, undefined, 1],
+      ["MEDKIT", "SMALL", 0, 50, 0, undefined, 3],
+      ["BACKPACK", "LARGE", 15, 0, 1.8, undefined, 1.1],
+      ["BROOM", "LARGE", 22, 0, 2.8, undefined, 1],
+      ["MOP", "LARGE", 22, 0, 2.8, undefined, 1],
+      ["SMALL_TRASH_CAN", "LARGE", 26, 0, 1.9, undefined, 1.2],
+      ["LAPTOP", "LARGE", 28, 0, 1.8, undefined, 1.1],
+      ["ROBOT_ARM", "LARGE", 35, 0, 2.2, undefined, 1.4],
+      ["MONITOR", "LARGE", 38, 0, 1.8, undefined, 1.6],
+      ["CHAIR", "LARGE", 40, 0, 2.1, undefined, 1.7],
+    ]);
+    expect(ITEMS.every((it) => it.kind === (it.id === "MEDKIT" ? "MEDICAL" : "WEAPON"))).toBe(true);
+  });
 });

@@ -47,6 +47,7 @@ export function Hud(): React.JSX.Element {
   const announcement = useGameStore((s) => s.announcement);
   const dismissAnnouncement = useGameStore((s) => s.dismissAnnouncement);
   const adminPanelOpen = useGameStore((s) => s.adminPanelOpen);
+  const isAdmin = useGameStore((s) => s.isAdmin);
   const touch = useGameStore((s) => s.touchMode);
   const setTouch = useGameStore((s) => s.setTouchMode);
   const locked = useGameStore((s) => s.pointerLocked);
@@ -205,7 +206,7 @@ export function Hud(): React.JSX.Element {
       )}
 
       {lobby && me && panel === "editor" && !voting &&
-        <CharacterEditorModal initial={sanitizeAppearance(me as Partial<CharacterAppearance>)} onClose={close} />}
+        <CharacterEditorModal initial={sanitizeAppearance(me as Partial<CharacterAppearance>, { allowExclusive: isAdmin })} onClose={close} />}
 
       {connected && !ended && voting && <div className="hud-overlay">
         <section className="hud-card hud-dialog" role="dialog" aria-modal="true" aria-label="Solicitud de equipo">

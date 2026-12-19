@@ -184,7 +184,18 @@ export interface MatchSummary {
   readonly players: readonly PlayerMatchResult[];
 }
 
-export type AnimState = "idle" | "walk" | "run" | "attack" | "heal" | "seated" | "dead";
+export type AnimState =
+  | "idle"
+  | "walk"
+  | "walk_back"
+  | "run"
+  | "attack"
+  | "heal"
+  | "seated"
+  | "dead"
+  | "victory";
+
+export type AttackStyle = "melee" | "magic_unarmed" | "telekinesis";
 
 export interface PongPayload {
   readonly sentAt: number;

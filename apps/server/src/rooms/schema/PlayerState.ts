@@ -1,5 +1,5 @@
 import { ArraySchema, Schema, type } from "@colyseus/schema";
-import { BASE_HEALTH, XP_PER_LEVEL_BASE, type AnimState, type NpcModel, DEFAULT_CHARACTER_APPEARANCE, getSpawnPoint } from "@purge/shared";
+import { BASE_HEALTH, XP_PER_LEVEL_BASE, type AnimState, type AttackStyle, type NpcModel, DEFAULT_CHARACTER_APPEARANCE, getSpawnPoint } from "@purge/shared";
 
 /**
  * Estado autoritativo de un jugador sincronizado por Colyseus.
@@ -77,6 +77,7 @@ export class PlayerState extends Schema {
   @type("boolean") grounded = true;
   @type("number") lastProcessedSeq = 0;
   @type("string") animState: AnimState = "seated";
+  @type("string") attackStyle: AttackStyle = "melee";
   attackReadyAt = 0;
   npcBonusXp = 0;
   inputReceivedAt = 0;

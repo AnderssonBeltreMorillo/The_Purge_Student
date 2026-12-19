@@ -356,7 +356,7 @@ export class AuthService {
     return {
       ok: true,
       status: 200,
-      data: { ok: true, token, expiresAt, profile, isAdmin },
+      data: { ok: true, token, expiresAt, profile, isAdmin, hasExclusiveSkins: isAdmin },
     };
   }
 

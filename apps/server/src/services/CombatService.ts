@@ -1,6 +1,9 @@
 import {
   ATTACK_CONE_MIN_DOT,
   DEFAULT_CHARACTER_APPEARANCE,
+  OWNER_MAGIC_ATTACK_COOLDOWN_MS,
+  OWNER_MAGIC_ATTACK_DAMAGE,
+  OWNER_MAGIC_ATTACK_RANGE_M,
   getItemDefinition,
   isItemId,
   isNpcRecruited,
@@ -10,6 +13,7 @@ import {
   XP_KILL,
   campusSegmentFraction,
   npcStats,
+  type AttackStyle,
   type GamePhase,
   type ItemDefinition,
   type NpcModel,
@@ -50,6 +54,8 @@ export interface CombatPlayerLike {
   npcModel?: NpcModel | "";
   npcBonusXp?: number;
   leaderLevel?: number;
+  /** Solo true para el propietario verificado con skin exclusiva equipada. */
+  allowUnarmedMagic?: boolean;
 }
 
 export type DroppedWorldItem = WorldItemLike;
@@ -80,9 +86,12 @@ export interface AttackResult {
   droppedItems?: DroppedWorldItem[];
   corpse?: CorpseData;
   thrownWorldItem?: DroppedWorldItem;
+  attackStyle?: AttackStyle;
 }
 
-type Combatant = Pick<CombatPlayerLike, "sessionId" | "x" | "y" | "z" | "rotY" | "teamId" | "isAlive" | "handItemId">;
+type Combatant = Pick<CombatPlayerLike, "sessionId" | "x" | "y" | "z" | "rotY" | "teamId" | "isAlive" | "handItemId"> & {
+  allowUnarmedMagic?: boolean;
+};
 
 export function getWeaponFromHand(handItemId: string): ItemDefinition | null {
   if (!isItemId(handItemId)) return null;
@@ -137,13 +146,19 @@ function isInFront(attacker: Combatant, target: Combatant): boolean {
 
 /** Un objetivo explícito no permite seleccionar a otro si falla la validación. */
 export function resolveAttackTarget<T extends Combatant>(
-  attacker: T,
+  attacker: Combatant,
   players: Iterable<T>,
   targetSessionId?: string,
   throwStone = false,
 ): T | null {
   const weapon = getWeaponFromHand(attacker.handItemId);
-  const range = throwStone ? weapon?.throwRangeMeters : weapon?.rangeMeters;
+  const range = throwStone
+    ? weapon?.throwRangeMeters
+    : weapon
+      ? weapon.rangeMeters
+      : attacker.allowUnarmedMagic
+        ? OWNER_MAGIC_ATTACK_RANGE_M
+        : 0;
   let nearest: T | null = null;
   let bestDistance = range ?? 0;
   for (const p of players) {
@@ -207,8 +222,13 @@ export function performAttack(params: {
   if (now < attacker.attackReadyAt) return { ok: false, reason: "Ataque en cooldown." };
 
   const weapon = getWeaponFromHand(attacker.handItemId);
-  if (!weapon) return { ok: false, reason: "Equipa un utensilio para atacar." };
-  const range = throwStone ? weapon.throwRangeMeters : weapon.rangeMeters;
+  const useUnarmedMagic = !weapon && !throwStone && attacker.allowUnarmedMagic === true;
+  if (!weapon && !useUnarmedMagic) return { ok: false, reason: "Equipa un utensilio para atacar." };
+  const range = useUnarmedMagic
+    ? OWNER_MAGIC_ATTACK_RANGE_M
+    : throwStone
+      ? weapon?.throwRangeMeters
+      : weapon?.rangeMeters;
   if (!range) return { ok: false, reason: "Solo se pueden lanzar la Piedra y el Libro." };
 
   if (target) {
@@ -222,11 +242,19 @@ export function performAttack(params: {
     if (campusSegmentFraction(attacker, target) < 1) return { ok: false, reason: "Objetivo tras un obstáculo." };
   }
 
+  const baseCooldownMs = useUnarmedMagic ? OWNER_MAGIC_ATTACK_COOLDOWN_MS : weapon!.cooldownMs;
+  const baseDamage = useUnarmedMagic ? OWNER_MAGIC_ATTACK_DAMAGE : weapon!.damage;
+  const attackStyle: AttackStyle = useUnarmedMagic
+    ? "magic_unarmed"
+    : !throwStone && attacker.allowUnarmedMagic === true
+      ? "telekinesis"
+      : "melee";
+
   // Incluso un fallo consume el enfriamiento del arma usada, no el de la siguiente.
   attacker.lastAttackAt = now;
-  attacker.attackReadyAt = now + Math.round(weapon.cooldownMs * getNpcAttackCooldownMultiplier(attacker));
-  const result: AttackResult = { ok: true, killed: false };
-  if (throwStone) {
+  attacker.attackReadyAt = now + Math.round(baseCooldownMs * getNpcAttackCooldownMultiplier(attacker));
+  const result: AttackResult = { ok: true, killed: false, attackStyle };
+  if (throwStone && weapon) {
     const dx = target ? target.x - attacker.x : -Math.sin(attacker.rotY) * range;
     const dz = target ? target.z - attacker.z : -Math.cos(attacker.rotY) * range;
     attacker.handItemId = "";
@@ -239,12 +267,14 @@ export function performAttack(params: {
   }
 
   if (!target) return { ...result, reason: "Sin impacto." };
-  const rawDamage = weapon.damage * getNpcDamageMultiplier(attacker);
+  const rawDamage = baseDamage * getNpcDamageMultiplier(attacker);
   const mitigated = Math.max(1, Math.round(rawDamage * getNpcIncomingDamageMultiplier(target)));
   result.damage = Math.min(target.hp, mitigated);
   target.hp -= result.damage;
   target.healingUntil = 0;
-  if (result.damage > 0 && !attacker.uniqueToolsUsed.includes(weapon.id)) attacker.uniqueToolsUsed.push(weapon.id);
+  if (weapon && result.damage > 0 && !attacker.uniqueToolsUsed.includes(weapon.id)) {
+    attacker.uniqueToolsUsed.push(weapon.id);
+  }
   if (target.hp <= 0) {
     attacker.npcBonusXp = (attacker.npcBonusXp ?? 0) + getNpcKillXp(target);
     killPlayer(target, nextDroppedItemId, result);

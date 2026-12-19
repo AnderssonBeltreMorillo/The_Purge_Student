@@ -241,12 +241,14 @@ export interface AuthVerifyCodeResponse {
   readonly expiresAt: string;
   readonly profile: UserProfileRecord;
   readonly isAdmin: boolean;
+  readonly hasExclusiveSkins: boolean;
   readonly gameState?: GameGlobalState;
 }
 
 export interface AuthMeResponse {
   readonly profile: UserProfileRecord;
   readonly isAdmin: boolean;
+  readonly hasExclusiveSkins: boolean;
   readonly gameState?: GameGlobalState;
 }
 

@@ -35,6 +35,7 @@ export interface MatchResultInput {
   readonly uniqueToolsUsed: readonly string[];
   readonly won: boolean;
   readonly appearance?: CharacterAppearance;
+  readonly allowExclusive?: boolean;
 }
 
 export interface UserRepository {
@@ -42,7 +43,11 @@ export interface UserRepository {
   getUserByEmail(email: string): Promise<UserProfileRecord | null>;
   getUserById(userId: string): Promise<UserProfileRecord | null>;
   updateDisplayName(userIdOrEmail: string, displayName: string): Promise<UserProfileRecord | null>;
-  updateAppearance(userIdOrEmail: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null>;
+  updateAppearance(
+    userIdOrEmail: string,
+    appearance: CharacterAppearance,
+    options?: { readonly allowExclusive?: boolean },
+  ): Promise<UserProfileRecord | null>;
   setBanStatus(
     userIdOrEmail: string,
     params: { readonly banned: boolean; readonly banReason?: string },
@@ -113,6 +118,7 @@ function buildStoredDoc(params: {
   banReason?: string;
   bannedAt?: string;
   appearance?: unknown;
+  allowExclusive?: boolean;
   stats: PersistentUserStats;
   createdAt: string;
   updatedAt: string;
@@ -141,7 +147,10 @@ function buildStoredDoc(params: {
     banned,
     banReason,
     ...(banned && params.bannedAt ? { bannedAt: params.bannedAt } : {}),
-    appearance: sanitizeAppearance((params.appearance ?? null) as Partial<CharacterAppearance> | null),
+    appearance: sanitizeAppearance(
+      (params.appearance ?? null) as Partial<CharacterAppearance> | null,
+      { allowExclusive: params.allowExclusive === true },
+    ),
     stats,
     createdAt: params.createdAt,
     updatedAt: params.updatedAt,
@@ -186,7 +195,8 @@ function toProfileRecord(raw: Partial<StoredUserDoc> & { userId: string }): User
     wins: stats.wins,
     banned,
     ...(banReason ? { banReason } : {}),
-    appearance: sanitizeAppearance((raw.appearance ?? null) as Partial<CharacterAppearance> | null),
+    // Lectura desde BD: los filtros de escritura garantizan que solo admins persisten exclusivas.
+    appearance: sanitizeAppearance((raw.appearance ?? null) as Partial<CharacterAppearance> | null, { allowExclusive: true }),
     stats,
   };
 }
@@ -263,11 +273,15 @@ export class InMemoryUserRepository implements UserRepository {
     return toProfileRecord(doc);
   }
 
-  async updateAppearance(userIdOrEmail: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null> {
+  async updateAppearance(
+    userIdOrEmail: string,
+    appearance: CharacterAppearance,
+    options?: { readonly allowExclusive?: boolean },
+  ): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
     const doc = this.users.get(key);
     if (!doc) return null;
-    doc.appearance = sanitizeAppearance(appearance);
+    doc.appearance = sanitizeAppearance(appearance, { allowExclusive: options?.allowExclusive === true });
     doc.updatedAt = nowIso();
     return toProfileRecord(doc);
   }
@@ -338,6 +352,7 @@ export class InMemoryUserRepository implements UserRepository {
       banReason: existing?.banReason,
       bannedAt: existing?.bannedAt,
       appearance: input.appearance ?? existing?.appearance,
+      allowExclusive: input.allowExclusive === true,
       stats: nextStats,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
@@ -386,6 +401,7 @@ export class FirestoreUserRepository implements UserRepository {
         banReason: typeof data?.banReason === "string" ? data.banReason : "",
         bannedAt: typeof data?.bannedAt === "string" ? data.bannedAt : undefined,
         appearance: data?.appearance,
+        allowExclusive: true,
         stats: normalizeStats(data?.stats, {
           totalKills: typeof data?.totalKills === "number" ? data.totalKills : undefined,
           totalDeaths: typeof data?.totalDeaths === "number" ? data.totalDeaths : undefined,
@@ -437,12 +453,16 @@ export class FirestoreUserRepository implements UserRepository {
     return toProfileRecord({ ...(data ?? {}), userId: snap.id, displayName: clean, username: clean });
   }
 
-  async updateAppearance(userIdOrEmail: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null> {
+  async updateAppearance(
+    userIdOrEmail: string,
+    appearance: CharacterAppearance,
+    options?: { readonly allowExclusive?: boolean },
+  ): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
     const ref = this.col().doc(key);
     const snap = await ref.get();
     if (!snap.exists) return null;
-    const clean = sanitizeAppearance(appearance);
+    const clean = sanitizeAppearance(appearance, { allowExclusive: options?.allowExclusive === true });
     await ref.set({ appearance: clean, updatedAt: nowIso() }, { merge: true });
     const data = snap.data() as Partial<StoredUserDoc> | undefined;
     return toProfileRecord({ ...(data ?? {}), userId: snap.id, appearance: clean });
@@ -524,6 +544,7 @@ export class FirestoreUserRepository implements UserRepository {
         banReason: typeof base?.banReason === "string" ? base.banReason : "",
         bannedAt: typeof base?.bannedAt === "string" ? base.bannedAt : undefined,
         appearance: input.appearance ?? base?.appearance,
+        allowExclusive: input.allowExclusive === true,
         stats: {
           kills: prevStats.kills + Math.max(0, Math.floor(input.kills)),
           deaths: prevStats.deaths + Math.max(0, Math.floor(input.deaths)),

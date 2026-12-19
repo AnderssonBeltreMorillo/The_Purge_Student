@@ -1,7 +1,20 @@
 import { useGLTF } from "@react-three/drei";
 import { createPortal, useFrame } from "@react-three/fiber";
-import { Component, memo, Suspense, useEffect, useMemo, useRef, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import {
+  Component,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MutableRefObject,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import {
+  AnimationClip,
   AnimationMixer,
   BufferGeometry,
   CanvasTexture,
@@ -10,8 +23,11 @@ import {
   LoopOnce,
   LoopRepeat,
   Material,
+  MathUtils,
   Mesh,
+  MeshPhongMaterial,
   MeshStandardMaterial,
+  Quaternion,
   SkinnedMesh,
   Sprite,
   SRGBColorSpace,
@@ -26,20 +42,37 @@ import {
   MEDKIT_USE_MS,
   NPC_ANIMATIONS_URL,
   NPC_MODELS,
+  OWNER_MAGIC_ATTACK_COOLDOWN_MS,
   characterModelUrl,
   getItemDefinition,
   isItemId,
   isNamedNpcModel,
+  isOwnerModelId,
   resolveClothingPalette,
   type AnimState,
+  type AttackStyle,
+  type AvatarModelId,
   type NpcModel,
 } from "@purge/shared";
+import {
+  getCachedOwnerFbxTemplate,
+  getCachedSkeletonMeta,
+  getExtraFbxRevision,
+  getLoadedExtraFbxAnim,
+  loadOwnerFbxTemplate,
+  retargetClipToRig,
+  scanExtraFbxAnimations,
+  subscribeExtraFbxAnims,
+  type ExtraFbxAnimKey,
+  type OwnerFbxTemplate,
+} from "../../utils/fbxAnimations";
 import { ItemModel } from "./ItemModel";
+import { OwnerHandMagicEffects, TelekineticWeapon } from "./OwnerMagicEffects";
 
-export type MixamoAnimState = AnimState | "hit" | "jump" | "death";
+export type MixamoAnimState = AnimState | "hit" | "jump" | "death" | "pickup";
 
 export interface MixamoAvatarProps {
-  readonly model: NpcModel;
+  readonly model: AvatarModelId | NpcModel;
   readonly state: MixamoAnimState;
   readonly stateRef?: RefObject<MixamoAnimState | null>;
   readonly name?: string;
@@ -50,6 +83,7 @@ export interface MixamoAvatarProps {
   readonly item?: string;
   readonly hasBackpack?: boolean;
   readonly attackAt?: number;
+  readonly attackStyle?: AttackStyle;
   readonly outfitId?: string;
   readonly clothingColor?: string;
   readonly disableClothingTint?: boolean;
@@ -75,6 +109,17 @@ const PROTECTED_BONE_RE = /head|neck|hand|thumb|index|middle|ring|pinky|foot|toe
 const TOP_CLOTHING_BONE_RE = /spine|shoulder|arm|forearm/i;
 const BOTTOM_CLOTHING_BONE_RE = /hips|upleg|leg/i;
 const HEAD_ACCESSORY_MESH_RE = /hair|eyelash|eyeleash/i;
+
+/**
+ * Corrección fija post-mixer para las muñecas/antebrazos de `Andy_Von_Doom.fbx`:
+ * En Mixamo FBX el eje longitudinal del brazo/muñeca es el eje **Y local** (`+Y` apunta hacia los dedos).
+ * Se reparte 80° hacia adentro entre antebrazo (25°) y muñeca (55°) en ejes opuestos (+Y izq, -Y der)
+ * para que las palmas apunten hacia el cuerpo sin pellizcar la malla.
+ */
+const OWNER_LEFT_FOREARM_CORRECTION = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(25));
+const OWNER_LEFT_HAND_CORRECTION = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(55));
+const OWNER_RIGHT_FOREARM_CORRECTION = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(-25));
+const OWNER_RIGHT_HAND_CORRECTION = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(-55));
 
 type BoneZone = "protected" | "top" | "bottom" | "none";
 
@@ -123,17 +168,13 @@ function tintSeparateMaterial(base: Material, hex: string): Material {
   const cloned = base.clone();
   if (cloned instanceof MeshStandardMaterial) {
     if (cloned.map) {
-      // Malla de ropa con textura (jody/louise/megan): recolorea preservando pliegues incluso en telas oscuras.
       const tint = new Color(hex);
       cloned.color.setHex(0xffffff);
       cloned.customProgramCacheKey = () => "mixamo-cloth-mat-v1";
       cloned.onBeforeCompile = (shader) => {
         shader.uniforms.uClothTint = { value: tint };
         shader.fragmentShader = shader.fragmentShader
-          .replace(
-            "#include <common>",
-            "#include <common>\nuniform vec3 uClothTint;",
-          )
+          .replace("#include <common>", "#include <common>\nuniform vec3 uClothTint;")
           .replace(
             "#include <map_fragment>",
             `#include <map_fragment>
@@ -145,7 +186,6 @@ function tintSeparateMaterial(base: Material, hex: string): Material {
           );
       };
     } else {
-      // Material de color sólido PBR (leonard/roth): aplica el color exacto de prenda.
       cloned.color.set(hex);
     }
     cloned.needsUpdate = true;
@@ -167,7 +207,6 @@ function tintSingleMeshByBones(
 
   const zones: BoneZone[] = bones.map((b) => classifyBone(b.name));
   const vertexCount = skinIndex.count;
-  // RGBA por vértice: RGB = color de prenda elegido, A = máscara (0 = piel/rostro/cabello/manos/calzado intactos, 1 = ropa).
   const colors = new Float32Array(vertexCount * 4);
   const topColor = topHex ? new Color(topHex) : null;
   const bottomColor = bottomHex ? new Color(bottomHex) : null;
@@ -186,7 +225,6 @@ function tintSingleMeshByBones(
     }
 
     const offset = i * 4;
-    // Piel, rostro, cuello, ojos, gafas, cabello, manos y calzado siempre quedan sin tinte (alpha = 0).
     if (protectedW > 0.02) {
       colors[offset] = 1;
       colors[offset + 1] = 1;
@@ -223,7 +261,6 @@ function tintSingleMeshByBones(
         `#if defined( USE_COLOR_ALPHA )
           float clothMask = clamp( vColor.a, 0.0, 1.0 );
           float texLuma = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
-          // Conserva pliegues/textura sobre telas oscuras (alex/james) sin aplastar el color elegido a negro.
           float fabricShade = clamp( 0.62 + sqrt( max( texLuma, 0.0 ) ) * 1.45, 0.55, 1.15 );
           vec3 recolored = vColor.rgb * fabricShade;
           diffuseColor.rgb = mix( diffuseColor.rgb, recolored, clothMask );
@@ -236,6 +273,144 @@ function tintSingleMeshByBones(
   }
 
   return { geometry: clonedGeo, material: clonedMat };
+}
+
+/**
+ * Aplica las variantes exclusivas sobre la malla única `Andy_Von_Doom.fbx`:
+ * - `owner_urban`: texturas originales sin alteración.
+ * - `owner_emerald`: tinte verde esmeralda oscuro en ropa + acabado metálico plateado en la máscara.
+ * - `owner_shadow`: ropa negro mate + brillo verde sutil en la zona de la máscara.
+ */
+function buildOwnerSkinOverride(
+  mesh: SkinnedMesh,
+  baseMat: Material,
+  baseGeo: BufferGeometry,
+  skinId: "owner_emerald" | "owner_shadow",
+): { geometry: BufferGeometry; material: MeshStandardMaterial } | null {
+  const bones = mesh.skeleton?.bones;
+  const skinIndex = baseGeo.getAttribute("skinIndex");
+  const skinWeight = baseGeo.getAttribute("skinWeight");
+  const posAttr = baseGeo.getAttribute("position");
+  if (!bones?.length || !skinIndex || !skinWeight || !posAttr) return null;
+
+  const isHeadBone = bones.map((b) => /head/i.test(b.name));
+  const isClothBone = bones.map((b) => /spine|hips|shoulder|arm|forearm|upleg|leg|neck/i.test(b.name));
+
+  // Calcula el centro Z aproximado de los vértices de cabeza para separar la máscara frontal de la capucha.
+  let headZSum = 0;
+  let headCount = 0;
+  for (let i = 0; i < posAttr.count; i += 4) {
+    let hw = 0;
+    for (let k = 0; k < 4; k += 1) {
+      if (isHeadBone[skinIndex.getComponent(i, k)]) hw += skinWeight.getComponent(i, k);
+    }
+    if (hw > 0.35) {
+      headZSum += posAttr.getZ(i);
+      headCount += 1;
+    }
+  }
+  const headCenterZ = headCount > 0 ? headZSum / headCount : 48.5;
+
+  // Codifica máscaras por vértice en `color`: R = máscara frontal, G = ropa/capucha, B = 0, A = 1.
+  const vertexCount = posAttr.count;
+  const zoneMask = new Float32Array(vertexCount * 4);
+  for (let i = 0; i < vertexCount; i += 1) {
+    let headW = 0;
+    let clothW = 0;
+    for (let k = 0; k < 4; k += 1) {
+      const w = skinWeight.getComponent(i, k);
+      if (w <= 0) continue;
+      const idx = skinIndex.getComponent(i, k);
+      if (isHeadBone[idx]) headW += w;
+      if (isClothBone[idx]) clothW += w;
+    }
+    const z = posAttr.getZ(i);
+    const isFrontMask = headW > 0.35 && z >= headCenterZ + 1.4;
+    const off = i * 4;
+    zoneMask[off] = isFrontMask ? 1 : 0; // R: máscara metálica / brillo verde
+    zoneMask[off + 1] = !isFrontMask && (clothW > 0.1 || headW > 0.2) ? 1 : 0; // G: ropa + capucha
+    zoneMask[off + 2] = 0;
+    zoneMask[off + 3] = 1;
+  }
+
+  const clonedGeo = baseGeo.clone();
+  clonedGeo.setAttribute("color", new Float32BufferAttribute(zoneMask, 4));
+
+  const srcPhong = baseMat instanceof MeshPhongMaterial ? baseMat : null;
+  const srcStd = baseMat instanceof MeshStandardMaterial ? baseMat : null;
+  const mat = new MeshStandardMaterial({
+    map: srcPhong?.map ?? srcStd?.map ?? null,
+    normalMap: srcPhong?.normalMap ?? srcStd?.normalMap ?? null,
+    normalScale: srcPhong?.normalScale?.clone() ?? srcStd?.normalScale?.clone(),
+    roughness: skinId === "owner_shadow" ? 0.9 : 0.76,
+    metalness: 0.08,
+    vertexColors: true,
+  });
+
+  const isEmerald = skinId === "owner_emerald";
+  mat.customProgramCacheKey = () => `owner-doom-skin-${skinId}-v1`;
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        isEmerald
+          ? `#if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+              float maskZone = clamp( vColor.r, 0.0, 1.0 );
+              float clothZone = clamp( vColor.g, 0.0, 1.0 );
+              float luma = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+              float shade = clamp( 0.48 + sqrt( max( luma, 0.0 ) ) * 1.12, 0.38, 1.15 );
+              vec3 emeraldCloth = vec3( 0.025, 0.36, 0.23 ) * shade;
+              vec3 silverMask = vec3( 0.78, 0.83, 0.87 ) * clamp( 0.65 + luma * 0.7, 0.55, 1.2 );
+              diffuseColor.rgb = mix( diffuseColor.rgb, emeraldCloth, clothZone );
+              diffuseColor.rgb = mix( diffuseColor.rgb, silverMask, maskZone );
+            #endif`
+          : `#if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+              float maskZone = clamp( vColor.r, 0.0, 1.0 );
+              float clothZone = clamp( vColor.g, 0.0, 1.0 );
+              float luma = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+              float shade = clamp( 0.42 + luma * 0.85, 0.28, 1.0 );
+              vec3 matteBlack = vec3( 0.07, 0.08, 0.09 ) * shade;
+              vec3 darkMask = vec3( 0.09, 0.13, 0.11 ) * shade;
+              diffuseColor.rgb = mix( diffuseColor.rgb, matteBlack, clothZone );
+              diffuseColor.rgb = mix( diffuseColor.rgb, darkMask, maskZone );
+            #endif`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        isEmerald
+          ? `#include <roughnessmap_fragment>
+            #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+              roughnessFactor = mix( roughnessFactor, 0.22, clamp( vColor.r, 0.0, 1.0 ) );
+            #endif`
+          : `#include <roughnessmap_fragment>
+            #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+              roughnessFactor = mix( 0.92, 0.34, clamp( vColor.r, 0.0, 1.0 ) );
+            #endif`,
+      )
+      .replace(
+        "#include <metalnessmap_fragment>",
+        isEmerald
+          ? `#include <metalnessmap_fragment>
+            #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+              metalnessFactor = mix( metalnessFactor, 0.88, clamp( vColor.r, 0.0, 1.0 ) );
+            #endif`
+          : `#include <metalnessmap_fragment>
+            #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+              metalnessFactor = mix( 0.05, 0.58, clamp( vColor.r, 0.0, 1.0 ) );
+            #endif`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        isEmerald
+          ? "#include <emissivemap_fragment>"
+          : `#include <emissivemap_fragment>
+            #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+              totalEmissiveRadiance += vec3( 0.02, 0.42, 0.17 ) * clamp( vColor.r, 0.0, 1.0 );
+            #endif`,
+      );
+  };
+  mat.needsUpdate = true;
+  return { geometry: clonedGeo, material: mat };
 }
 
 function PlayerNameBadge({
@@ -287,7 +462,6 @@ function PlayerNameBadge({
     }
   });
 
-  // En el bus los asientos están a 0.62 m de separación: reducimos el nameplate para evitar solapamientos.
   const badgeScale: [number, number, number] = seated ? [0.46, 0.095, 1] : [0.86, 0.161, 1];
 
   return (
@@ -303,15 +477,33 @@ interface MeshOriginal {
   readonly geometry: BufferGeometry;
 }
 
-function Rig({
+function computeSwingDuration(props: MixamoAvatarProps, previous: MixamoAvatarProps | null): number {
+  const swing = ATTACK_ANIMATION_MS / 1000;
+  if (props.attackStyle === "magic_unarmed") {
+    return (OWNER_MAGIC_ATTACK_COOLDOWN_MS / 1000) * 0.85;
+  }
+  const weaponId = props.item && isItemId(props.item)
+    ? props.item
+    : previous?.item && isItemId(previous.item)
+      ? previous.item
+      : null;
+  const equipped = weaponId ? getItemDefinition(weaponId) : null;
+  return equipped?.kind === "WEAPON"
+    ? Math.max(0.32, (equipped.cooldownMs / 1000) * 0.85)
+    : swing * 1.5;
+}
+
+/** Rig estándar para los 7 estudiantes GLB y 6 NPCs nombrados, con soporte para animaciones FBX extra. */
+function GlbRig({
   props,
   headTarget,
 }: {
-  props: MixamoAvatarProps;
+  props: MixamoAvatarProps & { readonly model: NpcModel };
   headTarget: MutableRefObject<Object3D | null>;
 }) {
   const gltf = useGLTF(characterModelUrl(props.model));
   const library = useGLTF(NPC_ANIMATIONS_URL);
+  const extraRev = useSyncExternalStore(subscribeExtraFbxAnims, getExtraFbxRevision);
 
   const instance = useMemo(() => {
     const root = clone(gltf.scene);
@@ -345,6 +537,7 @@ function Rig({
     const handWorldScale = hand ? Math.max(0.0001, hand.getWorldScale(new Vector3()).x) : 0.01;
     const spineWorldScale = spine2 ? Math.max(0.0001, spine2.getWorldScale(new Vector3()).x) : 0.01;
     const mixer = new AnimationMixer(root);
+    const targetMeta = getCachedSkeletonMeta(root);
 
     return {
       root,
@@ -356,6 +549,8 @@ function Rig({
       head,
       spine2,
       mixer,
+      targetMeta,
+      retargetedExtras: new Map<ExtraFbxAnimKey, AnimationClip>(),
       gripScale: 0.82 / handWorldScale,
       gripOffsetY: 0.07 / handWorldScale,
       packScale: 0.88 / spineWorldScale,
@@ -370,6 +565,18 @@ function Rig({
     };
   }, [gltf]);
 
+  // Retargeting perezoso de animaciones FBX generales cuando estén presentes en `/models/animations/`.
+  useEffect(() => {
+    const generalKeys: readonly ExtraFbxAnimKey[] = ["Hit_Reaction", "Dying", "Jump", "Walk_Backward", "Picking_Up", "Victory"];
+    for (const key of generalKeys) {
+      if (instance.retargetedExtras.has(key)) continue;
+      const loaded = getLoadedExtraFbxAnim(key);
+      if (loaded) {
+        instance.retargetedExtras.set(key, retargetClipToRig(loaded.clip, loaded.sourceMeta, instance.targetMeta, key));
+      }
+    }
+  }, [instance, extraRev]);
+
   useEffect(() => {
     headTarget.current = instance.head;
     if (props.headRef) props.headRef.current = instance.head;
@@ -378,12 +585,13 @@ function Rig({
       if (props.headRef) props.headRef.current = null;
       instance.mixer.stopAllAction().uncacheRoot(instance.root);
       instance.skeletons.forEach((skeleton) => skeleton.dispose());
+      instance.retargetedExtras.clear();
       instance.current = null;
       instance.previous = null;
     };
   }, [headTarget, instance, props.headRef]);
 
-  // Aplica tintes de ropa SOLO a prendas de modelos jugables (nunca a los 6 NPCs nombrados ni a piel/cara/ojos/cabello).
+  // Tintes de ropa (solo prendas de modelos jugables, nunca los 6 NPCs nombrados ni rostro/piel/cabello).
   useEffect(() => {
     const ownedMaterials: Material[] = [];
     const ownedGeometries: BufferGeometry[] = [];
@@ -410,15 +618,11 @@ function Rig({
 
     for (const orig of instance.meshOriginals) {
       const { mesh } = orig;
-      const meshName = mesh.name || "";
-      const parentName = mesh.parent?.name || "";
-      const lookupName = `${parentName} ${meshName}`;
-
+      const lookupName = `${mesh.parent?.name || ""} ${mesh.name || ""}`;
       if (EXCLUDED_MESH_RE.test(lookupName)) continue;
 
       if (isMergedRig && mesh instanceof SkinnedMesh && !Array.isArray(orig.material)) {
-        const matName = orig.material.name || "";
-        if (EXCLUDED_MATERIAL_RE.test(matName)) continue;
+        if (EXCLUDED_MATERIAL_RE.test(orig.material.name || "")) continue;
         if (isHeadOnlySkinnedMesh(mesh)) continue;
         const tinted = tintSingleMeshByBones(mesh, orig.material, orig.geometry, top, bottom);
         if (tinted) {
@@ -452,19 +656,45 @@ function Rig({
     return restore;
   }, [instance, props.model, props.outfitId, props.clothingColor, props.disableClothingTint]);
 
+  function resolveClip(name: string): { clip: AnimationClip | undefined; reverse?: boolean } {
+    if (name === "Walk_Backward") {
+      const fbx = instance.retargetedExtras.get("Walk_Backward");
+      if (fbx) return { clip: fbx };
+      return { clip: library.animations.find((c) => c.name === "Walking"), reverse: true };
+    }
+    if (name === "Victory") {
+      const fbx = instance.retargetedExtras.get("Victory");
+      if (fbx) return { clip: fbx };
+      return { clip: library.animations.find((c) => c.name === "Idle") };
+    }
+    if (name === "Picking_Up") {
+      const fbx = instance.retargetedExtras.get("Picking_Up");
+      if (fbx) return { clip: fbx };
+      return { clip: library.animations.find((c) => c.name === "Pick_Up") };
+    }
+    if (name === "Hit_Reaction" || name === "Dying" || name === "Jump") {
+      const fbx = instance.retargetedExtras.get(name);
+      if (fbx) return { clip: fbx };
+    }
+    return { clip: library.animations.find((c) => c.name === name) };
+  }
+
   function play(name: string, duration?: number) {
-    const clip = library.animations.find((c) => c.name === name);
+    const { clip, reverse } = resolveClip(name);
     if (!clip) return;
     const action = instance.mixer.clipAction(clip);
     const once = duration !== undefined || name === "Dying";
-    if (instance.current === action && !once && action.isRunning()) return;
+    const targetScale = reverse ? -1 : 1;
+    if (instance.current === action && !once && action.isRunning() && Math.sign(action.getEffectiveTimeScale()) === targetScale) return;
     const blend = instance.current && instance.current !== action;
     if (blend) instance.current?.fadeOut(0.1);
-    // Detiene cualquier fadeOut previo pendiente para evitar que Running quede con peso 0 tras alternar rápido.
-    action.stopFading().reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+    action.stopFading().reset().setEffectiveTimeScale(targetScale).setEffectiveWeight(1);
     action.setLoop(once ? LoopOnce : LoopRepeat, once ? 1 : Infinity);
     action.clampWhenFinished = once;
-    action.setDuration(duration ?? clip.duration);
+    if (duration !== undefined) {
+      action.setDuration(duration);
+      if (reverse) action.setEffectiveTimeScale(-Math.abs(action.getEffectiveTimeScale()));
+    }
     if (blend) action.fadeIn(0.1);
     instance.current = action.play();
   }
@@ -474,7 +704,6 @@ function Rig({
   useFrame(({ camera }, dt) => {
     const { root, mixer, hips, head, headAccessories, previous, current } = instance;
 
-    // Primera persona: oculta solo la cabeza y accesorios craneales del jugador local para no bloquear la cámara.
     const shouldHideHead = Boolean(props.firstPerson || props.firstPersonRef?.current);
     if (shouldHideHead !== instance.headHidden) {
       instance.headHidden = shouldHideHead;
@@ -495,22 +724,13 @@ function Rig({
     const attack = attacking && (previous?.state !== "attack" || previous.attackAt !== props.attackAt);
     const swing = ATTACK_ANIMATION_MS / 1000;
     const tookHit =
-      effectiveState === "hit" && previous?.state !== "hit" ||
+      (effectiveState === "hit" && previous?.state !== "hit") ||
       (previous?.hp !== undefined && props.hp !== undefined && props.hp < previous.hp);
 
     if (isDead) {
-      if (!current) play("Dying");
+      if (!current || current.getClip().name !== "Dying") play("Dying");
     } else if (attack) {
       instance.alternate = !instance.alternate;
-      const weaponId = props.item && isItemId(props.item)
-        ? props.item
-        : previous?.item && isItemId(previous.item)
-          ? previous.item
-          : null;
-      const equipped = weaponId ? getItemDefinition(weaponId) : null;
-      const swingDur = equipped?.kind === "WEAPON"
-        ? Math.max(0.32, (equipped.cooldownMs / 1000) * 0.85)
-        : swing * 1.5;
       play(
         !props.grounded
           ? "Jump_Attack"
@@ -519,25 +739,29 @@ function Rig({
             : instance.alternate
               ? "Melee_Attack"
               : "Melee_Attack_2",
-        swingDur,
+        computeSwingDuration(props, previous),
       );
     } else if (tookHit) {
-      play("Hit_Reaction", swing);
+      play("Hit_Reaction", swing * 1.2);
     } else if (effectiveState === "heal" && previous?.state !== "heal") {
-      play("Pick_Up", MEDKIT_USE_MS / 1000);
-    } else if (previous && !previous.item && props.item && effectiveState !== "seated") {
-      play("Pick_Up", swing * 2);
+      play("Picking_Up", MEDKIT_USE_MS / 1000);
+    } else if ((effectiveState === "pickup" && previous?.state !== "pickup") || (previous && !previous.item && props.item && effectiveState !== "seated")) {
+      play("Picking_Up", swing * 2);
     } else if (!current?.clampWhenFinished || current.paused || (previous?.state === "heal" && effectiveState !== "heal")) {
       play(
         effectiveState === "seated"
           ? "Sitting_Idle"
-          : effectiveState === "jump" || props.grounded === false
-            ? "Jump"
-            : effectiveState === "run"
-              ? "Running"
-              : effectiveState === "walk"
-                ? "Walking"
-                : "Idle",
+          : effectiveState === "victory"
+            ? "Victory"
+            : effectiveState === "jump" || props.grounded === false
+              ? "Jump"
+              : effectiveState === "run"
+                ? "Running"
+                : effectiveState === "walk_back"
+                  ? "Walk_Backward"
+                  : effectiveState === "walk"
+                    ? "Walking"
+                    : "Idle",
       );
     }
 
@@ -545,8 +769,6 @@ function Rig({
     mixer.update(instance.elapsed);
     instance.elapsed = 0;
 
-    // El Rig de estos GLB gira +90° sobre X: XY local = XZ del campus.
-    // La trayectoria es autoritativa de Colyseus; conservar cabeceo/caída, no el avance del clip.
     if (hips) {
       hips.position.x = 0;
       hips.position.y = 0;
@@ -585,6 +807,382 @@ function Rig({
   );
 }
 
+/** Rig exclusivo para `/models/Andy_Von_Doom.fbx` con skins, corrección de muñecas, humo mágico y telequinesis. */
+function OwnerFbxRig({
+  props,
+  headTarget,
+}: {
+  props: MixamoAvatarProps;
+  headTarget: MutableRefObject<Object3D | null>;
+}) {
+  const library = useGLTF(NPC_ANIMATIONS_URL);
+  const extraRev = useSyncExternalStore(subscribeExtraFbxAnims, getExtraFbxRevision);
+  const [template, setTemplate] = useState<OwnerFbxTemplate | null>(() => getCachedOwnerFbxTemplate());
+
+  useEffect(() => {
+    let active = true;
+    scanExtraFbxAnimations();
+    if (!template) {
+      void loadOwnerFbxTemplate().then((loaded) => {
+        if (active) setTemplate(loaded);
+      }).catch(() => { /* fallback silencioso */ });
+    }
+    return () => { active = false; };
+  }, [template]);
+
+  const instance = useMemo(() => {
+    if (!template) return null;
+    const root = clone(template.scene);
+    root.updateMatrixWorld(true);
+
+    const skeletons = new Set<Skeleton>();
+    const meshOriginals: MeshOriginal[] = [];
+    root.traverse((node) => {
+      if (node instanceof SkinnedMesh) {
+        skeletons.add(node.skeleton);
+        node.castShadow = true;
+        node.receiveShadow = true;
+      }
+      if (node instanceof Mesh) {
+        meshOriginals.push({
+          mesh: node,
+          material: node.material,
+          geometry: node.geometry,
+        });
+      }
+    });
+
+    const leftForeArm = findBone(root, ["mixamorigLeftForeArm", "LeftForeArm"], /leftforearm$/i);
+    const leftHand = findBone(root, ["mixamorigLeftHand", "LeftHand"], /lefthand$/i);
+    const rightForeArm = findBone(root, ["mixamorigRightForeArm", "RightForeArm"], /rightforearm$/i);
+    const rightHand = findBone(root, ["mixamorigRightHand", "RightHand"], /righthand$/i);
+    const hips = findBone(root, ["mixamorigHips", "Hips"], /hips$/i);
+    const head = findBone(root, ["mixamorigHead", "Head"], /(?:^|:)head$/i);
+    const spine2 = findBone(root, ["mixamorigSpine2", "Spine2", "mixamorigSpine1", "Spine1"], /spine2$/i);
+
+    const targetMeta = getCachedSkeletonMeta(root);
+    const glbMeta = getCachedSkeletonMeta(library.scene);
+    const clips = new Map<string, AnimationClip>();
+    for (const raw of library.animations) {
+      clips.set(raw.name, retargetClipToRig(raw, glbMeta, targetMeta, raw.name));
+    }
+
+    const handWorldScale = template.scale;
+    const spineWorldScale = template.scale;
+    const mixer = new AnimationMixer(root);
+
+    return {
+      root,
+      scale: template.scale,
+      offset: template.offset.clone(),
+      skeletons,
+      meshOriginals,
+      leftForeArm,
+      leftHand,
+      rightForeArm,
+      rightHand,
+      hips,
+      head,
+      spine2,
+      targetMeta,
+      clips,
+      extraClips: new Map<ExtraFbxAnimKey, AnimationClip>(),
+      mixer,
+      handWorldScale,
+      gripScale: 0.82 / Math.max(0.0005, handWorldScale),
+      gripOffsetY: 0.06 / Math.max(0.0005, handWorldScale),
+      packScale: 0.88 / Math.max(0.0005, spineWorldScale),
+      packOffsetY: 0.04 / Math.max(0.0005, spineWorldScale),
+      packOffsetZ: -0.22 / Math.max(0.0005, spineWorldScale),
+      hipRestX: hips ? hips.position.x : 0,
+      hipRestY: hips ? hips.position.y : 0,
+      hipRestZ: hips ? hips.position.z : 0,
+      current: null as AnimationAction | null,
+      previous: null as MixamoAvatarProps | null,
+      alternate: false,
+      elapsed: 0,
+      headHidden: false,
+    };
+  }, [template, library]);
+
+  // Integra animaciones `.fbx` de `/models/animations/` (exclusivas + generales) con retargeting exacto.
+  useEffect(() => {
+    if (!instance) return;
+    const allKeys: readonly ExtraFbxAnimKey[] = [
+      "Magic_Attack",
+      "Cast_Spell",
+      "Hit_Reaction",
+      "Dying",
+      "Jump",
+      "Walk_Backward",
+      "Picking_Up",
+      "Victory",
+    ];
+    for (const key of allKeys) {
+      if (instance.extraClips.has(key)) continue;
+      const loaded = getLoadedExtraFbxAnim(key);
+      if (loaded) {
+        instance.extraClips.set(key, retargetClipToRig(loaded.clip, loaded.sourceMeta, instance.targetMeta, key));
+      }
+    }
+  }, [instance, extraRev]);
+
+  useEffect(() => {
+    if (!instance) return;
+    headTarget.current = instance.head;
+    if (props.headRef) props.headRef.current = instance.head;
+    return () => {
+      headTarget.current = null;
+      if (props.headRef) props.headRef.current = null;
+      instance.mixer.stopAllAction().uncacheRoot(instance.root);
+      instance.skeletons.forEach((skeleton) => skeleton.dispose());
+      instance.clips.clear();
+      instance.extraClips.clear();
+      instance.current = null;
+      instance.previous = null;
+    };
+  }, [headTarget, instance, props.headRef]);
+
+  // Skins exclusivas: owner_urban (original sin cambios), owner_emerald, owner_shadow.
+  useEffect(() => {
+    if (!instance) return;
+    const ownedMaterials: Material[] = [];
+    const ownedGeometries: BufferGeometry[] = [];
+
+    const restore = () => {
+      for (const orig of instance.meshOriginals) {
+        orig.mesh.material = orig.material;
+        orig.mesh.geometry = orig.geometry;
+      }
+      for (const mat of ownedMaterials) mat.dispose();
+      for (const geo of ownedGeometries) geo.dispose();
+    };
+
+    const skin = props.outfitId;
+    if (skin !== "owner_emerald" && skin !== "owner_shadow") {
+      return restore; // owner_urban: texturas originales del FBX sin alteración.
+    }
+
+    for (const orig of instance.meshOriginals) {
+      if (!(orig.mesh instanceof SkinnedMesh) || Array.isArray(orig.material)) continue;
+      const built = buildOwnerSkinOverride(orig.mesh, orig.material, orig.geometry, skin);
+      if (built) {
+        ownedGeometries.push(built.geometry);
+        ownedMaterials.push(built.material);
+        orig.mesh.geometry = built.geometry;
+        orig.mesh.material = built.material;
+      }
+    }
+
+    return restore;
+  }, [instance, props.outfitId]);
+
+  const point = useMemo(() => new Vector3(), []);
+
+  useFrame(({ camera }, dt) => {
+    if (!instance) return;
+    const {
+      root,
+      mixer,
+      hips,
+      head,
+      leftForeArm,
+      leftHand,
+      rightForeArm,
+      rightHand,
+      previous,
+      current,
+    } = instance;
+
+    const shouldHideHead = Boolean(props.firstPerson || props.firstPersonRef?.current);
+    if (shouldHideHead !== instance.headHidden) {
+      instance.headHidden = shouldHideHead;
+      if (head) head.scale.setScalar(shouldHideHead ? 0.0001 : 1);
+    }
+
+    const effectiveState = props.stateRef?.current ?? props.state;
+    const isDead = effectiveState === "dead" || effectiveState === "death";
+    if (isDead && current?.paused) return;
+
+    instance.elapsed += dt;
+    const throttleAllowed = !props.isLocal && !props.disableThrottle;
+    const far = throttleAllowed && root.getWorldPosition(point).distanceToSquared(camera.position) > 20 ** 2;
+    if (previous === props && !props.stateRef && far && instance.elapsed < 1 / 12) return;
+
+    const resolveClip = (name: string): { clip: AnimationClip | undefined; reverse?: boolean } => {
+      if (name === "Magic_Attack") {
+        return { clip: instance.extraClips.get("Magic_Attack") ?? instance.clips.get("Melee_Attack") };
+      }
+      if (name === "Cast_Spell") {
+        return { clip: instance.extraClips.get("Cast_Spell") ?? instance.clips.get("Throw") ?? instance.clips.get("Melee_Attack_2") };
+      }
+      if (name === "Walk_Backward") {
+        const fbx = instance.extraClips.get("Walk_Backward");
+        if (fbx) return { clip: fbx };
+        return { clip: instance.clips.get("Walking"), reverse: true };
+      }
+      if (name === "Victory") {
+        return { clip: instance.extraClips.get("Victory") ?? instance.clips.get("Idle") };
+      }
+      if (name === "Picking_Up") {
+        return { clip: instance.extraClips.get("Picking_Up") ?? instance.clips.get("Pick_Up") };
+      }
+      if (name === "Hit_Reaction" || name === "Dying" || name === "Jump") {
+        return { clip: instance.extraClips.get(name) ?? instance.clips.get(name) };
+      }
+      return { clip: instance.clips.get(name) };
+    };
+
+    const play = (name: string, duration?: number) => {
+      const { clip, reverse } = resolveClip(name);
+      if (!clip) return;
+      const action = mixer.clipAction(clip);
+      const once = duration !== undefined || name === "Dying";
+      const targetScale = reverse ? -1 : 1;
+      if (instance.current === action && !once && action.isRunning() && Math.sign(action.getEffectiveTimeScale()) === targetScale) return;
+      const blend = instance.current && instance.current !== action;
+      if (blend) instance.current?.fadeOut(0.1);
+      action.stopFading().reset().setEffectiveTimeScale(targetScale).setEffectiveWeight(1);
+      action.setLoop(once ? LoopOnce : LoopRepeat, once ? 1 : Infinity);
+      action.clampWhenFinished = once;
+      if (duration !== undefined) {
+        action.setDuration(duration);
+        if (reverse) action.setEffectiveTimeScale(-Math.abs(action.getEffectiveTimeScale()));
+      }
+      if (blend) action.fadeIn(0.1);
+      instance.current = action.play();
+    };
+
+    const attacking = effectiveState === "attack";
+    const attack = attacking && (previous?.state !== "attack" || previous.attackAt !== props.attackAt);
+    const swing = ATTACK_ANIMATION_MS / 1000;
+    const tookHit =
+      (effectiveState === "hit" && previous?.state !== "hit") ||
+      (previous?.hp !== undefined && props.hp !== undefined && props.hp < previous.hp);
+
+    if (isDead) {
+      if (!current || current.getClip().name !== "Dying") play("Dying");
+    } else if (attack) {
+      instance.alternate = !instance.alternate;
+      const clipName =
+        props.attackStyle === "magic_unarmed"
+          ? "Magic_Attack"
+          : props.attackStyle === "telekinesis"
+            ? "Cast_Spell"
+            : !props.grounded
+              ? "Jump_Attack"
+              : previous?.item && !props.item
+                ? "Throw"
+                : instance.alternate
+                  ? "Melee_Attack"
+                  : "Melee_Attack_2";
+      play(clipName, computeSwingDuration(props, previous));
+    } else if (tookHit) {
+      play("Hit_Reaction", swing * 1.2);
+    } else if (effectiveState === "heal" && previous?.state !== "heal") {
+      play("Picking_Up", MEDKIT_USE_MS / 1000);
+    } else if ((effectiveState === "pickup" && previous?.state !== "pickup") || (previous && !previous.item && props.item && effectiveState !== "seated")) {
+      play("Picking_Up", swing * 2);
+    } else if (!current?.clampWhenFinished || current.paused || (previous?.state === "heal" && effectiveState !== "heal")) {
+      play(
+        effectiveState === "seated"
+          ? "Sitting_Idle"
+          : effectiveState === "victory"
+            ? "Victory"
+            : effectiveState === "jump" || props.grounded === false
+              ? "Jump"
+              : effectiveState === "run"
+                ? "Running"
+                : effectiveState === "walk_back"
+                  ? "Walk_Backward"
+                  : effectiveState === "walk"
+                    ? "Walking"
+                    : "Idle",
+      );
+    }
+
+    instance.previous = props;
+    mixer.update(instance.elapsed);
+    instance.elapsed = 0;
+
+    // Bloquea el desplazamiento horizontal de raíz manteniendo la altura vertical (sentado/caída).
+    if (hips) {
+      hips.position.x = instance.hipRestX;
+      hips.position.z = instance.hipRestZ;
+      if (props.grounded === false) hips.position.y = instance.hipRestY;
+    }
+
+    // Corrección fija post-mixer de muñecas/antebrazos (~80° hacia adentro sobre eje Y local).
+    if (leftForeArm) leftForeArm.quaternion.multiply(OWNER_LEFT_FOREARM_CORRECTION);
+    if (leftHand) leftHand.quaternion.multiply(OWNER_LEFT_HAND_CORRECTION);
+    if (rightForeArm) rightForeArm.quaternion.multiply(OWNER_RIGHT_FOREARM_CORRECTION);
+    if (rightHand) rightHand.quaternion.multiply(OWNER_RIGHT_HAND_CORRECTION);
+
+    if (shouldHideHead && head) {
+      head.scale.setScalar(0.0001);
+    }
+  });
+
+  if (!instance) return null;
+
+  const isDead = props.state === "dead" || props.state === "death";
+  const activeItem = isDead ? "" : props.state === "heal" ? "MEDKIT" : (props.item ?? "");
+  const isTelekineticWeapon = Boolean(activeItem && activeItem !== "MEDKIT" && props.state !== "seated");
+  const holdMedkitInHand = activeItem === "MEDKIT";
+
+  return (
+    <>
+      <group rotation-y={Math.PI}>
+        <group
+          position={[instance.offset.x, instance.offset.y, instance.offset.z]}
+          scale={instance.scale}
+        >
+          <primitive object={instance.root} dispose={null} />
+        </group>
+      </group>
+
+      {/* Humo mágico verde esmeralda predominante con contraste oscuro en ambas manos */}
+      <OwnerHandMagicEffects
+        leftHand={instance.leftHand}
+        rightHand={instance.rightHand}
+        handWorldScale={instance.handWorldScale}
+        attackAt={props.attackAt}
+        attackStyle={props.attackStyle}
+        isDead={isDead}
+      />
+
+      {/* Telequinesis de arma: el arma levita frente al propietario en lugar de pegarse a la mano */}
+      {isTelekineticWeapon && (
+        <TelekineticWeapon
+          itemId={activeItem}
+          attackAt={props.attackAt}
+          attackStyle={props.attackStyle}
+        />
+      )}
+
+      {/* Botiquín en mano derecha durante curación */}
+      {holdMedkitInHand && instance.rightHand && createPortal(
+        <group position={[0, instance.gripOffsetY, 0]} rotation={[0, Math.PI / 2, -1.5]} scale={instance.gripScale}>
+          <ItemModel itemId="MEDKIT" />
+        </group>,
+        instance.rightHand,
+      )}
+
+      {/* Mochila equipada en espalda */}
+      {props.hasBackpack && !isDead && instance.spine2 && createPortal(
+        <group
+          position={[0, instance.packOffsetY, instance.packOffsetZ]}
+          rotation={[0, Math.PI, 0]}
+          scale={instance.packScale}
+        >
+          <ItemModel itemId="BACKPACK" />
+        </group>,
+        instance.spine2,
+      )}
+    </>
+  );
+}
+
 class MixamoModelBoundary extends Component<{ children: ReactNode }> {
   override state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -596,12 +1194,17 @@ export const MixamoAvatar = memo(function MixamoAvatar(props: MixamoAvatarProps)
   const isDead = props.state === "dead" || props.state === "death";
   const seated = props.state === "seated";
   const showNameBadge = Boolean(!isDead && props.name && (seated || !props.isLocal));
+  const ownerRig = isOwnerModelId(props.model);
 
   return (
     <group name={props.groupName ?? `AVATAR_${props.model}`}>
       <MixamoModelBoundary>
         <Suspense fallback={null}>
-          <Rig props={props} headTarget={head} />
+          {ownerRig ? (
+            <OwnerFbxRig props={props} headTarget={head} />
+          ) : (
+            <GlbRig props={props as MixamoAvatarProps & { readonly model: NpcModel }} headTarget={head} />
+          )}
         </Suspense>
       </MixamoModelBoundary>
       {showNameBadge && props.name && (
@@ -613,7 +1216,7 @@ export const MixamoAvatar = memo(function MixamoAvatar(props: MixamoAvatarProps)
 
 let preloadedAllModels = false;
 
-/** Precarga animations.glb y los 13 modelos .glb en caché durante el lobby para eliminar el tirón al entrar a Pre-Purga. */
+/** Precarga animations.glb, los 13 modelos .glb y escanea las animaciones .fbx opcionales. */
 export function preloadMixamoAssets(): void {
   if (preloadedAllModels) return;
   preloadedAllModels = true;
@@ -621,6 +1224,7 @@ export function preloadMixamoAssets(): void {
   for (const model of NPC_MODELS) {
     useGLTF.preload(characterModelUrl(model));
   }
+  scanExtraFbxAnimations();
 }
 
 useGLTF.preload(NPC_ANIMATIONS_URL);

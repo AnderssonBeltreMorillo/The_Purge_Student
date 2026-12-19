@@ -1,12 +1,12 @@
 import {
   INITIAL_GAME_PHASE, BASE_HEALTH, XP_PER_LEVEL_BASE, PING_INTERVAL_MS,
   DEFAULT_CHARACTER_APPEARANCE,
-  CLIENT_MESSAGES, SERVER_MESSAGES, type AdminAnnouncementPayload, type AttackIntentPayload, type AnimState,
+  CLIENT_MESSAGES, SERVER_MESSAGES, type AdminAnnouncementPayload, type AttackIntentPayload, type AnimState, type AttackStyle,
   type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload,
   type PongPayload, type SwapHandWithSlotPayload,
   ROOM_NAME,
   isGamePhase,
-  isNpcModel, isPlayableModelId, type NpcModel, type PlayableModelId,
+  isNpcModel, isAvatarModelId, type AvatarModelId, type NpcModel,
   type ClientMessageType,
   type GamePhase,
   type PlayerInputPayload,
@@ -50,13 +50,14 @@ export interface PlayerSnapshot {
   readonly z: number;
   readonly rotY: number;
   readonly animState: AnimState;
+  readonly attackStyle: AttackStyle;
   readonly lastProcessedSeq: number;
   readonly grounded: boolean;
   readonly velocityY: number;
   readonly zoneId: string;
   readonly inInfirmary: boolean;
-  // Fase 2 / Mixamo
-  readonly modelId: PlayableModelId;
+  // Fase 2 / Mixamo + Exclusivo
+  readonly modelId: AvatarModelId;
   readonly outfitId: string;
   readonly clothingColor: string;
   readonly bodyType: string;
@@ -107,7 +108,7 @@ export interface CorpseSnapshot {
   readonly y: number;
   readonly z: number;
   readonly rotY: number;
-  readonly modelId: PlayableModelId;
+  readonly modelId: AvatarModelId;
   readonly outfitId: string;
   readonly clothingColor: string;
   readonly bodyType: string;
@@ -165,7 +166,7 @@ export interface PurgeRoomHandlers {
 export interface JoinOptions {
   readonly token: string;
   readonly displayName?: string;
-  readonly modelId?: PlayableModelId;
+  readonly modelId?: AvatarModelId;
   readonly outfitId?: string;
   readonly clothingColor?: string;
 }
@@ -185,6 +186,7 @@ interface PlayerStateLike {
   z?: number;
   rotY?: number;
   animState?: AnimState;
+  attackStyle?: AttackStyle;
   lastProcessedSeq?: number;
   grounded?: boolean;
   velocityY?: number;
@@ -293,12 +295,13 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     z: typeof p.z === "number" ? p.z : 0,
     rotY: typeof p.rotY === "number" ? p.rotY : 0,
     animState: p.animState ?? "idle",
+    attackStyle: p.attackStyle === "magic_unarmed" || p.attackStyle === "telekinesis" ? p.attackStyle : "melee",
     lastProcessedSeq: p.lastProcessedSeq ?? 0,
     grounded: p.grounded ?? true,
     velocityY: p.velocityY ?? 0,
     zoneId: typeof p.zoneId === "string" ? p.zoneId : "AUDIO_ZONE_BUS",
     inInfirmary: p.inInfirmary === true,
-    modelId: isPlayableModelId(p.modelId) ? p.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId,
+    modelId: isAvatarModelId(p.modelId) ? p.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId,
     outfitId: typeof p.outfitId === "string" ? p.outfitId : DEFAULT_CHARACTER_APPEARANCE.outfitId,
     clothingColor: typeof p.clothingColor === "string" ? p.clothingColor : DEFAULT_CHARACTER_APPEARANCE.clothingColor,
     bodyType: typeof p.bodyType === "string" ? p.bodyType : DEFAULT_CHARACTER_APPEARANCE.bodyType,
@@ -365,7 +368,7 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
         y: typeof c.y === "number" ? c.y : 0,
         z: typeof c.z === "number" ? c.z : 0,
         rotY: typeof c.rotY === "number" ? c.rotY : 0,
-        modelId: isPlayableModelId(c.modelId) ? c.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId,
+        modelId: isAvatarModelId(c.modelId) ? c.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId,
         outfitId: typeof c.outfitId === "string" ? c.outfitId : DEFAULT_CHARACTER_APPEARANCE.outfitId,
         clothingColor: typeof c.clothingColor === "string" ? c.clothingColor : DEFAULT_CHARACTER_APPEARANCE.clothingColor,
         bodyType: typeof c.bodyType === "string" ? c.bodyType : DEFAULT_CHARACTER_APPEARANCE.bodyType,

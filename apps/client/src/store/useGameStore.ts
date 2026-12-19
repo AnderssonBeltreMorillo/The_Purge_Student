@@ -99,6 +99,7 @@ interface GameStore {
   readonly authLoading: boolean;
   readonly profile: UserProfileRecord | null;
   readonly isAdmin: boolean;
+  readonly hasExclusiveSkins: boolean;
   readonly gameEnabled: boolean;
   readonly maintenanceMessage: string;
   readonly announcement: AdminAnnouncementPayload | null;
@@ -210,6 +211,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   authLoading: false,
   profile: null,
   isAdmin: false,
+  hasExclusiveSkins: false,
   gameEnabled: true,
   maintenanceMessage: DEFAULT_MAINTENANCE_MESSAGE,
   announcement: null,
@@ -241,7 +243,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     void get().refreshGameState();
     const token = get().authToken || loadStoredToken();
     if (!token) {
-      set({ authToken: "", profile: null, isAdmin: false, adminPanelOpen: false, authReady: true, authLoading: false });
+      set({ authToken: "", profile: null, isAdmin: false, hasExclusiveSkins: false, adminPanelOpen: false, authReady: true, authLoading: false });
       return;
     }
     set({ authLoading: true });
@@ -257,6 +259,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           authToken: "",
           profile: null,
           isAdmin: false,
+          hasExclusiveSkins: false,
           adminPanelOpen: false,
           authReady: true,
           authLoading: false,
@@ -270,6 +273,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         authToken: token,
         profile: data.profile,
         isAdmin: data.isAdmin === true,
+        hasExclusiveSkins: data.isAdmin === true && data.hasExclusiveSkins === true,
         ...(data.gameState ? {
           gameEnabled: data.gameState.gameEnabled !== false,
           maintenanceMessage: data.gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE,
@@ -282,6 +286,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({
         profile: null,
         isAdmin: false,
+        hasExclusiveSkins: false,
         adminPanelOpen: false,
         authReady: true,
         authLoading: false,
@@ -338,6 +343,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         authToken: data.token,
         profile: data.profile,
         isAdmin: data.isAdmin === true,
+        hasExclusiveSkins: data.isAdmin === true && data.hasExclusiveSkins === true,
         ...(data.gameState ? {
           gameEnabled: data.gameState.gameEnabled !== false,
           maintenanceMessage: data.gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE,
@@ -389,6 +395,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       authToken: "",
       profile: null,
       isAdmin: false,
+      hasExclusiveSkins: false,
       adminPanelOpen: false,
       announcement: null,
       authReady: true,
@@ -473,7 +480,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         const isAuthError = /sesión inválida|expirada|autenticación requerida|iniciar sesión|suspendida|401/i.test(message);
         if (isAuthError) {
           saveStoredToken("");
-          set({ authToken: "", profile: null, isAdmin: false, adminPanelOpen: false, hasJoinedBus: false, error: message, notification: null });
+          set({ authToken: "", profile: null, isAdmin: false, hasExclusiveSkins: false, adminPanelOpen: false, hasJoinedBus: false, error: message, notification: null });
           return;
         }
         if (/mantenimiento|503/i.test(message)) {

@@ -49,6 +49,7 @@ function Avatar({
     item={player.handItemId}
     hasBackpack={player.hasBackpack}
     attackAt={player.lastAttackAt}
+    attackStyle={player.attackStyle}
     outfitId={player.outfitId}
     clothingColor={player.clothingColor}
     firstPersonRef={firstPersonRef}
@@ -265,13 +266,20 @@ export function CharacterController(): React.JSX.Element {
         queue.push(input);
         if (queue.length > 32) queue.shift();
       }
-      // Predicción local inmediata de locomoción (sin esperar el round-trip para mostrar `run`).
-      const serverBusy = me.animState === "attack" || me.animState === "heal" || me.animState === "dead" || me.animState === "seated" || !me.grounded;
+      // Predicción local inmediata de locomoción (incluyendo Walk Backward).
+      const serverBusy =
+        me.animState === "attack" ||
+        me.animState === "heal" ||
+        me.animState === "dead" ||
+        me.animState === "seated" ||
+        me.animState === "victory" ||
+        !me.grounded;
       if (serverBusy) {
         localAnimStateRef.current = null;
       } else {
         const hasMove = Math.hypot(liveMoveX, liveMoveZ) > 0.05;
-        localAnimStateRef.current = hasMove ? (liveSprint ? "run" : "walk") : "idle";
+        const back = !liveSprint && liveMoveZ < -0.15 && Math.abs(liveMoveX) < 0.65;
+        localAnimStateRef.current = hasMove ? (liveSprint ? "run" : back ? "walk_back" : "walk") : "idle";
       }
       // Rebasar siempre sobre la última posición confirmada, sin sumar dos veces un tick.
       let predicted: Parameters<typeof projectMotion>[0] = me;

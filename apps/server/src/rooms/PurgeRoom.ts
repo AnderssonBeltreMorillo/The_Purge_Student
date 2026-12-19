@@ -8,7 +8,9 @@ import {
   type TeamMergeRequestPayload, type ReviveTeammateRequestPayload,
   ROOM_NAME,
   DEFAULT_MAINTENANCE_MESSAGE,
+  OWNER_MAGIC_ATTACK_COOLDOWN_MS,
   computeLevelProgression,
+  hasExclusiveAppearance,
   normalizeEmail,
   sanitizeAppearance,
   sanitizeDisplayName,
@@ -93,6 +95,16 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
   private readonly access = new RoomAccessService();
   private readonly npcAi = new NpcAiService();
+  /** Sesiones verificadas como administradoras (`ADMIN_EMAILS`). Nunca confiar en flags del cliente. */
+  private readonly adminSessionIds = new Set<string>();
+
+  private isOwnerAdmin(sessionId: string): boolean {
+    return this.adminSessionIds.has(sessionId);
+  }
+
+  private hasExclusiveActive(player: PlayerState): boolean {
+    return !player.npcModel && this.isOwnerAdmin(player.sessionId) && hasExclusiveAppearance(player);
+  }
 
   private listen<T>(type: ClientMessageType, handler: (client: Client, payload: T) => void): void {
     this.onMessage(type, (client, payload: T) => {
@@ -145,7 +157,15 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.listen(CLIENT_MESSAGES.UPDATE_CHARACTER_APPEARANCE, (client, payload: unknown) => {
       const player = this.state.players.get(client.sessionId);
       if (!player || this.state.phase !== "LOBBY_BUS") return;
-      const next = sanitizeAppearance((payload ?? null) as Parameters<typeof sanitizeAppearance>[0]);
+      const allowExclusive = this.isOwnerAdmin(client.sessionId);
+      const raw = (payload ?? null) as Partial<CharacterAppearance> | null;
+      if (!allowExclusive && hasExclusiveAppearance(raw)) {
+        client.send(SERVER_MESSAGES.ERROR, {
+          code: "EXCLUSIVE_SKIN_FORBIDDEN",
+          message: "Las skins exclusivas están restringidas al propietario.",
+        });
+      }
+      const next = sanitizeAppearance(raw, { allowExclusive });
       player.modelId = next.modelId;
       player.outfitId = next.outfitId;
       player.clothingColor = next.clothingColor;
@@ -154,7 +174,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       player.skinColor = next.skinColor;
       player.beardId = next.beardId;
       if (player.userId) {
-        void userRepository.updateAppearance(player.userId, next).catch((error: unknown) => {
+        void userRepository.updateAppearance(player.userId, next, { allowExclusive }).catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
           console.warn(`[${ROOM_NAME}] No se pudo persistir apariencia de ${player.userId}: ${message}`);
         });
@@ -285,12 +305,16 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     player.xpIntoCurrentLevel = activeProfile.xpIntoCurrentLevel;
     player.xpForNextLevel = activeProfile.xpForNextLevel;
 
+    const isAdmin = session?.isAdmin === true;
+    if (isAdmin) this.adminSessionIds.add(client.sessionId);
+    else this.adminSessionIds.delete(client.sessionId);
+
     const mergedAppearance = sanitizeAppearance({
       ...activeProfile.appearance,
       ...(options?.modelId !== undefined ? { modelId: options.modelId as CharacterAppearance["modelId"] } : {}),
       ...(options?.outfitId !== undefined ? { outfitId: options.outfitId as CharacterAppearance["outfitId"] } : {}),
       ...(options?.clothingColor !== undefined ? { clothingColor: options.clothingColor as CharacterAppearance["clothingColor"] } : {}),
-    });
+    }, { allowExclusive: isAdmin });
     player.modelId = mergedAppearance.modelId;
     player.outfitId = mergedAppearance.outfitId;
     player.clothingColor = mergedAppearance.clothingColor;
@@ -329,6 +353,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       for (const id of ready) this.resolveMergeProposalById(id);
     }
 
+    this.adminSessionIds.delete(client.sessionId);
     this.latestInputs.delete(client.sessionId);
     this.syncPlayersCount();
 
@@ -666,10 +691,13 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       }
       const attackAnimMs = isItemId(player.handItemId)
         ? Math.min(900, Math.max(ATTACK_ANIMATION_MS, Math.round(getItemDefinition(player.handItemId).cooldownMs * 0.6)))
-        : ATTACK_ANIMATION_MS;
+        : player.attackStyle === "magic_unarmed"
+          ? Math.round(OWNER_MAGIC_ATTACK_COOLDOWN_MS * 0.72)
+          : ATTACK_ANIMATION_MS;
+      const walkingBack = moving && !running && input.moveZ < -0.15 && Math.abs(input.moveX) < 0.65;
       player.animState = player.healingUntil ? "heal"
         : now - player.lastAttackAt < attackAnimMs ? "attack"
-        : moving ? (running ? "run" : "walk") : "idle";
+        : moving ? (running ? "run" : walkingBack ? "walk_back" : "walk") : "idle";
     }
   }
 
@@ -856,10 +884,12 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     }
     const explicit = payload?.targetSessionId;
     if (explicit !== undefined && (typeof explicit !== "string" || !explicit)) return;
-    const target = resolveAttackTarget(attacker, this.state.players.values(), explicit, throwStone);
+    const allowUnarmedMagic = this.hasExclusiveActive(attacker);
+    const attackerForResolve = Object.assign(this.toCombatPlayer(attacker), { allowUnarmedMagic });
+    const target = resolveAttackTarget(attackerForResolve, this.state.players.values(), explicit, throwStone);
     if (explicit && !target) return this.feedback(client, "miss", 0, "Objetivo no disponible.");
 
-    const attackerPlain = this.toCombatPlayer(attacker);
+    const attackerPlain = attackerForResolve;
     const targetPlain = target ? this.toCombatPlayer(target) : null;
     const result = performAttack({
       phase: this.state.phase, attacker: attackerPlain, target: targetPlain, now: Date.now(), throwStone,
@@ -868,6 +898,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     if (!result.ok) return this.feedback(client, "miss", 0, result.reason ?? "Sin impacto.");
 
     this.applyCombatPlayer(attacker, attackerPlain);
+    attacker.attackStyle = result.attackStyle ?? "melee";
     attacker.animState = "attack";
     const d = result.thrownWorldItem;
     if (d) {
@@ -1028,6 +1059,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       npcModel: (player.npcModel || "") as NpcModel | "",
       npcBonusXp: player.npcBonusXp,
       leaderLevel: this.getLeaderLevel(player),
+      allowUnarmedMagic: this.hasExclusiveActive(player),
     };
   }
 
@@ -1333,6 +1365,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     // XP + persistencia (solo humanos)
     for (const p of this.humanPlayers()) {
       const isWinner = (winner.winnerType === "TEAM" && p.teamId !== "" && p.teamId === winner.winnerId) || (winner.winnerType === "SOLO" && p.sessionId === winner.winnerId);
+      if (isWinner && p.isAlive) p.animState = "victory";
       p.xpGained = calculateMatchXp({ kills: p.kills, uniqueToolsUsed: Array.from(p.uniqueToolsUsed), teamsFormedCount: p.teamsFormedCount, revivesDone: p.revivesDone, npcBonusXp: p.npcBonusXp }, isWinner);
       const progression = computeLevelProgression(p.totalXp + p.xpGained);
       p.level = progression.level;
@@ -1493,6 +1526,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         teamsFormedCount: p.teamsFormedCount,
         uniqueToolsUsed: p.uniqueToolsUsed,
         won: p.won,
+        allowExclusive: this.isOwnerAdmin(p.sessionId),
         appearance: sanitizeAppearance({
           modelId: src?.modelId as CharacterAppearance["modelId"] | undefined,
           outfitId: src?.outfitId as CharacterAppearance["outfitId"] | undefined,
@@ -1501,7 +1535,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
           hairstyleId: src?.hairstyleId as CharacterAppearance["hairstyleId"] | undefined,
           skinColor: src?.skinColor as CharacterAppearance["skinColor"] | undefined,
           beardId: src?.beardId as CharacterAppearance["beardId"] | undefined,
-        }),
+        }, { allowExclusive: this.isOwnerAdmin(p.sessionId) }),
       });
     }
   }

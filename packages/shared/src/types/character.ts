@@ -1,5 +1,5 @@
 /**
- * Catálogo cerrado de personalización de personaje (Mixamo GLB + ropa sincronizada).
+ * Catálogo cerrado de personalización de personaje (Mixamo GLB + exclusivo FBX + ropa sincronizada).
  * Fuente de verdad compartida para cliente y servidor.
  */
 
@@ -15,6 +15,40 @@ export const PLAYABLE_CHARACTER_MODELS = [
 
 export type PlayableModelId = (typeof PLAYABLE_CHARACTER_MODELS)[number]["id"];
 
+/** Personaje exclusivo del propietario (nunca elegible al azar ni por defecto). */
+export const OWNER_MODEL_ID = "andy_von_doom" as const;
+export const OWNER_MODEL_URL = "/models/Andy_Von_Doom.fbx";
+
+export const EXCLUSIVE_OWNER_SKINS = [
+  {
+    id: "owner_urban",
+    label: "Urbano",
+    description: "Texturas originales del modelo exclusivo",
+    exclusive: true,
+    previewPrimary: "#1f2937",
+    previewSecondary: "#10b981",
+  },
+  {
+    id: "owner_emerald",
+    label: "Esmeralda",
+    description: "Ropa verde esmeralda oscuro y máscara plateada metálica",
+    exclusive: true,
+    previewPrimary: "#047857",
+    previewSecondary: "#cbd5e1",
+  },
+  {
+    id: "owner_shadow",
+    label: "Sombra",
+    description: "Ropa negro mate con brillo verde sutil en la máscara",
+    exclusive: true,
+    previewPrimary: "#0f172a",
+    previewSecondary: "#00ff66",
+  },
+] as const;
+
+export type ExclusiveSkinId = (typeof EXCLUSIVE_OWNER_SKINS)[number]["id"];
+export type AvatarModelId = PlayableModelId | typeof OWNER_MODEL_ID;
+
 export const OUTFIT_OPTIONS = [
   { id: "itla_uniform", label: "Uniforme ITLA", primary: "#2563eb", secondary: "#1e293b" },
   { id: "casual_hoodie", label: "Casual Urbano", primary: "#64748b", secondary: "#1e293b" },
@@ -24,6 +58,7 @@ export const OUTFIT_OPTIONS = [
 ] as const;
 
 export type OutfitId = (typeof OUTFIT_OPTIONS)[number]["id"];
+export type AnyOutfitId = OutfitId | ExclusiveSkinId;
 
 export const CLOTHING_COLORS = [
   { id: "", label: "Color del estilo" },
@@ -78,8 +113,8 @@ export const BEARD_OPTIONS = [
 export type BeardId = (typeof BEARD_OPTIONS)[number]["id"];
 
 export interface CharacterAppearance {
-  readonly modelId: PlayableModelId;
-  readonly outfitId: OutfitId;
+  readonly modelId: AvatarModelId;
+  readonly outfitId: AnyOutfitId;
   readonly clothingColor: ClothingColor;
   readonly bodyType: BodyType;
   readonly hairstyleId: HairstyleId;
@@ -100,8 +135,20 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
 export function isPlayableModelId(v: unknown): v is PlayableModelId {
   return typeof v === "string" && PLAYABLE_CHARACTER_MODELS.some((m) => m.id === v);
 }
+export function isOwnerModelId(v: unknown): v is typeof OWNER_MODEL_ID {
+  return v === OWNER_MODEL_ID;
+}
+export function isAvatarModelId(v: unknown): v is AvatarModelId {
+  return isPlayableModelId(v) || isOwnerModelId(v);
+}
+export function isExclusiveSkinId(v: unknown): v is ExclusiveSkinId {
+  return typeof v === "string" && EXCLUSIVE_OWNER_SKINS.some((s) => s.id === v);
+}
 export function isOutfitId(v: unknown): v is OutfitId {
   return typeof v === "string" && OUTFIT_OPTIONS.some((o) => o.id === v);
+}
+export function isAnyOutfitId(v: unknown): v is AnyOutfitId {
+  return isOutfitId(v) || isExclusiveSkinId(v);
 }
 export function isClothingColor(v: unknown): v is ClothingColor {
   return typeof v === "string" && CLOTHING_COLORS.some((c) => c.id === v);
@@ -119,11 +166,22 @@ export function isBeardId(v: unknown): v is BeardId {
   return typeof v === "string" && BEARD_OPTIONS.some((o) => o.id === v);
 }
 
+/** True si la apariencia solicita o usa el modelo o alguna skin exclusiva del propietario. */
+export function hasExclusiveAppearance(
+  input: { readonly modelId?: unknown; readonly outfitId?: unknown } | null | undefined,
+): boolean {
+  return isOwnerModelId(input?.modelId) || isExclusiveSkinId(input?.outfitId);
+}
+
 /** Resuelve los colores de prenda superior (camisa/chaqueta) e inferior (pantalón) a partir de outfitId y clothingColor. */
 export function resolveClothingPalette(
   outfitId: string | undefined,
   clothingColor: string | undefined,
 ): { readonly top: string | null; readonly bottom: string | null } {
+  if (isExclusiveSkinId(outfitId)) {
+    const skin = EXCLUSIVE_OWNER_SKINS.find((s) => s.id === outfitId) ?? EXCLUSIVE_OWNER_SKINS[0];
+    return { top: skin.previewPrimary, bottom: skin.previewSecondary };
+  }
   const outfit = OUTFIT_OPTIONS.find((o) => o.id === outfitId) ?? OUTFIT_OPTIONS[0];
   const customTop = isClothingColor(clothingColor) && clothingColor !== "" ? clothingColor : null;
   const top = customTop ?? (outfit.primary || null);
@@ -131,10 +189,32 @@ export function resolveClothingPalette(
   return { top, bottom };
 }
 
-export function sanitizeAppearance(input: Partial<CharacterAppearance> | null | undefined): CharacterAppearance {
+export interface SanitizeAppearanceOptions {
+  /** Solo true para cuentas verificadas en `ADMIN_EMAILS`. Por defecto false (fail-closed). */
+  readonly allowExclusive?: boolean;
+}
+
+export function sanitizeAppearance(
+  input: Partial<CharacterAppearance> | null | undefined,
+  options: SanitizeAppearanceOptions = {},
+): CharacterAppearance {
+  const allowExclusive = options.allowExclusive === true;
+  const wantsExclusive = hasExclusiveAppearance(input);
+
+  let modelId: AvatarModelId = DEFAULT_CHARACTER_APPEARANCE.modelId;
+  let outfitId: AnyOutfitId = DEFAULT_CHARACTER_APPEARANCE.outfitId;
+
+  if (allowExclusive && wantsExclusive) {
+    modelId = OWNER_MODEL_ID;
+    outfitId = isExclusiveSkinId(input?.outfitId) ? input.outfitId : "owner_urban";
+  } else {
+    modelId = isPlayableModelId(input?.modelId) ? input.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId;
+    outfitId = isOutfitId(input?.outfitId) ? input.outfitId : DEFAULT_CHARACTER_APPEARANCE.outfitId;
+  }
+
   return {
-    modelId: isPlayableModelId(input?.modelId) ? input.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId,
-    outfitId: isOutfitId(input?.outfitId) ? input.outfitId : DEFAULT_CHARACTER_APPEARANCE.outfitId,
+    modelId,
+    outfitId,
     clothingColor: isClothingColor(input?.clothingColor) ? input.clothingColor : DEFAULT_CHARACTER_APPEARANCE.clothingColor,
     bodyType: isBodyType(input?.bodyType) ? input.bodyType : DEFAULT_CHARACTER_APPEARANCE.bodyType,
     hairstyleId: isHairstyleId(input?.hairstyleId) ? input.hairstyleId : DEFAULT_CHARACTER_APPEARANCE.hairstyleId,

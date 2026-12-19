@@ -114,7 +114,12 @@ export function createHttpApp(deps: HttpAppDeps = {}): Express {
         return;
       }
       const gameState = await admin.getGameState();
-      res.json({ profile: session.profile, isAdmin: session.isAdmin, gameState });
+      res.json({
+        profile: session.profile,
+        isAdmin: session.isAdmin,
+        hasExclusiveSkins: session.isAdmin,
+        gameState,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       res.status(500).json({ error: message });

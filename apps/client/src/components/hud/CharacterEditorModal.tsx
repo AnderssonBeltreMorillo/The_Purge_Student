@@ -1,14 +1,21 @@
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import {
   CLOTHING_COLORS,
   DEFAULT_CHARACTER_APPEARANCE,
+  EXCLUSIVE_OWNER_SKINS,
   OUTFIT_OPTIONS,
+  OWNER_MODEL_ID,
   PLAYABLE_CHARACTER_MODELS,
+  isExclusiveSkinId,
+  isOwnerModelId,
   resolveClothingPalette,
   type CharacterAppearance,
+  type ExclusiveSkinId,
 } from "@purge/shared";
 import { purgeRoomClient } from "../../network/ColyseusClient";
+import { useGameStore } from "../../store/useGameStore";
+import { preloadOwnerFbxAssets } from "../../utils/fbxAnimations";
 import { MixamoAvatar } from "../3d/MixamoAvatar";
 
 interface Props {
@@ -26,7 +33,12 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export function CharacterEditorModal({ initial, onClose }: Props): React.JSX.Element {
+  const canUseExclusive = useGameStore((s) => s.isAdmin && s.hasExclusiveSkins);
   const [draft, setDraft] = useState<CharacterAppearance>(initial);
+
+  useEffect(() => {
+    if (canUseExclusive) preloadOwnerFbxAssets();
+  }, [canUseExclusive]);
 
   const update = (patch: Partial<CharacterAppearance>) => {
     const next = { ...draft, ...patch };
@@ -34,6 +46,18 @@ export function CharacterEditorModal({ initial, onClose }: Props): React.JSX.Ele
     purgeRoomClient.sendUpdateAppearance(next);
   };
 
+  const selectExclusiveSkin = (skinId: ExclusiveSkinId) => {
+    if (!canUseExclusive) return;
+    update({ modelId: OWNER_MODEL_ID, outfitId: skinId, clothingColor: "" });
+  };
+
+  const selectStandardModel = (modelId: (typeof PLAYABLE_CHARACTER_MODELS)[number]["id"]) => {
+    const nextOutfit = isExclusiveSkinId(draft.outfitId) ? DEFAULT_CHARACTER_APPEARANCE.outfitId : draft.outfitId;
+    update({ modelId, outfitId: nextOutfit });
+  };
+
+  const usingExclusive = canUseExclusive && (isOwnerModelId(draft.modelId) || isExclusiveSkinId(draft.outfitId));
+  const selectedExclusive = EXCLUSIVE_OWNER_SKINS.find((s) => s.id === draft.outfitId) ?? EXCLUSIVE_OWNER_SKINS[0];
   const selectedModel =
     PLAYABLE_CHARACTER_MODELS.find((m) => m.id === draft.modelId) ?? PLAYABLE_CHARACTER_MODELS[0];
   const selectedOutfit =
@@ -65,15 +89,49 @@ export function CharacterEditorModal({ initial, onClose }: Props): React.JSX.Ele
 
         <div className="mt-4 grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-4 sm:grid-cols-2 sm:grid-rows-1">
           <div className="order-last min-h-0 space-y-4 overflow-auto p-1 sm:order-first">
+            {canUseExclusive && (
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-3">
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.22em] text-emerald-300">
+                  Exclusivo
+                </p>
+                <div className="grid gap-2">
+                  {EXCLUSIVE_OWNER_SKINS.map((skin) => {
+                    const active = usingExclusive && draft.outfitId === skin.id;
+                    return (
+                      <button
+                        key={skin.id}
+                        type="button"
+                        onClick={() => selectExclusiveSkin(skin.id)}
+                        className={`flex items-center gap-3 rounded-lg border px-3 py-2 text-left transition ${
+                          active
+                            ? "border-emerald-400 bg-emerald-500/20 text-emerald-50 shadow-[0_0_12px_rgba(16,185,129,0.28)]"
+                            : "border-emerald-800/70 bg-slate-900/70 text-slate-200 hover:bg-slate-800"
+                        }`}
+                      >
+                        <span className="flex shrink-0 gap-1">
+                          <span className="inline-block h-4 w-4 rounded border border-white/25" style={{ backgroundColor: skin.previewPrimary }} />
+                          <span className="inline-block h-4 w-4 rounded border border-white/25" style={{ backgroundColor: skin.previewSecondary }} />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-bold">{skin.label}</span>
+                          <span className="block truncate text-[10px] text-slate-400">{skin.description}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <Section title="Personaje">
               <div className="grid grid-cols-2 gap-2">
                 {PLAYABLE_CHARACTER_MODELS.map((m) => (
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => update({ modelId: m.id })}
+                    onClick={() => selectStandardModel(m.id)}
                     className={`rounded-lg border px-3 py-2 text-left transition ${
-                      draft.modelId === m.id
+                      !usingExclusive && draft.modelId === m.id
                         ? "border-sky-400 bg-sky-500/15 text-sky-100"
                         : "border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800"
                     }`}
@@ -85,58 +143,62 @@ export function CharacterEditorModal({ initial, onClose }: Props): React.JSX.Ele
               </div>
             </Section>
 
-            <Section title="Estilo de ropa">
-              <div className="grid gap-2">
-                {OUTFIT_OPTIONS.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    onClick={() => update({ outfitId: o.id })}
-                    className={`flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm transition ${
-                      draft.outfitId === o.id
-                        ? "border-sky-400 bg-sky-500/10 text-sky-100"
-                        : "border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    {o.primary ? (
-                      <>
-                        <span className="inline-block h-4 w-4 rounded border border-white/20" style={{ backgroundColor: o.primary }} />
-                        <span className="inline-block h-4 w-4 rounded border border-white/20" style={{ backgroundColor: o.secondary }} />
-                      </>
-                    ) : (
-                      <span className="inline-flex h-4 w-9 items-center justify-center rounded border border-slate-500 text-[9px] text-slate-300">
-                        BASE
-                      </span>
-                    )}
-                    <span>{o.label}</span>
-                  </button>
-                ))}
-              </div>
-            </Section>
+            {!usingExclusive && (
+              <>
+                <Section title="Estilo de ropa">
+                  <div className="grid gap-2">
+                    {OUTFIT_OPTIONS.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => update({ outfitId: o.id })}
+                        className={`flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm transition ${
+                          draft.outfitId === o.id
+                            ? "border-sky-400 bg-sky-500/10 text-sky-100"
+                            : "border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800"
+                        }`}
+                      >
+                        {o.primary ? (
+                          <>
+                            <span className="inline-block h-4 w-4 rounded border border-white/20" style={{ backgroundColor: o.primary }} />
+                            <span className="inline-block h-4 w-4 rounded border border-white/20" style={{ backgroundColor: o.secondary }} />
+                          </>
+                        ) : (
+                          <span className="inline-flex h-4 w-9 items-center justify-center rounded border border-slate-500 text-[9px] text-slate-300">
+                            BASE
+                          </span>
+                        )}
+                        <span>{o.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </Section>
 
-            <Section title="Color de camisa / chaqueta">
-              <div className="flex flex-wrap items-center gap-2.5">
-                {CLOTHING_COLORS.map((c) => (
-                  <button
-                    key={c.id || "default"}
-                    type="button"
-                    onClick={() => update({ clothingColor: c.id })}
-                    className={`flex h-9 items-center justify-center rounded-full border-2 transition ${
-                      c.id ? "w-9" : "px-3 text-xs font-semibold text-slate-200 bg-slate-800"
-                    } ${
-                      draft.clothingColor === c.id
-                        ? "border-sky-400 scale-105"
-                        : "border-slate-600 hover:border-slate-300"
-                    }`}
-                    style={c.id ? { backgroundColor: c.id } : undefined}
-                    aria-label={c.label}
-                    title={c.label}
-                  >
-                    {!c.id && "Estilo"}
-                  </button>
-                ))}
-              </div>
-            </Section>
+                <Section title="Color de camisa / chaqueta">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {CLOTHING_COLORS.map((c) => (
+                      <button
+                        key={c.id || "default"}
+                        type="button"
+                        onClick={() => update({ clothingColor: c.id })}
+                        className={`flex h-9 items-center justify-center rounded-full border-2 transition ${
+                          c.id ? "w-9" : "px-3 text-xs font-semibold text-slate-200 bg-slate-800"
+                        } ${
+                          draft.clothingColor === c.id
+                            ? "border-sky-400 scale-105"
+                            : "border-slate-600 hover:border-slate-300"
+                        }`}
+                        style={c.id ? { backgroundColor: c.id } : undefined}
+                        aria-label={c.label}
+                        title={c.label}
+                      >
+                        {!c.id && "Estilo"}
+                      </button>
+                    ))}
+                  </div>
+                </Section>
+              </>
+            )}
           </div>
 
           <Section title="Vista previa 3D">
@@ -172,11 +234,14 @@ export function CharacterEditorModal({ initial, onClose }: Props): React.JSX.Ele
                 />
                 <div>
                   <p className="font-semibold text-slate-100">
-                    {selectedModel.label} · {selectedOutfit.label ?? DEFAULT_CHARACTER_APPEARANCE.outfitId}
+                    {usingExclusive
+                      ? `Exclusivo · ${selectedExclusive.label}`
+                      : `${selectedModel.label} · ${selectedOutfit.label ?? DEFAULT_CHARACTER_APPEARANCE.outfitId}`}
                   </p>
                   <p className="text-slate-400">
-                    {selectedModel.description}
-                    {draft.clothingColor ? ` · Color ${CLOTHING_COLORS.find((c) => c.id === draft.clothingColor)?.label ?? draft.clothingColor}` : ""}
+                    {usingExclusive
+                      ? selectedExclusive.description
+                      : `${selectedModel.description}${draft.clothingColor ? ` · Color ${CLOTHING_COLORS.find((c) => c.id === draft.clothingColor)?.label ?? draft.clothingColor}` : ""}`}
                   </p>
                 </div>
               </div>

@@ -231,6 +231,7 @@ export function BusLobbyScene() {
                   clothingColor={player.clothingColor}
                   hasBackpack={player.hasBackpack}
                   item={player.handItemId}
+                  attackStyle={player.attackStyle}
                   disableThrottle
                 />
               </group>

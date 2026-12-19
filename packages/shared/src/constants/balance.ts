@@ -211,3 +211,11 @@ export const PING_INTERVAL_MS = 5_000;
 export const INPUT_TIMEOUT_MS = 250;
 export const ACTION_WINDOW_MS = 1_000;
 export const ACTION_BURST_LIMIT = 6;
+
+/* -------------------------------------------------------------------------- */
+/* Ataque mágico sin arma exclusivo del propietario (balanceado)              */
+/* -------------------------------------------------------------------------- */
+
+export const OWNER_MAGIC_ATTACK_DAMAGE = 22;
+export const OWNER_MAGIC_ATTACK_RANGE_M = 2.6;
+export const OWNER_MAGIC_ATTACK_COOLDOWN_MS = 780;

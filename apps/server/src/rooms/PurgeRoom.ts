@@ -121,7 +121,9 @@ export class PurgeRoom extends Room<GameState> {
       const player = this.state.players.get(client.sessionId);
       if (!player || this.state.phase !== "LOBBY_BUS") return;
       const next = sanitizeAppearance((payload ?? null) as Parameters<typeof sanitizeAppearance>[0]);
+      player.modelId = next.modelId;
       player.outfitId = next.outfitId;
+      player.clothingColor = next.clothingColor;
       player.bodyType = next.bodyType;
       player.hairstyleId = next.hairstyleId;
       player.skinColor = next.skinColor;
@@ -190,6 +192,12 @@ export class PurgeRoom extends Room<GameState> {
     const requestedName = typeof options?.username === "string" ? options.username : "";
     const requestedUserId = typeof options?.userId === "string" ? options.userId : undefined;
     const player = new PlayerState(client.sessionId, this.buildDisplayName(client, requestedName));
+    if (options && (options.modelId !== undefined || options.outfitId !== undefined || options.clothingColor !== undefined)) {
+      const initial = sanitizeAppearance(options as Partial<CharacterAppearance>);
+      player.modelId = initial.modelId;
+      player.outfitId = initial.outfitId;
+      player.clothingColor = initial.clothingColor;
+    }
     this.state.players.set(client.sessionId, player);
     this.latestInputs.set(client.sessionId, sanitizeInput(null));
     this.syncPlayersCount();
@@ -783,7 +791,9 @@ export class PurgeRoom extends Room<GameState> {
       hasBackpack: player.hasBackpack,
       backpackWeapons: Array.from(player.backpackWeapons),
       backpackMedkits: player.backpackMedkits,
+      modelId: player.modelId,
       outfitId: player.outfitId,
+      clothingColor: player.clothingColor,
       bodyType: player.bodyType,
       hairstyleId: player.hairstyleId,
       skinColor: player.skinColor,
@@ -1175,7 +1185,9 @@ export class PurgeRoom extends Room<GameState> {
     if (!current) return;
     current.userId = profile.userId;
     current.displayName = profile.username;
+    current.modelId = profile.appearance.modelId;
     current.outfitId = profile.appearance.outfitId;
+    current.clothingColor = profile.appearance.clothingColor;
     current.bodyType = profile.appearance.bodyType;
     current.hairstyleId = profile.appearance.hairstyleId;
     current.skinColor = profile.appearance.skinColor;
@@ -1237,13 +1249,15 @@ export class PurgeRoom extends Room<GameState> {
         teamsFormedCount: p.teamsFormedCount,
         uniqueToolsUsed: p.uniqueToolsUsed,
         won: p.won,
-        appearance: {
-          outfitId: (src?.outfitId ?? "itla_uniform") as CharacterAppearance["outfitId"],
-          bodyType: (src?.bodyType ?? "standard") as CharacterAppearance["bodyType"],
-          hairstyleId: (src?.hairstyleId ?? "short") as CharacterAppearance["hairstyleId"],
-          skinColor: (src?.skinColor ?? "#C69066") as CharacterAppearance["skinColor"],
-          beardId: (src?.beardId ?? "none") as CharacterAppearance["beardId"],
-        },
+        appearance: sanitizeAppearance({
+          modelId: src?.modelId as CharacterAppearance["modelId"] | undefined,
+          outfitId: src?.outfitId as CharacterAppearance["outfitId"] | undefined,
+          clothingColor: src?.clothingColor as CharacterAppearance["clothingColor"] | undefined,
+          bodyType: src?.bodyType as CharacterAppearance["bodyType"] | undefined,
+          hairstyleId: src?.hairstyleId as CharacterAppearance["hairstyleId"] | undefined,
+          skinColor: src?.skinColor as CharacterAppearance["skinColor"] | undefined,
+          beardId: src?.beardId as CharacterAppearance["beardId"] | undefined,
+        }),
       });
     }
   }

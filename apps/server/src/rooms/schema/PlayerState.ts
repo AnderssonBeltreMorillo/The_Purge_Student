@@ -30,8 +30,10 @@ export class PlayerState extends Schema {
   /** True si está dentro de ZONE_INFIRMARY_ED2. */
   @type("boolean") inInfirmary = false;
 
-  // ---- Apariencia (Fase 2) ----
+  // ---- Apariencia (Mixamo GLB + ropa sincronizada) ----
+  @type("string") modelId: string = DEFAULT_CHARACTER_APPEARANCE.modelId;
   @type("string") outfitId: string = DEFAULT_CHARACTER_APPEARANCE.outfitId;
+  @type("string") clothingColor: string = DEFAULT_CHARACTER_APPEARANCE.clothingColor;
   @type("string") bodyType: string = DEFAULT_CHARACTER_APPEARANCE.bodyType;
   @type("string") hairstyleId: string = DEFAULT_CHARACTER_APPEARANCE.hairstyleId;
   @type("string") skinColor: string = DEFAULT_CHARACTER_APPEARANCE.skinColor;

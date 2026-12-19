@@ -5,7 +5,7 @@ import { BUS_AISLE_WIDTH, BUS_INTERIOR_BOUNDS, BUS_SEATS, BUS_TRANSIT_DURATION_M
 import { useGameStore } from "../../store/useGameStore";
 import { purgeRoomClient } from "../../network/ColyseusClient";
 import { getProceduralTexture } from "../../utils/proceduralTextures";
-import { CharacterAvatar } from "./CharacterAvatar";
+import { MixamoAvatar } from "./MixamoAvatar";
 import { bake, PaintedMesh, Sign, useOwnedGeometry, type ModelBuilder } from "./LowPoly";
 import { island, palm, streetlight } from "./StreetProps";
 
@@ -219,9 +219,17 @@ export function BusLobbyScene() {
             </group>
             {player && (
               <group position={[0, floor, -0.082]}>
-                <CharacterAvatar name={transit ? "" : player.displayName} isLocal={mine} animState="seated"
-                  outfitId={player.outfitId} bodyType={player.bodyType} hairstyleId={player.hairstyleId}
-                  skinColor={player.skinColor} beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId} />
+                <MixamoAvatar
+                  model={player.modelId}
+                  name={transit ? "" : player.displayName}
+                  isLocal={mine}
+                  state="seated"
+                  outfitId={player.outfitId}
+                  clothingColor={player.clothingColor}
+                  hasBackpack={player.hasBackpack}
+                  item={player.handItemId}
+                  disableThrottle
+                />
               </group>
             )}
           </group>

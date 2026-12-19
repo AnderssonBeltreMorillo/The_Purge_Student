@@ -1,4 +1,4 @@
-import { INITIAL_GAME_PHASE, PROJECTILE_FLIGHT_MS, XP_PER_LEVEL_BASE,
+import { DEFAULT_CHARACTER_APPEARANCE, INITIAL_GAME_PHASE, PROJECTILE_FLIGHT_MS, XP_PER_LEVEL_BASE,
   type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload, type GamePhase, type UserProfileRecord } from "@purge/shared";
 import { create } from "zustand";
 import {
@@ -185,7 +185,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         totalXp: 0,
         xpIntoCurrentLevel: 0,
         xpForNextLevel: XP_PER_LEVEL_BASE,
-        appearance: { outfitId: "itla_uniform", bodyType: "standard", hairstyleId: "short", skinColor: "#C69066", beardId: "none" },
+        appearance: { ...DEFAULT_CHARACTER_APPEARANCE },
         stats: { kills: 0, deaths: 0, matchesPlayed: 0, wins: 0, totalPoints: 0, revivesDone: 0, teamsFormedCount: 0, uniqueToolsUsed: [] },
       };
       set({ profile: fallback, profileLoading: false, error: error instanceof Error ? `Perfil local: ${error.message}` : null });
@@ -211,7 +211,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const currentStatus = get().status;
     if (currentStatus === "CONNECTING" || currentStatus === "CONNECTED") return;
 
-    const { username, userId } = get();
+    const { username, userId, profile } = get();
     const name = username.trim() || "Jugador ITLA";
 
     set({ status: "CONNECTING", error: null, notification: null });
@@ -247,7 +247,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
         if (notificationTimer) clearTimeout(notificationTimer);
         notificationTimer = setTimeout(() => set({ notification: null }), 3500);
       },
-    }, { userId: userId || undefined, username: name });
+    }, {
+      userId: userId || undefined,
+      username: name,
+      modelId: profile?.appearance.modelId,
+      outfitId: profile?.appearance.outfitId,
+      clothingColor: profile?.appearance.clothingColor,
+    });
 
     // If connected, mark joined and refresh profile for latest stats/level
     if (useGameStore.getState().status === "CONNECTED") {

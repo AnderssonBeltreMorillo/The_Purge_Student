@@ -1,11 +1,12 @@
 import {
   INITIAL_GAME_PHASE, BASE_HEALTH, XP_PER_LEVEL_BASE, PING_INTERVAL_MS,
+  DEFAULT_CHARACTER_APPEARANCE,
   CLIENT_MESSAGES, SERVER_MESSAGES, type AttackIntentPayload, type AnimState,
   type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload,
   type PongPayload, type SwapHandWithSlotPayload,
   ROOM_NAME,
   isGamePhase,
-  isNpcModel, type NpcModel,
+  isNpcModel, isPlayableModelId, type NpcModel, type PlayableModelId,
   type ClientMessageType,
   type GamePhase,
   type PlayerInputPayload,
@@ -52,8 +53,10 @@ export interface PlayerSnapshot {
   readonly velocityY: number;
   readonly zoneId: string;
   readonly inInfirmary: boolean;
-  // Fase 2
+  // Fase 2 / Mixamo
+  readonly modelId: PlayableModelId;
   readonly outfitId: string;
+  readonly clothingColor: string;
   readonly bodyType: string;
   readonly hairstyleId: string;
   readonly skinColor: string;
@@ -102,7 +105,9 @@ export interface CorpseSnapshot {
   readonly y: number;
   readonly z: number;
   readonly rotY: number;
+  readonly modelId: PlayableModelId;
   readonly outfitId: string;
+  readonly clothingColor: string;
   readonly bodyType: string;
   readonly hairstyleId: string;
   readonly skinColor: string;
@@ -157,6 +162,9 @@ export interface PurgeRoomHandlers {
 export interface JoinOptions {
   readonly userId?: string;
   readonly username?: string;
+  readonly modelId?: PlayableModelId;
+  readonly outfitId?: string;
+  readonly clothingColor?: string;
 }
 
 interface PlayerStateLike {
@@ -177,7 +185,9 @@ interface PlayerStateLike {
   velocityY?: number;
   zoneId?: string;
   inInfirmary?: boolean;
+  modelId?: string;
   outfitId?: string;
+  clothingColor?: string;
   bodyType?: string;
   hairstyleId?: string;
   skinColor?: string;
@@ -224,7 +234,9 @@ interface CorpseLike {
   y?: number;
   z?: number;
   rotY?: number;
+  modelId?: string;
   outfitId?: string;
+  clothingColor?: string;
   bodyType?: string;
   hairstyleId?: string;
   skinColor?: string;
@@ -279,11 +291,13 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     velocityY: p.velocityY ?? 0,
     zoneId: typeof p.zoneId === "string" ? p.zoneId : "AUDIO_ZONE_BUS",
     inInfirmary: p.inInfirmary === true,
-    outfitId: typeof p.outfitId === "string" ? p.outfitId : "itla_uniform",
-    bodyType: typeof p.bodyType === "string" ? p.bodyType : "standard",
-    hairstyleId: typeof p.hairstyleId === "string" ? p.hairstyleId : "short",
-    skinColor: typeof p.skinColor === "string" ? p.skinColor : "#C69066",
-    beardId: typeof p.beardId === "string" ? p.beardId : "none",
+    modelId: isPlayableModelId(p.modelId) ? p.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId,
+    outfitId: typeof p.outfitId === "string" ? p.outfitId : DEFAULT_CHARACTER_APPEARANCE.outfitId,
+    clothingColor: typeof p.clothingColor === "string" ? p.clothingColor : DEFAULT_CHARACTER_APPEARANCE.clothingColor,
+    bodyType: typeof p.bodyType === "string" ? p.bodyType : DEFAULT_CHARACTER_APPEARANCE.bodyType,
+    hairstyleId: typeof p.hairstyleId === "string" ? p.hairstyleId : DEFAULT_CHARACTER_APPEARANCE.hairstyleId,
+    skinColor: typeof p.skinColor === "string" ? p.skinColor : DEFAULT_CHARACTER_APPEARANCE.skinColor,
+    beardId: typeof p.beardId === "string" ? p.beardId : DEFAULT_CHARACTER_APPEARANCE.beardId,
     handItemId: typeof p.handItemId === "string" ? p.handItemId : "",
     pocketItemId: typeof p.pocketItemId === "string" ? p.pocketItemId : "",
     hasBackpack: p.hasBackpack === true,
@@ -344,11 +358,13 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
         y: typeof c.y === "number" ? c.y : 0,
         z: typeof c.z === "number" ? c.z : 0,
         rotY: typeof c.rotY === "number" ? c.rotY : 0,
-        outfitId: typeof c.outfitId === "string" ? c.outfitId : "itla_uniform",
-        bodyType: typeof c.bodyType === "string" ? c.bodyType : "standard",
-        hairstyleId: typeof c.hairstyleId === "string" ? c.hairstyleId : "short",
-        skinColor: typeof c.skinColor === "string" ? c.skinColor : "#C69066",
-        beardId: typeof c.beardId === "string" ? c.beardId : "none",
+        modelId: isPlayableModelId(c.modelId) ? c.modelId : DEFAULT_CHARACTER_APPEARANCE.modelId,
+        outfitId: typeof c.outfitId === "string" ? c.outfitId : DEFAULT_CHARACTER_APPEARANCE.outfitId,
+        clothingColor: typeof c.clothingColor === "string" ? c.clothingColor : DEFAULT_CHARACTER_APPEARANCE.clothingColor,
+        bodyType: typeof c.bodyType === "string" ? c.bodyType : DEFAULT_CHARACTER_APPEARANCE.bodyType,
+        hairstyleId: typeof c.hairstyleId === "string" ? c.hairstyleId : DEFAULT_CHARACTER_APPEARANCE.hairstyleId,
+        skinColor: typeof c.skinColor === "string" ? c.skinColor : DEFAULT_CHARACTER_APPEARANCE.skinColor,
+        beardId: typeof c.beardId === "string" ? c.beardId : DEFAULT_CHARACTER_APPEARANCE.beardId,
       });
     });
   }

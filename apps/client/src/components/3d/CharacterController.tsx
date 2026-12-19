@@ -1,5 +1,5 @@
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { Group, Vector3, type Camera } from "three";
 import {
   MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction,
@@ -8,8 +8,8 @@ import {
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
 import { consumeLookDelta, movementInput, resetMovementInput } from "../../input/movementInput";
-import { CharacterAvatar } from "./CharacterAvatar";
 import { ItemModel } from "./ItemModel";
+import { MixamoAvatar } from "./MixamoAvatar";
 import { NpcAvatar } from "./NpcAvatar";
 
 function npcStatus(player: PlayerSnapshot, phase: string): "Aliado" | "Hostil" | "Reclutable" | "Chofer" | "Caído" {
@@ -20,17 +20,36 @@ function npcStatus(player: PlayerSnapshot, phase: string): "Aliado" | "Hostil" |
   return "Hostil";
 }
 
-function Avatar({ player, local = false }: { player: PlayerSnapshot; local?: boolean }) {
+function Avatar({
+  player,
+  local = false,
+  firstPersonRef,
+}: {
+  player: PlayerSnapshot;
+  local?: boolean;
+  firstPersonRef?: RefObject<boolean>;
+}) {
   const phase = useGameStore((s) => s.phase);
   if (player.npcModel) {
     return <NpcAvatar model={player.npcModel as NpcModel} name={player.displayName}
       status={npcStatus(player, phase)} state={player.animState} hp={player.hp} maxHp={player.maxHp}
       grounded={player.grounded} item={player.handItemId} attackAt={player.lastAttackAt} />;
   }
-  return <CharacterAvatar name={player.displayName} isLocal={local} outfitId={player.outfitId}
-    bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor}
-    beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId}
-    animState={player.animState} />;
+  return <MixamoAvatar
+    model={player.modelId}
+    name={player.displayName}
+    isLocal={local}
+    state={player.animState}
+    hp={player.hp}
+    maxHp={player.maxHp}
+    grounded={player.grounded}
+    item={player.handItemId}
+    hasBackpack={player.hasBackpack}
+    attackAt={player.lastAttackAt}
+    outfitId={player.outfitId}
+    clothingColor={player.clothingColor}
+    firstPersonRef={firstPersonRef}
+  />;
 }
 
 function RemoteAvatar({ player }: { player: PlayerSnapshot }) {
@@ -109,6 +128,7 @@ export function CharacterController(): React.JSX.Element {
   const { camera, gl } = useThree();
   const keys = useRef(new Set<string>());
   const local = useRef<Group>(null);
+  const firstPersonRef = useRef(false);
   const pending = useRef<PlayerInputPayload[]>([]);
   const seq = useRef(0);
   const accumulator = useRef(0);
@@ -244,10 +264,11 @@ export function CharacterController(): React.JSX.Element {
     camera.position.lerpVectors(pivot, eye, arm.current);
     aim.set(pivot.x - sin * 4, pivot.y - Math.tan(pitch.current) * 4, pivot.z - cos * 4);
     camera.lookAt(aim);
+    firstPersonRef.current = arm.current <= 0.55;
     if (local.current) {
       local.current.position.copy(visible);
       local.current.rotation.y = yaw.current;
-      local.current.visible = arm.current > 0.55;
+      local.current.visible = arm.current > 0.22;
     }
     const { feedback, clockOffsetMs } = useGameStore.getState();
     if (feedback?.kind === "damage") {
@@ -258,7 +279,7 @@ export function CharacterController(): React.JSX.Element {
 
   return <group name="PLAYERS">
     {players.filter((p) => p.isAlive).map((p) => p.sessionId === sessionId
-      ? <group key={p.sessionId} ref={local}><Avatar player={p} local /></group>
+      ? <group key={p.sessionId} ref={local}><Avatar player={p} local firstPersonRef={firstPersonRef} /></group>
       : <RemoteAvatar key={p.sessionId} player={p} />)}
     {shots.map((shot) => <Projectile key={shot.worldItemId} shot={shot} />)}
   </group>;

@@ -1,5 +1,6 @@
 import {
   ATTACK_CONE_MIN_DOT,
+  DEFAULT_CHARACTER_APPEARANCE,
   getItemDefinition,
   isItemId,
   POINTS_PER_INDIVIDUAL_KILL,
@@ -35,7 +36,9 @@ export interface CombatPlayerLike {
   hasBackpack: boolean;
   backpackWeapons: string[];
   backpackMedkits: number;
+  modelId?: string;
   outfitId: string;
+  clothingColor?: string;
   bodyType: string;
   hairstyleId: string;
   skinColor: string;
@@ -52,12 +55,15 @@ export type DroppedWorldItem = WorldItemLike;
 export interface CorpseData {
   id: string;
   playerSessionId: string;
+  npcModel?: NpcModel | "";
   displayName: string;
   x: number;
   y: number;
   z: number;
   rotY: number;
+  modelId: string;
   outfitId: string;
+  clothingColor: string;
   bodyType: string;
   hairstyleId: string;
   skinColor: string;
@@ -278,12 +284,15 @@ export function killPlayer(
   out.corpse = {
     id: nextDroppedItemId(`corpse_${victim.sessionId}`),
     playerSessionId: victim.sessionId,
+    npcModel: victim.npcModel ?? "",
     displayName: victim.displayName,
     x: victim.x,
     y: victim.y,
     z: victim.z,
     rotY: victim.rotY,
+    modelId: victim.modelId ?? DEFAULT_CHARACTER_APPEARANCE.modelId,
     outfitId: victim.outfitId,
+    clothingColor: victim.clothingColor ?? DEFAULT_CHARACTER_APPEARANCE.clothingColor,
     bodyType: victim.bodyType,
     hairstyleId: victim.hairstyleId,
     skinColor: victim.skinColor,

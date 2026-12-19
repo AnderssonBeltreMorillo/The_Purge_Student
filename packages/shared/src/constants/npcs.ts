@@ -55,8 +55,20 @@ export const NPC_CATALOG = {
 
 export type NpcModel = keyof typeof NPC_CATALOG;
 export const NPC_MODELS = Object.freeze(Object.keys(NPC_CATALOG) as NpcModel[]);
+export const NAMED_NPC_MODELS = Object.freeze([
+  "rosy_navarro",
+  "rector_jimmy",
+  "francisco_genao",
+  "werner_olmos",
+  "virginia_mercedes_rymer",
+  "chofer",
+] as const);
+export type NamedNpcModel = (typeof NAMED_NPC_MODELS)[number];
+export const isNamedNpcModel = (value: unknown): value is NamedNpcModel =>
+  typeof value === "string" && (NAMED_NPC_MODELS as readonly string[]).includes(value);
 export const NPC_ANIMATIONS_URL = "/models/animations.glb";
 export const npcModelUrl = (model: NpcModel): string => `/models/characters/${model}.glb`;
+export const characterModelUrl = npcModelUrl;
 export const isNpcModel = (value: unknown): value is NpcModel =>
   typeof value === "string" && Object.hasOwn(NPC_CATALOG, value);
 export const npcStats = (model: NpcModel, allied: boolean): NpcStats =>

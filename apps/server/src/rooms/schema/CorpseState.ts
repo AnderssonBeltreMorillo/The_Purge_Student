@@ -1,5 +1,5 @@
 import { Schema, type } from "@colyseus/schema";
-import type { NpcModel } from "@purge/shared";
+import { DEFAULT_CHARACTER_APPEARANCE, type NpcModel } from "@purge/shared";
 
 export class CorpseState extends Schema {
   @type("string") id = "";
@@ -11,12 +11,14 @@ export class CorpseState extends Schema {
   @type("number") z = 0;
   @type("number") rotY = 0;
 
-  // Apariencia para renderizar cadáver
-  @type("string") outfitId = "itla_uniform";
-  @type("string") bodyType = "standard";
-  @type("string") hairstyleId = "short";
-  @type("string") skinColor = "#C69066";
-  @type("string") beardId = "none";
+  // Apariencia para renderizar cadáver con modelo GLB y ropa sincronizada
+  @type("string") modelId: string = DEFAULT_CHARACTER_APPEARANCE.modelId;
+  @type("string") outfitId: string = DEFAULT_CHARACTER_APPEARANCE.outfitId;
+  @type("string") clothingColor: string = DEFAULT_CHARACTER_APPEARANCE.clothingColor;
+  @type("string") bodyType: string = DEFAULT_CHARACTER_APPEARANCE.bodyType;
+  @type("string") hairstyleId: string = DEFAULT_CHARACTER_APPEARANCE.hairstyleId;
+  @type("string") skinColor: string = DEFAULT_CHARACTER_APPEARANCE.skinColor;
+  @type("string") beardId: string = DEFAULT_CHARACTER_APPEARANCE.beardId;
 
   constructor(
     id: string,
@@ -26,7 +28,16 @@ export class CorpseState extends Schema {
     y: number,
     z: number,
     rotY: number,
-    appearance: { npcModel?: NpcModel | ""; outfitId: string; bodyType: string; hairstyleId: string; skinColor: string; beardId: string },
+    appearance: {
+      npcModel?: NpcModel | "";
+      modelId?: string;
+      outfitId: string;
+      clothingColor?: string;
+      bodyType: string;
+      hairstyleId: string;
+      skinColor: string;
+      beardId: string;
+    },
   ) {
     super();
     this.id = id;
@@ -37,7 +48,9 @@ export class CorpseState extends Schema {
     this.y = y;
     this.z = z;
     this.rotY = rotY;
+    this.modelId = appearance.modelId ?? DEFAULT_CHARACTER_APPEARANCE.modelId;
     this.outfitId = appearance.outfitId;
+    this.clothingColor = appearance.clothingColor ?? DEFAULT_CHARACTER_APPEARANCE.clothingColor;
     this.bodyType = appearance.bodyType;
     this.hairstyleId = appearance.hairstyleId;
     this.skinColor = appearance.skinColor;

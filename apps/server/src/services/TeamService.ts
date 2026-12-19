@@ -1,5 +1,6 @@
 import {
   MAX_TEAM_SIZE,
+  MIN_FREE_NPCS,
   TEAM_MERGE_IMMUNITY_MS,
   TEAM_MERGE_TIMEOUT_MS,
   TEAM_MERGE_DISTANCE_M,
@@ -39,6 +40,15 @@ export interface MergeProposalLike {
 export interface TeamServiceResult<T = undefined> { ok: boolean; reason?: string; value?: T }
 
 const RECRUITMENT_CLOSED = "Solo se puede formar equipo con NPC durante la Pre-Purga.";
+const MIN_FREE_NPCS_REASON = `Deben quedar al menos ${MIN_FREE_NPCS} NPCs libres en el campus.`;
+
+export function countFreeAliveNpcs(players: Iterable<Pick<TeamPlayerLike, "isAlive" | "npcModel" | "teamId">>): number {
+  let count = 0;
+  for (const p of players) {
+    if (p.isAlive && p.npcModel && !p.teamId) count += 1;
+  }
+  return count;
+}
 
 /** Sirve tanto para el esquema de sala como para las propuestas de dominio. */
 export function proposalHasNpc(
@@ -184,6 +194,13 @@ export function createMergeProposal(params: {
   const bots = [...unique].filter((id) => players.get(id)?.npcModel);
   // Incluye fusiones indirectas: apuntar al humano de un equipo mixto no evita el cierre.
   if (bots.length && params.phase !== "PRE_PURGE") return { ok: false, reason: RECRUITMENT_CLOSED };
+  const newlyRecruitedNpcs = bots.filter((id) => {
+    const bot = players.get(id);
+    return bot?.isAlive && !bot.teamId;
+  });
+  if (newlyRecruitedNpcs.length > 0 && countFreeAliveNpcs(players.values()) - newlyRecruitedNpcs.length < MIN_FREE_NPCS) {
+    return { ok: false, reason: MIN_FREE_NPCS_REASON };
+  }
   if ([...unique].some((id) => hasActiveProposalForPlayer(proposals, id))) {
     return { ok: false, reason: "Ya hay una propuesta de equipo pendiente para este grupo." };
   }
@@ -254,6 +271,13 @@ export function resolveMergeProposal(params: {
   }
   const accepted = [...new Set(proposal.acceptedIds)].filter((id) => players.has(id));
   if (accepted.length > MAX_TEAM_SIZE) return { mergedTeamId: null, affectedIds: [] };
+  const newlyRecruitedNpcs = accepted.filter((id) => {
+    const p = players.get(id);
+    return p?.isAlive && p.npcModel && !p.teamId;
+  });
+  if (newlyRecruitedNpcs.length > 0 && countFreeAliveNpcs(players.values()) - newlyRecruitedNpcs.length < MIN_FREE_NPCS) {
+    return { mergedTeamId: null, affectedIds: [] };
+  }
   const reserved = params.reservedTeamNumber ?? nextTeamNumber(teams);
   for (const id of proposal.pendingVoterIds) {
     proposal.rejectedIds.push(id);

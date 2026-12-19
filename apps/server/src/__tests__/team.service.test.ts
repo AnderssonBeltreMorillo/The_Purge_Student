@@ -48,6 +48,8 @@ describe("Reclutamiento de NPC", () => {
       ["ana", makePlayer("ana")], ["bea", makePlayer("bea")],
       ["rosy", makePlayer("rosy", { npcModel: "rosy_navarro" })],
       ["prof", makePlayer("prof", { npcModel: "alex" })],
+      ["libre1", makePlayer("libre1", { npcModel: "jody" })],
+      ["libre2", makePlayer("libre2", { npcModel: "megan" })],
     ]);
     const teams = new Map<string, TeamLike>();
     const proposals = new Map<string, MergeProposalLike>();
@@ -90,6 +92,8 @@ describe("Reclutamiento de NPC", () => {
   it("mantiene el voto de cada humano y evita que la votación cruce el cierre de Pre-Purga", () => {
     const state = setup2v2();
     state.players.set("prof", makePlayer("prof", { npcModel: "roth" }));
+    state.players.set("libre1", makePlayer("libre1", { npcModel: "jody" }));
+    state.players.set("libre2", makePlayer("libre2", { npcModel: "megan" }));
     const request = { ...state, requesterSessionId: "A", targetSessionId: "prof", now: 0 };
     const proposal = createMergeProposal({ ...request, phase: "PRE_PURGE" }).value!;
     expect(proposal.pendingVoterIds).toEqual(["B"]);
@@ -102,6 +106,28 @@ describe("Reclutamiento de NPC", () => {
     expect(resolveMergeProposal({ ...state, proposal, phase: "PURGE_PAUSE", now: 2 }).mergedTeamId).toBeNull();
     expect(state.players.get("prof")!.teamId).toBe("");
     expect(state.teams.size).toBe(2);
+  });
+
+  it("bloquea reclutar un NPC cuando quedarían menos de 2 NPCs libres", () => {
+    const players = new Map<string, TeamPlayerLike>([
+      ["ana", makePlayer("ana")],
+      ["n1", makePlayer("n1", { npcModel: "alex" })],
+      ["n2", makePlayer("n2", { npcModel: "james" })],
+      ["n3", makePlayer("n3", { npcModel: "jody" })],
+    ]);
+    const teams = new Map<string, TeamLike>();
+    const proposals = new Map<string, MergeProposalLike>();
+
+    // Con 3 libres -> recluta 1 (quedan 2 libres) => permitido
+    const ok = createMergeProposal({ proposals, teams, players, requesterSessionId: "ana", targetSessionId: "n1", phase: "PRE_PURGE", now: 0 });
+    expect(ok.ok).toBe(true);
+    resolveMergeProposal({ teams, players, proposal: ok.value!, now: 0, phase: "PRE_PURGE" });
+    proposals.delete(ok.value!.id);
+
+    // Con 2 libres -> reclutar dejaría 1 libre => rechazado con el mensaje exacto
+    const blocked = createMergeProposal({ proposals, teams, players, requesterSessionId: "ana", targetSessionId: "n2", phase: "PRE_PURGE", now: 1 });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.reason).toBe("Deben quedar al menos 2 NPCs libres en el campus.");
   });
 
   it("no permite fusiones indirectas con NPC tras la Pre-Purga ni que un NPC lidere", () => {

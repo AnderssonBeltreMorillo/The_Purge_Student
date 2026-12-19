@@ -9,7 +9,7 @@ import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClie
 import { useGameStore } from "../../store/useGameStore";
 import { consumeLookDelta, movementInput, resetMovementInput } from "../../input/movementInput";
 import { ItemModel } from "./ItemModel";
-import { MixamoAvatar } from "./MixamoAvatar";
+import { MixamoAvatar, type MixamoAnimState } from "./MixamoAvatar";
 import { NpcAvatar } from "./NpcAvatar";
 
 function npcStatus(player: PlayerSnapshot, phase: string): "Aliado" | "Hostil" | "Reclutable" | "Chofer" | "Caído" {
@@ -24,10 +24,12 @@ function Avatar({
   player,
   local = false,
   firstPersonRef,
+  stateRef,
 }: {
   player: PlayerSnapshot;
   local?: boolean;
   firstPersonRef?: RefObject<boolean>;
+  stateRef?: RefObject<MixamoAnimState | null>;
 }) {
   const phase = useGameStore((s) => s.phase);
   if (player.npcModel) {
@@ -40,6 +42,7 @@ function Avatar({
     name={player.displayName}
     isLocal={local}
     state={player.animState}
+    stateRef={stateRef}
     hp={player.hp}
     maxHp={player.maxHp}
     grounded={player.grounded}
@@ -127,8 +130,10 @@ export function CharacterController(): React.JSX.Element {
   const playing = !!me?.isAlive && phase !== "MATCH_END";
   const { camera, gl } = useThree();
   const keys = useRef(new Set<string>());
+  const shiftHeld = useRef(false);
   const local = useRef<Group>(null);
   const firstPersonRef = useRef(false);
+  const localAnimStateRef = useRef<MixamoAnimState | null>(null);
   const pending = useRef<PlayerInputPayload[]>([]);
   const seq = useRef(0);
   const accumulator = useRef(0);
@@ -145,6 +150,7 @@ export function CharacterController(): React.JSX.Element {
     const canvas = gl.domElement;
     const reset = () => {
       keys.current.clear();
+      shiftHeld.current = false;
       resetMovementInput();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     };
@@ -156,6 +162,7 @@ export function CharacterController(): React.JSX.Element {
     };
     if (!playing || modal) reset();
     const down = (event: KeyboardEvent) => {
+      shiftHeld.current = event.shiftKey;
       if (event.code === "Escape") return reset();
       if (modal || !playing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code === "Space") {
@@ -164,7 +171,10 @@ export function CharacterController(): React.JSX.Element {
       }
       keys.current.add(event.code);
     };
-    const up = (event: KeyboardEvent) => keys.current.delete(event.code);
+    const up = (event: KeyboardEvent) => {
+      shiftHeld.current = event.shiftKey;
+      keys.current.delete(event.code);
+    };
     const look = (event: MouseEvent) => {
       if (document.pointerLockElement !== canvas) return;
       movementInput.lookDeltaX += event.movementX;
@@ -232,6 +242,9 @@ export function CharacterController(): React.JSX.Element {
       const look = consumeLookDelta();
       const sensitivity = movementInput.touchMode ? 0.005 : 0.0032;
       const key = (name: string) => Number(keys.current.has(name));
+      const liveMoveX = key("KeyD") - key("KeyA") + movementInput.moveX;
+      const liveMoveZ = key("KeyW") + key("ArrowUp") - key("KeyS") - key("ArrowDown") + movementInput.moveZ;
+      const liveSprint = !!(key("ShiftLeft") || key("ShiftRight") || shiftHeld.current || movementInput.sprint);
       yaw.current += (key("ArrowLeft") - key("ArrowRight")) * delta * 2.2 - look.dx * sensitivity;
       pitch.current = clamp(pitch.current + look.dy * sensitivity, -0.24, 0.72);
       movementInput.yaw = yaw.current;
@@ -242,9 +255,9 @@ export function CharacterController(): React.JSX.Element {
       while (accumulator.current >= MOVEMENT_TICK_S) {
         accumulator.current -= MOVEMENT_TICK_S;
         const input = sanitizeInput({
-          moveX: key("KeyD") - key("KeyA") + movementInput.moveX,
-          moveZ: key("KeyW") + key("ArrowUp") - key("KeyS") - key("ArrowDown") + movementInput.moveZ,
-          sprint: !!(key("ShiftLeft") || key("ShiftRight") || movementInput.sprint),
+          moveX: liveMoveX,
+          moveZ: liveMoveZ,
+          sprint: liveSprint,
           jump: movementInput.jump, yaw: yaw.current, seq: ++seq.current,
         });
         movementInput.jump = false;
@@ -252,11 +265,20 @@ export function CharacterController(): React.JSX.Element {
         queue.push(input);
         if (queue.length > 32) queue.shift();
       }
+      // Predicción local inmediata de locomoción (sin esperar el round-trip para mostrar `run`).
+      const serverBusy = me.animState === "attack" || me.animState === "heal" || me.animState === "dead" || me.animState === "seated" || !me.grounded;
+      if (serverBusy) {
+        localAnimStateRef.current = null;
+      } else {
+        const hasMove = Math.hypot(liveMoveX, liveMoveZ) > 0.05;
+        localAnimStateRef.current = hasMove ? (liveSprint ? "run" : "walk") : "idle";
+      }
       // Rebasar siempre sobre la última posición confirmada, sin sumar dos veces un tick.
       let predicted: Parameters<typeof projectMotion>[0] = me;
       for (const input of queue) predicted = projectMotion(predicted, input);
       target.set(predicted.x, predicted.y, predicted.z);
     } else {
+      localAnimStateRef.current = null;
       const diff = focus.rotY - yaw.current;
       yaw.current += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-12 * delta));
     }
@@ -289,7 +311,7 @@ export function CharacterController(): React.JSX.Element {
 
   return <group name="PLAYERS">
     {players.filter((p) => p.isAlive).map((p) => p.sessionId === sessionId
-      ? <group key={p.sessionId} ref={local}><Avatar player={p} local firstPersonRef={firstPersonRef} /></group>
+      ? <group key={p.sessionId} ref={local}><Avatar player={p} local firstPersonRef={firstPersonRef} stateRef={localAnimStateRef} /></group>
       : <RemoteAvatar key={p.sessionId} player={p} />)}
     {shots.map((shot) => <Projectile key={shot.worldItemId} shot={shot} />)}
   </group>;

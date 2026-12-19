@@ -78,9 +78,12 @@ export const isNpcModel = (value: unknown): value is NpcModel =>
 export const npcStats = (model: NpcModel, allied: boolean): NpcStats =>
   NPC_CATALOG[model][allied ? "allied" : "hostile"];
 
+/** Mínimo de NPCs vivos que deben permanecer libres (sin equipo) en el campus. */
+export const MIN_FREE_NPCS = 2;
+
 export const NPC_AI = {
   repathMs: 600, memoryMs: 2300, patrolWaitMs: 1400, dodgeMs: 410,
-  allyLeashM: 12, followM: 2.4, maxPursuers: 3,
+  allyLeashM: 12, followM: 2.4, allyCatchupDistanceM: 3.5, allySprintSpeed: 1, maxPursuers: 3,
   separationM: 1.1, leaderSeparationM: 1.1, formationMinM: 1.85, formationMaxM: 2.15,
   driverExit: { x: -42, y: 0, z: 51 }, disembarkMs: 1100,
 } as const;

@@ -1,7 +1,7 @@
 import {
   CAMPUS_COLLIDERS, MAP_BOUNDS, MOVEMENT_TICK_S, NPC_AI, NPC_CATALOG, NPC_MODELS,
   PICKUP_MAX_DISTANCE, PLAYER_RADIUS, SPAWN_LOOT_POINTS, SPRINT_SPEED_MPS, WALK_SPEED_MPS,
-  campusSegmentFraction, npcStats, type GamePhase, type NpcModel, type NpcStats,
+  campusSegmentFraction, npcStats, type AnimState, type GamePhase, type NpcModel, type NpcStats,
   type PlayerInputPayload, type Vec3,
 } from "@purge/shared";
 import { getWeaponFromHand } from "./CombatService.js";
@@ -15,6 +15,7 @@ export interface NpcActor extends Vec3 {
   readonly handItemId: string;
   readonly attackReadyAt: number;
   readonly immunityUntil: number;
+  readonly animState?: AnimState;
 }
 
 interface Decision {
@@ -389,7 +390,11 @@ export class NpcAiService {
     }
     if (leader) {
       const slot = formationSlot(npc, leader, actors);
-      return finalize(navigate(mem, npc, slot.goal, now, speed, slot.stop));
+      const leaderSprinting = leader.animState === "run";
+      const farFromLeader = distance(npc, leader) > NPC_AI.allyCatchupDistanceM;
+      // Solo al seguir al líder: corre si el líder esprinta o si está a más de 3.5 m; la persecución hostil no cambia.
+      const followSpeed = leaderSprinting || farFromLeader ? SPRINT_SPEED_MPS * NPC_AI.allySprintSpeed : speed;
+      return finalize(navigate(mem, npc, slot.goal, now, followSpeed, slot.stop));
     }
     if (phase === "PRE_PURGE") {
       const home = model === "chofer" ? NPC_AI.driverExit : NPC_CATALOG[model].spawn;

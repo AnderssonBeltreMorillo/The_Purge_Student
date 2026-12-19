@@ -155,4 +155,38 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
     expect(ana.hp).toBe(100);
     expect(ana.handItemId).toBe("");
   });
+
+  it("sincroniza animState=run en humano y aliado al esprintar y bloquea reclutar cuando quedan <=2 NPCs libres", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { room, send, clients } = await roomHarness(["ana", "bea"]);
+    const { players } = room.state;
+    const ana = players.get("ana")!;
+    room.state.phase = "PRE_PURGE";
+    (room as unknown as { spawnNpcs: () => void }).spawnNpcs();
+
+    const alex = players.get("npc:alex")!;
+    ana.x = 0; ana.z = 0;
+    alex.x = 0; alex.z = 2.8;
+    send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: alex.sessionId });
+    expect(alex.teamId).toBe(ana.teamId);
+
+    // Humano esprinta -> animState = "run" y en el siguiente tick el aliado también corre ("run")
+    send("ana", CLIENT_MESSAGES.PLAYER_INPUT, { moveX: 0, moveZ: 1, yaw: 0, sprint: true, jump: false, seq: 1 });
+    vi.advanceTimersByTime(100);
+    expect(ana.animState).toBe("run");
+    expect(alex.animState).toBe("run");
+
+    // Dejar exactamente 2 NPCs vivos libres (el resto asignados a otro equipo o ya reclutados)
+    const freeNpcs = [...players.values()].filter((p) => p.npcModel && !p.teamId);
+    for (const extra of freeNpcs.slice(2)) extra.teamId = "team_other";
+    const target = freeNpcs[0]!;
+    ana.x = target.x + 1; ana.z = target.z;
+    send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: target.sessionId });
+    expect(target.teamId).toBe("");
+    expect(clients.get("ana")!.send).toHaveBeenCalledWith(
+      SERVER_MESSAGES.ERROR,
+      expect.objectContaining({ message: "Deben quedar al menos 2 NPCs libres en el campus." }),
+    );
+  });
 });

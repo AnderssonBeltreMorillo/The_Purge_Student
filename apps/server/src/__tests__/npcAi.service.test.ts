@@ -158,4 +158,28 @@ describe("IA de campus", () => {
     }
     expect(Math.hypot(soloA.x - soloB.x, soloA.z - soloB.z)).toBeGreaterThanOrEqual(0.9);
   });
+
+  it("hace correr al NPC aliado cuando el líder esprinta o está a >3.5 m, y vuelve a caminar al estar cerca", () => {
+    const ai = new NpcAiService();
+    const leader: NpcActor = { ...human(0, 0, "team"), animState: "run" };
+    const ally = { ...bot("alex", { x: 0, y: 0, z: 2.8 }), teamId: "team" };
+
+    // 1) Líder esprintando -> aliado corre (sprint = true, paso > walk)
+    const runDecision = ai.decide(ally, [leader, ally], "PRE_PURGE", 0);
+    expect(runDecision.input.sprint).toBe(true);
+    const runStep = simulateMovementTick(ally, runDecision.input);
+    expect(Math.hypot(runStep.x - ally.x, runStep.z - ally.z)).toBeGreaterThan(3.2 * (MOVEMENT_TICK_MS / 1000));
+
+    // 2) Líder detenido pero aliado a > 3.5 m -> aliado corre para alcanzarlo
+    const idleLeader: NpcActor = { ...leader, animState: "idle" };
+    const farAlly = { ...bot("alex", { x: 0, y: 0, z: 5.0 }), teamId: "team" };
+    const catchupDecision = ai.decide(farAlly, [idleLeader, farAlly], "PRE_PURGE", 100);
+    expect(catchupDecision.input.sprint).toBe(true);
+
+    // 3) Líder caminando y aliado a <= 3.5 m -> aliado vuelve a caminar (sprint = false)
+    const walkLeader: NpcActor = { ...leader, animState: "walk" };
+    const nearAlly = { ...bot("alex", { x: 0, y: 0, z: 2.8 }), teamId: "team" };
+    const walkDecision = ai.decide(nearAlly, [walkLeader, nearAlly], "PRE_PURGE", 200);
+    expect(walkDecision.input.sprint).toBe(false);
+  });
 });

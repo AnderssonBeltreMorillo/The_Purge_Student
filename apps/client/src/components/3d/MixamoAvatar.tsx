@@ -39,6 +39,7 @@ export type MixamoAnimState = AnimState | "hit" | "jump" | "death";
 export interface MixamoAvatarProps {
   readonly model: NpcModel;
   readonly state: MixamoAnimState;
+  readonly stateRef?: RefObject<MixamoAnimState | null>;
   readonly name?: string;
   readonly isLocal?: boolean;
   readonly hp?: number;
@@ -454,10 +455,12 @@ function Rig({
     if (!clip) return;
     const action = instance.mixer.clipAction(clip);
     const once = duration !== undefined || name === "Dying";
-    if (instance.current === action && !once) return;
+    if (instance.current === action && !once && action.isRunning()) return;
     const blend = instance.current && instance.current !== action;
     if (blend) instance.current?.fadeOut(0.1);
-    action.reset().setLoop(once ? LoopOnce : LoopRepeat, once ? 1 : Infinity);
+    // Detiene cualquier fadeOut previo pendiente para evitar que Running quede con peso 0 tras alternar rápido.
+    action.stopFading().reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+    action.setLoop(once ? LoopOnce : LoopRepeat, once ? 1 : Infinity);
     action.clampWhenFinished = once;
     action.setDuration(duration ?? clip.duration);
     if (blend) action.fadeIn(0.1);
@@ -477,19 +480,20 @@ function Rig({
       for (const acc of headAccessories) acc.visible = !shouldHideHead;
     }
 
-    const isDead = props.state === "dead" || props.state === "death";
+    const effectiveState = props.stateRef?.current ?? props.state;
+    const isDead = effectiveState === "dead" || effectiveState === "death";
     if (isDead && current?.paused) return;
 
     instance.elapsed += dt;
     const throttleAllowed = !props.isLocal && !props.disableThrottle;
     const far = throttleAllowed && root.getWorldPosition(point).distanceToSquared(camera.position) > 20 ** 2;
-    if (previous === props && far && instance.elapsed < 1 / 12) return;
+    if (previous === props && !props.stateRef && far && instance.elapsed < 1 / 12) return;
 
-    const attacking = props.state === "attack";
+    const attacking = effectiveState === "attack";
     const attack = attacking && (previous?.state !== "attack" || previous.attackAt !== props.attackAt);
     const swing = ATTACK_ANIMATION_MS / 1000;
     const tookHit =
-      props.state === "hit" && previous?.state !== "hit" ||
+      effectiveState === "hit" && previous?.state !== "hit" ||
       (previous?.hp !== undefined && props.hp !== undefined && props.hp < previous.hp);
 
     if (isDead) {
@@ -508,19 +512,19 @@ function Rig({
       );
     } else if (tookHit) {
       play("Hit_Reaction", swing);
-    } else if (props.state === "heal" && previous?.state !== "heal") {
+    } else if (effectiveState === "heal" && previous?.state !== "heal") {
       play("Pick_Up", MEDKIT_USE_MS / 1000);
-    } else if (previous && !previous.item && props.item && props.state !== "seated") {
+    } else if (previous && !previous.item && props.item && effectiveState !== "seated") {
       play("Pick_Up", swing * 2);
-    } else if (!current?.clampWhenFinished || current.paused || (previous?.state === "heal" && props.state !== "heal")) {
+    } else if (!current?.clampWhenFinished || current.paused || (previous?.state === "heal" && effectiveState !== "heal")) {
       play(
-        props.state === "seated"
+        effectiveState === "seated"
           ? "Sitting_Idle"
-          : props.state === "jump" || props.grounded === false
+          : effectiveState === "jump" || props.grounded === false
             ? "Jump"
-            : props.state === "run"
+            : effectiveState === "run"
               ? "Running"
-              : props.state === "walk"
+              : effectiveState === "walk"
                 ? "Walking"
                 : "Idle",
       );

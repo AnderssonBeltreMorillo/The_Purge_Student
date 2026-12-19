@@ -18,7 +18,7 @@ import {
   type SelectSeatPayload,
   type ToggleReadyPayload,
 } from "@purge/shared";
-import { MOVEMENT_TICK_MS, getAudioZoneForPosition, isInsideInfirmary } from "@purge/shared";
+import { MOVEMENT_TICK_MS, MOVEMENT_TICK_S, WALK_SPEED_MPS, getAudioZoneForPosition, isInsideInfirmary } from "@purge/shared";
 import { ArraySchema } from "@colyseus/schema";
 import { GameState } from "./schema/GameState.js";
 import { PlayerState } from "./schema/PlayerState.js";
@@ -475,7 +475,10 @@ export class PurgeRoom extends Room<GameState> {
           ? last : { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY });
       if (!isNpc && last?.jump) this.latestInputs.set(player.sessionId, { ...last, jump: false });
       const result = simulateMovementTick(player, input);
-      const moving = Math.hypot(result.x - player.x, result.z - player.z) > 0.001;
+      const stepDist = Math.hypot(result.x - player.x, result.z - player.z);
+      const moving = stepDist > 0.001;
+      const stepSpeed = stepDist / MOVEMENT_TICK_S;
+      const running = input.sprint || stepSpeed > WALK_SPEED_MPS * 1.05;
       applyMovementResult(player, result, input.seq);
 
       if (player.healingUntil) {
@@ -492,7 +495,7 @@ export class PurgeRoom extends Room<GameState> {
       }
       player.animState = player.healingUntil ? "heal"
         : now - player.lastAttackAt < ATTACK_ANIMATION_MS ? "attack"
-        : moving ? (input.sprint ? "run" : "walk") : "idle";
+        : moving ? (running ? "run" : "walk") : "idle";
     }
   }
 
@@ -977,10 +980,12 @@ export class PurgeRoom extends Room<GameState> {
     // Si no quedan votantes humanos pendientes (ej. jugador solo reclutando NPC), consolidar al instante.
     if (propState.pendingVoterIds.length === 0) {
       this.resolveMergeProposalById(propState.id);
-      client.send(SERVER_MESSAGES.NOTIFICATION, {
-        code: "NPC_RECRUITED",
-        message: `${target.displayName} se unió a tu equipo.`,
-      });
+      if (target.teamId && target.teamId === requester.teamId) {
+        client.send(SERVER_MESSAGES.NOTIFICATION, {
+          code: "NPC_RECRUITED",
+          message: `${target.displayName} se unió a tu equipo.`,
+        });
+      }
       return;
     }
 

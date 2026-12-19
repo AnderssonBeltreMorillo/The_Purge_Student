@@ -47,7 +47,7 @@ export function MobileTouchControls({ healing }: { healing: boolean }) {
     const scale = Math.max(length, radius);
     movementInput.moveX = dx / scale;
     movementInput.moveZ = -dy / scale;
-    movementInput.sprint = length >= radius * 0.95;
+    movementInput.sprint = length >= radius * 0.8;
     if (thumb.current) thumb.current.style.transform = `translate(${dx * radius / scale}px, ${dy * radius / scale}px)`;
   }
 

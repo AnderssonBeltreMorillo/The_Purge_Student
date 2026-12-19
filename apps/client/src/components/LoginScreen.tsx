@@ -117,7 +117,7 @@ export function LoginScreen(): React.JSX.Element {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={`20210853@${ALLOWED_EMAIL_DOMAIN}`}
+                  placeholder={`matricula@${ALLOWED_EMAIL_DOMAIN}`}
                   className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-sky-400"
                 />
               </div>

@@ -11,7 +11,7 @@ export class PlayerState extends Schema {
   @type("string") npcModel: NpcModel | "" = "";
   /** ID persistente (correo normalizado en Firestore). "" en NPCs. */
   @type("string") userId = "";
-  /** Correo institucional verificado (ej. 20210853@itla.edu.do). "" en NPCs. */
+  /** Correo institucional verificado (ej. 20200001@itla.edu.do). "" en NPCs. */
   @type("string") email = "";
   /** Matrícula extraída del prefijo del correo. "" en NPCs. */
   @type("string") matricula = "";

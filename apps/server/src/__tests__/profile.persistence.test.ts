@@ -15,9 +15,9 @@ describe("profile persistence / XP progression", () => {
 
   it("acumula stats por correo único, extrae matrícula y deduplica uniqueToolsUsed", async () => {
     const repo = new InMemoryUserRepository();
-    const user = await repo.getOrCreateByEmail({ email: "  20210853@ITLA.EDU.DO ", displayName: "Ana" });
-    expect(user.email).toBe("20210853@itla.edu.do");
-    expect(user.matricula).toBe("20210853");
+    const user = await repo.getOrCreateByEmail({ email: "  20200001@ITLA.EDU.DO ", displayName: "Ana" });
+    expect(user.email).toBe("20200001@itla.edu.do");
+    expect(user.matricula).toBe("20200001");
     expect(user.displayName).toBe("Ana");
 
     const afterFirst = await repo.applyMatchResult({

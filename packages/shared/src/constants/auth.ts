@@ -30,7 +30,7 @@ export function isValidEmailFormat(raw: string): boolean {
   return EMAIL_FORMAT_RE.test(email);
 }
 
-/** Extrae la matrícula/prefijo antes del `@` (ej. `20210853@itla.edu.do` -> `20210853`). */
+/** Extrae la matrícula/prefijo antes del `@` (ej. `20200001@itla.edu.do` -> `20200001`). */
 export function extractMatricula(raw: string): string {
   const email = normalizeEmail(raw);
   const at = email.indexOf("@");

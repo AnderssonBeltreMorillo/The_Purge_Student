@@ -50,11 +50,11 @@ describe("AuthService OTP (@itla.edu.do)", () => {
       if (!res.ok) expect(res.status).toBe(403);
     }
 
-    const okItla = await service.requestCode("  20210853@ITLA.EDU.DO ", 1000);
+    const okItla = await service.requestCode("  20200001@ITLA.EDU.DO ", 1000);
     expect(okItla.ok).toBe(true);
     if (okItla.ok) {
-      expect(okItla.data.email).toBe("20210853@itla.edu.do");
-      expect(okItla.data.matricula).toBe("20210853");
+      expect(okItla.data.email).toBe("20200001@itla.edu.do");
+      expect(okItla.data.matricula).toBe("20200001");
       expect(okItla.data.isExistingUser).toBe(false);
     }
 
@@ -63,7 +63,7 @@ describe("AuthService OTP (@itla.edu.do)", () => {
   });
 
   it("extrae matrícula automáticamente del prefijo antes del @", () => {
-    expect(extractMatricula("20210853@itla.edu.do")).toBe("20210853");
+    expect(extractMatricula("20200001@itla.edu.do")).toBe("20200001");
     expect(extractMatricula("  2024-1234@ITLA.EDU.DO ")).toBe("2024-1234");
     expect(extractMatricula("docente.prueba@itla.edu.do")).toBe("docente.prueba");
     expect(extractMatricula("invalido")).toBe("");

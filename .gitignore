@@ -44,3 +44,6 @@ service-account*.json
 firebase-debug.log
 
 assets-src/
+
+blosm_*.zip
+blosm_cache/

@@ -66,8 +66,17 @@ export function dropPosition(origin: Pick<Vec3, "x" | "z">, dx: number, dz: numb
   };
 }
 
-/** Al menos una vuelta del catálogo. Cada vuelta visita todo el campus. */
-export function generateWorldLoot(totalPlayers: number): WorldItemLike[] {
+function shufflePoints(points: readonly Vec3[], rng: () => number): Vec3[] {
+  const copy = [...points];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/** Al menos una vuelta del catálogo. Cada vuelta visita todo el campus; las mochilas rotan aleatoriamente cada partida. */
+export function generateWorldLoot(totalPlayers: number, rng: () => number = Math.random): WorldItemLike[] {
   const items: WorldItemLike[] = [];
   const distribute = (count: number, points: readonly Vec3[], catalog: readonly string[]) => {
     for (let i = 0; i < count; i += 1) {
@@ -88,7 +97,8 @@ export function generateWorldLoot(totalPlayers: number): WorldItemLike[] {
   };
   const loot = ITEMS.filter((item) => item.id !== "BACKPACK").map((item) => item.id);
   const population = Number.isFinite(totalPlayers) ? Math.max(0, Math.floor(totalPlayers)) : 0;
-  distribute(getBackpackCount(population), SPAWN_BACKPACK_POINTS, ["BACKPACK"]);
+  const randomizedBackpackPoints = shufflePoints(SPAWN_BACKPACK_POINTS, rng);
+  distribute(getBackpackCount(population), randomizedBackpackPoints, ["BACKPACK"]);
   distribute(Math.max(loot.length, population * LOOT_PER_PLAYER), SPAWN_LOOT_POINTS, loot);
   return items;
 }

@@ -10,8 +10,9 @@ export function BusHUD({ me, players, edit, roster }: {
 }) {
   const team = useGameStore((s) => s.teams.find((t) => t.id === me.teamId));
   const seat = BUS_SEATS_BY_ID[me.seatId];
-  const ready = players.filter((p) => p.isReady).length;
-  const sides = new Set(players.map((p) => p.teamId || p.sessionId)).size;
+  const humans = players.filter((p) => !p.npcModel);
+  const ready = humans.filter((p) => p.isReady).length;
+  const sides = new Set(humans.map((p) => p.teamId || p.sessionId)).size;
 
   return (
     <section className="hud-card boarding">
@@ -29,8 +30,29 @@ export function BusHUD({ me, players, edit, roster }: {
         <span className={sides >= MIN_STARTING_SIDES ? "text-emerald-300" : "text-amber-200"}>
           {sides} / {MIN_STARTING_SIDES} bandos
         </span>
-        <span>{ready} de {players.length} listos</span>
+        <span>{ready} de {humans.length} listos</span>
       </div>
+      <ul
+        aria-label="Estado de jugadores en el bus"
+        className="mb-3 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-slate-700/60 bg-slate-950/50 p-2 text-xs"
+      >
+        {humans.map((p) => (
+          <li key={p.sessionId} className="flex items-center justify-between gap-2">
+            <span className="truncate font-semibold text-slate-100">
+              {p.displayName}{p.sessionId === me.sessionId ? " (tú)" : ""}
+            </span>
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                p.isReady
+                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                  : "bg-amber-500/15 text-amber-200 border border-amber-400/35"
+              }`}
+            >
+              {p.isReady ? "Listo" : "Pendiente"}
+            </span>
+          </li>
+        ))}
+      </ul>
       <div className="flex gap-2">
         <button className="hud-btn" onClick={roster}>Hacer equipo</button>
         <button className={`hud-btn flex-1 ${me.isReady ? "confirm" : "primary"}`}

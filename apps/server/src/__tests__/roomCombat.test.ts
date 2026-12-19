@@ -99,4 +99,21 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
     expect(bea).toMatchObject({ handItemId: "", hp: 100, animState: "idle" });
     expect(clients.get("bea")!.send).toHaveBeenCalledWith(SERVER_MESSAGES.COMBAT_FEEDBACK, expect.objectContaining({ kind: "heal", amount: 50 }));
   });
+
+  it("recluta un NPC al instante en Pre-Purga sin quedar esperando voto de red", async () => {
+    const { room, send } = await roomHarness(["ana", "bea"]);
+    const { players, teams, mergeProposals } = room.state;
+    const ana = players.get("ana")!;
+    room.state.phase = "PRE_PURGE";
+    (room as unknown as { spawnNpcs: () => void }).spawnNpcs();
+    const alex = players.get("npc:alex")!;
+    expect(alex).toBeDefined();
+    ana.x = alex.x + 1;
+    ana.z = alex.z;
+    send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: alex.sessionId });
+    expect(mergeProposals.size).toBe(0);
+    expect(teams.size).toBe(1);
+    expect(alex.teamId).toBe(ana.teamId);
+    expect(ana.teamId).not.toBe("");
+  });
 });

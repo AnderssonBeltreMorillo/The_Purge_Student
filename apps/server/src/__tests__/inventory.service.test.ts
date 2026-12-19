@@ -139,4 +139,15 @@ describe("InventoryService", () => {
     expect(new Set(full.map(({ x, z }) => `${x},${z}`)).size).toBe(full.length);
     expect(full.every(({ x, y, z }) => y >= 0.30 && !CAMPUS_COLLIDERS.some((box) => pointInsideAABB(x, y, z, box)))).toBe(true);
   });
+
+  it("aleatoriza la ubicación inicial de la mochila entre partidas en puntos válidos", () => {
+    const bagA = generateWorldLoot(2, () => 0).find((i) => i.isBackpack)!;
+    const bagB = generateWorldLoot(2, () => 0.99).find((i) => i.isBackpack)!;
+    expect(bagA).toBeDefined();
+    expect(bagB).toBeDefined();
+    expect(`${bagA.x},${bagA.z}`).not.toBe(`${bagB.x},${bagB.z}`);
+    for (const bag of [bagA, bagB]) {
+      expect(CAMPUS_COLLIDERS.some((box) => pointInsideAABB(bag.x, bag.y, bag.z, box))).toBe(false);
+    }
+  });
 });

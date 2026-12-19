@@ -1,7 +1,7 @@
-﻿import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
-import { ZONE_INFIRMARY_ED2, type CampusBuildingDef } from "@purge/shared";
+import { getBuildingOutlinePoints, ZONE_INFIRMARY_ED2, type CampusBuildingDef } from "@purge/shared";
 import { getProceduralTexture } from "../../utils/proceduralTextures";
 import { Sign } from "./LowPoly";
 
@@ -18,54 +18,94 @@ type V3 = [number, number, number];
 
 function useGeo<T extends THREE.BufferGeometry>(factory: () => T, deps: unknown[]) {
   const geo = useMemo(factory, deps);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useMemo(() => () => geo.dispose(), [geo]);
+  useEffect(() => () => geo.dispose(), [geo]);
   return geo;
 }
 
-// S/hourglass outline in local 2D (x,z) around center.
-function buildingOutline(w: number, d: number, segments = 48) {
-  const pts: THREE.Vector2[] = [];
-  for (let i = 0; i < segments; i++) {
-    const t = (i / segments) * Math.PI * 2;
-    // base ellipse/rounded rect blend
-    const cx = Math.cos(t), cz = Math.sin(t);
-    const rx = w / 2, rz = d / 2;
-    // hourglass pinch on east/west + S-like asymmetry
-    const pinch = 1 - 0.22 * Math.pow(Math.sin(t), 2) * Math.max(0, Math.cos(t) * 0.6 + Math.sin(t * 2) * 0.25 + 1);
-    const sway = 1 + 0.08 * Math.sin(t * 2 + 0.6);
-    const rr = 0.78 + 0.22 * Math.pow(Math.abs(cx) * Math.abs(cz), 0.3); // soften corners
-    pts.push(new THREE.Vector2(cx * rx * pinch * sway * rr, cz * rz * (1 - 0.12 * Math.pow(Math.cos(t), 2)) * rr));
-  }
-  return pts;
+// Contorno curvo idéntico al usado por los colliders físicos en `@purge/shared`.
+function buildingOutline(w: number, d: number, cornerRadius = 3.2, arcSteps = 6): THREE.Vector2[] {
+  return getBuildingOutlinePoints(w, d, cornerRadius, arcSteps).map((p) => new THREE.Vector2(p.x, p.z));
+}
+
+function isEntranceGap(
+  mx: number,
+  mz: number,
+  w: number,
+  d: number,
+  entrances: ReadonlyArray<{ side: string; centerX?: number; centerZ?: number; width: number }>,
+  depthMargin = 1.2,
+  widthPadding = 0.25,
+): boolean {
+  return entrances.some((e) => {
+    if (e.side === "west" || e.side === "east") {
+      const ex = e.side === "west" ? -w / 2 : w / 2;
+      return Math.abs(mx - ex) < depthMargin && Math.abs(mz - (e.centerZ ?? 0)) < e.width / 2 + widthPadding;
+    }
+    const ez = e.side === "north" ? -d / 2 : d / 2;
+    return Math.abs(mz - ez) < depthMargin && Math.abs(mx - (e.centerX ?? 0)) < e.width / 2 + widthPadding;
+  });
 }
 
 function makeFloorGeo(w: number, d: number) {
-  const pts = buildingOutline(w - 1.25, d - 1.25, 64);
+  const pts = buildingOutline(w - 0.5, d - 0.5, 3.0, 6);
   const shape = new THREE.Shape(pts);
-  const geo = new THREE.ShapeGeometry(shape, 32);
+  const geo = new THREE.ShapeGeometry(shape, 16);
   geo.rotateX(-Math.PI / 2);
   return geo;
 }
 
-function HedgeRing({ w, d }: { w: number; d: number }) {
-  const pts = buildingOutline(w + 0.9, d + 0.9, 40);
+function HedgeRing({
+  w,
+  d,
+  entrances,
+}: {
+  w: number;
+  d: number;
+  entrances: ReadonlyArray<{ side: string; centerX?: number; centerZ?: number; width: number }>;
+}) {
+  const pts = useMemo(() => {
+    const base = buildingOutline(w + 1.1, d + 1.1, 3.6, 5);
+    const sampled: Array<{ x: number; z: number; angle: number }> = [];
+    for (let i = 0; i < base.length; i += 1) {
+      const a = base[i];
+      const b = base[(i + 1) % base.length];
+      const dx = b.x - a.x;
+      const dz = b.y - a.y;
+      const len = Math.hypot(dx, dz);
+      const steps = Math.max(1, Math.round(len / 1.4));
+      const angle = Math.atan2(dx, dz);
+      for (let s = 0; s < steps; s += 1) {
+        const t = (s + 0.5) / steps;
+        const x = a.x + dx * t;
+        const z = a.y + dz * t;
+        if (isEntranceGap(x, z, w, d, entrances, 2.2, 0.9)) continue;
+        sampled.push({ x, z, angle });
+      }
+    }
+    return sampled;
+  }, [w, d, entrances]);
   const count = pts.length;
   const geo = useGeo(() => new THREE.BoxGeometry(0.9, 0.55, 0.7), []);
   const flowerGeo = useGeo(() => new THREE.SphereGeometry(0.08, 6, 6), []);
   const ref = useMemo(() => {
-    const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: C.green, roughness: 1 }), count);
-    const fm = new THREE.InstancedMesh(flowerGeo, new THREE.MeshStandardMaterial({ color: "#d84b5a", roughness: 0.8 }), count);
+    const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: C.green, roughness: 1 }), Math.max(1, count));
+    const fm = new THREE.InstancedMesh(flowerGeo, new THREE.MeshStandardMaterial({ color: "#d84b5a", roughness: 0.8 }), Math.max(1, count));
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < count; i++) {
-      const p = pts[i]; const n = pts[(i + 1) % count];
-      const a = Math.atan2(n.x - p.x, n.y - p.y);
-      dummy.position.set(p.x, 0.28, p.y); dummy.rotation.set(0, a, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+    for (let i = 0; i < count; i += 1) {
+      const p = pts[i];
+      dummy.position.set(p.x, 0.28, p.z);
+      dummy.rotation.set(0, p.angle, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
       m.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(p.x, 0.58, p.y); dummy.scale.set(1,1,1); dummy.updateMatrix();
+      dummy.position.set(p.x, 0.58, p.z);
+      dummy.updateMatrix();
       fm.setMatrixAt(i, dummy.matrix);
     }
-    m.instanceMatrix.needsUpdate = true; fm.instanceMatrix.needsUpdate = true;
+    m.count = count;
+    fm.count = count;
+    m.instanceMatrix.needsUpdate = true;
+    fm.instanceMatrix.needsUpdate = true;
     return { m, fm };
   }, [count, geo, flowerGeo, pts]);
   return <><primitive object={ref.m} /><primitive object={ref.fm} /></>;
@@ -86,8 +126,17 @@ function EntranceMark({ b }: { b: CampusBuildingDef }) {
       <mesh position={[0, 3.6, 0.8]} castShadow><boxGeometry args={[w + 2.2, 0.18, 1.8]} /><meshStandardMaterial color={C.blue} roughness={0.45} metalness={0.2} /></mesh>
       <mesh position={[0, 3.15, 1.6]}><boxGeometry args={[w + 2.2, 0.08, 0.2]} /><meshStandardMaterial color={C.white} /></mesh>
       {[-1,1].map(s => <mesh key={s} position={[s*(w/2+0.8),1.8,1.5]} castShadow><cylinderGeometry args={[0.1,0.12,3.6,10]} /><meshStandardMaterial color="#cfd8df" metalness={0.4} roughness={0.3} /></mesh>)}
-      {/* glass doors */}
-      <mesh position={[0, 1.35, 0.05]}><boxGeometry args={[w-0.2, 2.7, 0.08]} /><meshStandardMaterial color={C.doorGlass} transparent opacity={0.35} roughness={0.1} metalness={0.2} /></mesh>
+      {/* open doorway side frames (no blocking center panel) */}
+      {[-1, 1].map((s) => (
+        <mesh key={`frame-${s}`} position={[s * (w / 2 - 0.12), 1.4, 0.05]}>
+          <boxGeometry args={[0.16, 2.8, 0.18]} />
+          <meshStandardMaterial color={C.ink} roughness={0.5} metalness={0.3} />
+        </mesh>
+      ))}
+      <mesh position={[0, 2.82, 0.05]}>
+        <boxGeometry args={[w, 0.18, 0.18]} />
+        <meshStandardMaterial color={C.ink} roughness={0.5} metalness={0.3} />
+      </mesh>
       {/* stairs hint next to central */}
       <group position={[w/2 + 1.4, 0, -0.4]}>
         <mesh position={[0,0.25,0]} castShadow><boxGeometry args={[1.6,0.5,2.2]} /><meshStandardMaterial color="#d8d4ca" /></mesh>
@@ -110,16 +159,33 @@ function BuildingSign({ b }: { b: CampusBuildingDef }) {
   const name = b.name === 'Edificio 1' ? 'EDIFICIO 1' : b.name === 'Edificio 2' ? 'EDIFICIO 2' : b.name === 'Edificio 3' ? 'EDIFICIO 3' : b.name === 'Edificio 4' ? 'EDIFICIO 4' : b.name.toUpperCase();
   return (
     <group position={[x + outX * 1.2, 0, z + outZ * 1.2]} rotation={[0, yaw, 0]}>
-      <Sign text={name} position={[0, 4.4, 0]} yaw={0} width={4.8} height={0.8} color={C.blue} />
-      {shape.number && <Sign text={shape.number} position={[0, 6.8, -0.4]} yaw={0} width={1.4} height={1.2} color={C.blue} />}
+      {/* Main building sign mounted on fascia connected to canopy */}
+      <mesh position={[0, 4.4, -0.58]} castShadow>
+        <boxGeometry args={[5.0, 0.92, 1.05]} />
+        <meshStandardMaterial color={C.ink} roughness={0.55} />
+      </mesh>
+      <Sign text={name} position={[0, 4.4, -0.04]} yaw={0} width={4.8} height={0.8} color={C.blue} />
+      {shape.number && (
+        <group position={[0, 6.25, -1.05]}>
+          <mesh position={[0, 0, -0.08]} castShadow>
+            <boxGeometry args={[1.54, 1.32, 0.16]} />
+            <meshStandardMaterial color={C.ink} roughness={0.55} />
+          </mesh>
+          <Sign text={shape.number} position={[0, 0, 0.01]} yaw={0} width={1.4} height={1.2} color={C.blue} />
+        </group>
+      )}
       {/* side accent tower/frame */}
       <mesh position={[e.width/2 + 2.4, 3.2, -1.2]} castShadow>
         <boxGeometry args={[1.1, 6.4, 1.1]} />
         <meshStandardMaterial color={accent} roughness={0.45} metalness={0.15} />
       </mesh>
       {shape.number === '2' && (
-        <group position={[-e.width/2 - 2.2, 5.3, -1.0]}>
-          <Sign text="ITLA" position={[0,0,0]} yaw={0} width={3.4} height={0.9} color={C.blue} />
+        <group position={[-e.width/2 - 2.2, 5.1, -1.12]}>
+          <mesh position={[0, 0, -0.08]} castShadow>
+            <boxGeometry args={[3.56, 1.02, 0.16]} />
+            <meshStandardMaterial color={C.ink} roughness={0.55} />
+          </mesh>
+          <Sign text="ITLA" position={[0, 0, 0.01]} yaw={0} width={3.4} height={0.9} color={C.blue} />
         </group>
       )}
       {shape.number === '3' && (
@@ -309,24 +375,31 @@ function CurvedWallPanels({ w, d, entrances }: { w:number; d:number; entrances: 
   const mat = useMemo(() => new THREE.MeshStandardMaterial({ color: C.cream, roughness: 0.78, metalness: 0.05 }), []);
   const glassMat = useMemo(() => new THREE.MeshPhysicalMaterial({ color: C.glass, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.72, clearcoat: 0.6 }), []);
   const data = useMemo(() => {
-    const pts = buildingOutline(w, d, 72);
+    // Centerline inset by 0.225 m so the 0.45 m thick visual wall sits flush with [minX..maxX] x [minZ..maxZ] colliders.
+    const pts = buildingOutline(w - 0.45, d - 0.45, 2.975, 6);
     const items: Array<{pos:V3; rot:V3; scale:V3; glass:boolean}> = [];
-    const isGap = (x:number,z:number) => entrances.some(e => {
-      if (e.side==='west' || e.side==='east') { const ex = e.side==='west'?-w/2:w/2; return Math.abs(x-ex) < 1.4 && Math.abs(z-((e.centerZ ?? 0))) < (e.width/2+0.5); }
-      const ez = e.side==='north'?-d/2:d/2; return Math.abs(z-ez) < 1.4 && Math.abs(x-((e.centerX ?? 0))) < (e.width/2+0.5);
-    });
-    for (let i=0;i<pts.length;i++){
-      const a=pts[i], b=pts[(i+1)%pts.length];
-      const mx=(a.x+b.x)/2, mz=(a.y+b.y)/2;
-      const dx=b.x-a.x, dz=b.y-a.y; const len=Math.hypot(dx,dz); if(len<0.01) continue;
-      const ang=Math.atan2(dx,dz);
-      if (isGap(mx,mz)) continue;
-      items.push({pos:[mx,3.1,mz], rot:[0,ang,0], scale:[len+0.06,6.2,0.45], glass:false});
-      items.push({pos:[mx,1.75,mz], rot:[0,ang,0], scale:[len+0.06,1.4,0.5], glass:true});
-      items.push({pos:[mx,4.4,mz], rot:[0,ang,0], scale:[len+0.06,1.1,0.5], glass:true});
+    for (let i = 0; i < pts.length; i += 1) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const dx = b.x - a.x, dz = b.y - a.y;
+      const totalLen = Math.hypot(dx, dz);
+      if (totalLen < 0.05) continue;
+      // Subdivide straight walls so entrance gaps carve cleanly without blocking doorways.
+      const subSteps = Math.max(1, Math.ceil(totalLen / 1.0));
+      const ang = Math.atan2(dx, dz);
+      for (let s = 0; s < subSteps; s += 1) {
+        const t0 = s / subSteps;
+        const t1 = (s + 1) / subSteps;
+        const mx = a.x + dx * ((t0 + t1) / 2);
+        const mz = a.y + dz * ((t0 + t1) / 2);
+        const len = totalLen / subSteps;
+        if (isEntranceGap(mx, mz, w, d, entrances, 0.9, 0.05)) continue;
+        items.push({ pos: [mx, 3.1, mz], rot: [0, ang, 0], scale: [0.45, 6.2, len + 0.04], glass: false });
+        items.push({ pos: [mx, 1.75, mz], rot: [0, ang, 0], scale: [0.5, 1.4, len + 0.04], glass: true });
+        items.push({ pos: [mx, 4.4, mz], rot: [0, ang, 0], scale: [0.5, 1.1, len + 0.04], glass: true });
+      }
     }
     return items;
-  }, [w,d,entrances]);
+  }, [w, d, entrances]);
   const wallRef = useMemo(()=>{ const m=new THREE.InstancedMesh(geo,mat, Math.max(1,data.filter(i=>!i.glass).length)); const dm=new THREE.Object3D(); let k=0; for(const it of data){ if(it.glass) continue; dm.position.set(...it.pos); dm.rotation.set(...it.rot); dm.scale.set(...it.scale); dm.updateMatrix(); m.setMatrixAt(k++,dm.matrix);} m.count=k; m.instanceMatrix.needsUpdate=true; m.castShadow=true; m.receiveShadow=true; return m; },[data,geo,mat]);
   const glassRef = useMemo(()=>{ const m=new THREE.InstancedMesh(geo,glassMat, Math.max(1,data.filter(i=>i.glass).length)); const dm=new THREE.Object3D(); let k=0; for(const it of data){ if(!it.glass) continue; dm.position.set(...it.pos); dm.rotation.set(...it.rot); dm.scale.set(...it.scale); dm.updateMatrix(); m.setMatrixAt(k++,dm.matrix);} m.count=k; m.instanceMatrix.needsUpdate=true; return m; },[data,geo,glassMat]);
   return <group><primitive object={wallRef}/><primitive object={glassRef}/></group>;
@@ -336,11 +409,11 @@ export const CampusBuilding = memo(function CampusBuilding({ building: b }: { bu
   const w = b.maxX-b.minX, d=b.maxZ-b.minZ;
   const cx=(b.minX+b.maxX)/2, cz=(b.minZ+b.maxZ)/2;
   const roofGeo = useGeo(() => {
-    const pts = buildingOutline(w+0.4, d+0.4, 64);
+    const pts = buildingOutline(w + 0.4, d + 0.4, 3.3, 6);
     const shape = new THREE.Shape(pts);
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.35, bevelEnabled: false });
-    geo.rotateX(-Math.PI/2); geo.translate(0,6.2,0); return geo;
-  }, [w,d]);
+    geo.rotateX(-Math.PI / 2); geo.translate(0, 6.2, 0); return geo;
+  }, [w, d]);
   const floorGeo = useGeo(() => makeFloorGeo(w,d), [w,d]);
   const floorTex = useMemo(() => getProceduralTexture("tileFloor", { repeatX: w/4, repeatY: d/4 }), [w,d]);
   const shape: any = (b as any).shape || {};
@@ -365,7 +438,7 @@ export const CampusBuilding = memo(function CampusBuilding({ building: b }: { bu
           <boxGeometry args={[w-2.2,0.12,d-2.2]} />
           <meshStandardMaterial color="#eceae4" roughness={0.8} transparent opacity={0.25} />
         </mesh>
-        <HedgeRing w={w} d={d} />
+        <HedgeRing w={w} d={d} entrances={entrancesLocal} />
       </group>
 
       <EntranceMark b={b} />

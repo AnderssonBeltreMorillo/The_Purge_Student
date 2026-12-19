@@ -8,6 +8,7 @@ export interface NpcStats {
   readonly hp: number;
   readonly killXp: number;
   readonly damageMultiplier: number;
+  readonly attackCooldownMultiplier: number;
   readonly reactionMs: number;
   readonly detectionM: number;
   readonly speed: number;
@@ -15,21 +16,24 @@ export interface NpcStats {
 }
 
 const normal: NpcStats = {
-  difficulty: "normal", hp: BASE_HEALTH, killXp: XP_KILL, damageMultiplier: 1,
-  reactionMs: 620, detectionM: 11, speed: 0.72, evade: 0.22,
+  difficulty: "normal", hp: BASE_HEALTH, killXp: XP_KILL, damageMultiplier: 0.45, attackCooldownMultiplier: 2.4,
+  reactionMs: 680, detectionM: 9, speed: 0.56, evade: 0.2,
 };
 const coordinator: NpcStats = {
-  difficulty: "ultra", hp: 200, killXp: 125, damageMultiplier: 1.55,
-  reactionMs: 180, detectionM: 22, speed: 0.97, evade: 0.78,
+  difficulty: "ultra", hp: 200, killXp: 125, damageMultiplier: 0.55, attackCooldownMultiplier: 2.3,
+  reactionMs: 360, detectionM: 13, speed: 0.68, evade: 0.45,
 };
 const rosy: NpcStats = {
-  ...coordinator, hp: 300, killXp: 180, damageMultiplier: 1.8, reactionMs: 100, speed: 1, evade: 0.94,
+  ...coordinator, hp: 300, killXp: 180, damageMultiplier: 0.68, attackCooldownMultiplier: 2.2,
+  reactionMs: 260, detectionM: 14, speed: 0.73, evade: 0.55,
 };
 const rector: NpcStats = {
-  ...coordinator, hp: 250, killXp: 250, damageMultiplier: 1.7, reactionMs: 130, speed: 1, evade: 0.89,
+  ...coordinator, hp: 250, killXp: 250, damageMultiplier: 0.64, attackCooldownMultiplier: 2.2,
+  reactionMs: 300, detectionM: 14, speed: 0.71, evade: 0.5,
 };
 const driver: NpcStats = {
-  ...coordinator, hp: 155, killXp: 85, damageMultiplier: 1.4, reactionMs: 250, detectionM: 16, speed: 0.93, evade: 0.64,
+  ...coordinator, hp: 155, killXp: 85, damageMultiplier: 0.55, attackCooldownMultiplier: 2.4,
+  reactionMs: 420, detectionM: 11, speed: 0.64, evade: 0.35,
 };
 
 function entry(displayName: string, x: number, z: number, weapon: ItemId, hostile: NpcStats = normal) {

@@ -109,6 +109,11 @@ export function getNpcDamageMultiplier(attacker: Pick<CombatPlayerLike, "npcMode
   return npcStats(attacker.npcModel, attacker.teamId.trim() !== "").damageMultiplier;
 }
 
+export function getNpcAttackCooldownMultiplier(attacker: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
+  if (!attacker.npcModel) return 1;
+  return npcStats(attacker.npcModel, attacker.teamId.trim() !== "").attackCooldownMultiplier;
+}
+
 export function getNpcIncomingDamageMultiplier(target: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
   if (!target.npcModel) return 1;
   // Aliado a jugadores: dificultad fácil/normal.
@@ -217,7 +222,7 @@ export function performAttack(params: {
 
   // Incluso un fallo consume el enfriamiento del arma usada, no el de la siguiente.
   attacker.lastAttackAt = now;
-  attacker.attackReadyAt = now + Math.round(weapon.useDurationSeconds * 1000);
+  attacker.attackReadyAt = now + Math.round(weapon.useDurationSeconds * 1000 * getNpcAttackCooldownMultiplier(attacker));
   const result: AttackResult = { ok: true, killed: false };
   if (throwStone) {
     const dx = target ? target.x - attacker.x : -Math.sin(attacker.rotY) * range;

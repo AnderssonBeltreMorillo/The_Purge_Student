@@ -1,4 +1,4 @@
-﻿import { CAMPUS_BUILDINGS, CAMPUS_COLLIDERS, CAMPUS_ROADS, MAP_BOUNDS } from "@purge/shared";
+import { CAMPUS_BUILDINGS, CAMPUS_COLLIDERS, CAMPUS_ROADS, MAP_BOUNDS } from "@purge/shared";
 import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { getProceduralTexture } from "../../utils/proceduralTextures";
@@ -102,21 +102,68 @@ function Politecnico() {
   </group>;
 }
 
+function MountedSign({
+  text,
+  position,
+  yaw = 0,
+  width = 3,
+  height = 0.7,
+  color = "#0d3888",
+}: {
+  text: string;
+  position: [number, number, number];
+  yaw?: number;
+  width?: number;
+  height?: number;
+  color?: string;
+}) {
+  const [x, y, z] = position;
+  const postHeight = Math.max(0.4, y - height / 2);
+  const postOffset = Math.max(0.45, width / 2 - 0.35);
+  return (
+    <group position={[x, 0, z]} rotation={[0, yaw, 0]}>
+      {/* Backing board */}
+      <mesh position={[0, y, -0.05]} castShadow receiveShadow>
+        <boxGeometry args={[width + 0.14, height + 0.14, 0.09]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.6} metalness={0.3} />
+      </mesh>
+      <Sign text={text} position={[0, y, 0.005]} yaw={0} width={width} height={height} color={color} />
+      {/* Grounded twin steel posts & concrete bases */}
+      {[-1, 1].map((s) => (
+        <group key={s} position={[s * postOffset, 0, -0.05]}>
+          <mesh position={[0, postHeight / 2, 0]} castShadow>
+            <cylinderGeometry args={[0.055, 0.065, postHeight, 8]} />
+            <meshStandardMaterial color="#64748b" roughness={0.45} metalness={0.5} />
+          </mesh>
+          <mesh position={[0, 0.09, 0]} receiveShadow>
+            <boxGeometry args={[0.26, 0.18, 0.26]} />
+            <meshStandardMaterial color="#94a3b8" roughness={0.85} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
 function BusStop() {
   const [bx, bz] = [(stop.min.x + stop.max.x) / 2, (stop.min.z + stop.max.z) / 2];
-  return <group position={[bx,0,bz]}>
-    <Sign text="PARADA TRANSPORTE ITLA" position={[0,3.2,0]} yaw={0} width={5.8} height={0.7} color="#1f67b3" />
-    <mesh position={[0,0.45,0]} castShadow><boxGeometry args={[1.8,0.5,0.5]} /><meshStandardMaterial color="#8a6a4a" /></mesh>
+  return <group position={[bx, 0, bz]}>
+    <mesh position={[-0.45, 2.78, 0]} castShadow>
+      <boxGeometry args={[0.16, 0.72, 5.9]} />
+      <meshStandardMaterial color="#164e8c" roughness={0.55} />
+    </mesh>
+    <Sign text="PARADA TRANSPORTE ITLA" position={[-0.36, 2.78, 0]} yaw={Math.PI / 2} width={5.6} height={0.62} color="#1f67b3" />
+    <mesh position={[0, 0.45, 0]} castShadow><boxGeometry args={[1.8, 0.5, 0.5]} /><meshStandardMaterial color="#8a6a4a" /></mesh>
   </group>;
 }
 
 function Signs() {
   return <group name="LABELS">
-    <Sign text="Av. Panamericana" position={[-63.9, 2.7, 0]} yaw={Math.PI / 2} width={4.4} height={0.8} />
-    <Sign text="ITLA Rd" position={[0, 2.7, 63.9]} yaw={Math.PI} width={3} height={0.8} />
-    <Sign text="Plaza Central" position={[0, 0.9, 0]} yaw={0} width={3.4} height={0.7} color="#3f7a4a" />
-    <Sign text="Parqueo" position={[-52, 1.2, -2]} yaw={Math.PI/2} width={2.4} height={0.6} color="#475569" />
-    <Sign text="Cancha ITLA" position={[52, 2.8, 22]} yaw={-Math.PI/2} width={3.4} height={0.7} color="#2f7d4f" />
+    <MountedSign text="Av. Panamericana" position={[-63.9, 2.4, 0]} yaw={Math.PI / 2} width={4.4} height={0.8} />
+    <MountedSign text="ITLA Rd" position={[0, 2.4, 63.9]} yaw={Math.PI} width={3.0} height={0.8} />
+    <MountedSign text="Plaza Central" position={[0, 1.15, 0]} yaw={0} width={3.2} height={0.65} color="#3f7a4a" />
+    <MountedSign text="Parqueo" position={[-52, 1.35, -2]} yaw={Math.PI / 2} width={2.4} height={0.6} color="#475569" />
+    <MountedSign text="Cancha ITLA" position={[52, 2.4, 22]} yaw={-Math.PI / 2} width={3.4} height={0.7} color="#2f7d4f" />
   </group>;
 }
 

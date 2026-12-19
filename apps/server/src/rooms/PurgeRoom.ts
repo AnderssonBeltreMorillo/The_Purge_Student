@@ -950,6 +950,16 @@ export class PurgeRoom extends Room<GameState> {
     propState.rejectedIds = new ArraySchema<string>(...prop.rejectedIds);
     this.state.mergeProposals.set(prop.id, propState);
 
+    // Si no quedan votantes humanos pendientes (ej. jugador solo reclutando NPC), consolidar al instante.
+    if (propState.pendingVoterIds.length === 0) {
+      this.resolveMergeProposalById(propState.id);
+      client.send(SERVER_MESSAGES.NOTIFICATION, {
+        code: "NPC_RECRUITED",
+        message: `${target.displayName} se unió a tu equipo.`,
+      });
+      return;
+    }
+
     // notify voters
     for (const voterId of prop.pendingVoterIds) {
       const c = this.clients.find((cc) => cc.sessionId === voterId);
@@ -970,7 +980,16 @@ export class PurgeRoom extends Room<GameState> {
     proposals.set(propState.id, this.mergeProposalToPlain(propState));
     const teams = this.getTeamsMap();
     const players = this.getTeamPlayersMap();
-    const result = voteMergeProposal({ proposals, teams, players, now: Date.now(), proposalId: propState.id, voterSessionId: client.sessionId, accept });
+    const result = voteMergeProposal({
+      proposals,
+      teams,
+      players,
+      now: Date.now(),
+      proposalId: propState.id,
+      voterSessionId: client.sessionId,
+      accept,
+      phase: this.state.phase,
+    });
     if (!result.ok || !result.value) {
       client.send(SERVER_MESSAGES.ERROR, { code: "MERGE_VOTE_REJECTED", message: result.reason ?? "No se pudo votar." });
       return;
@@ -1095,7 +1114,16 @@ export class PurgeRoom extends Room<GameState> {
   }
   private getTeamPlayersMap(): Map<string, TeamPlayerLike> {
     const map = new Map<string, TeamPlayerLike>();
-    this.state.players.forEach((p) => { map.set(p.sessionId, { sessionId: p.sessionId, teamId: p.teamId, isAlive: p.isAlive, immunityUntil: p.immunityUntil, teamsFormedCount: p.teamsFormedCount }); });
+    this.state.players.forEach((p) => {
+      map.set(p.sessionId, {
+        sessionId: p.sessionId,
+        npcModel: p.npcModel,
+        teamId: p.teamId,
+        isAlive: p.isAlive,
+        immunityUntil: p.immunityUntil,
+        teamsFormedCount: p.teamsFormedCount,
+      });
+    });
     return map;
   }
   private getMergeProposalsMap(): Map<string, MergeProposalLike> {

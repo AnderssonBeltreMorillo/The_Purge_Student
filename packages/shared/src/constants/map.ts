@@ -362,6 +362,35 @@ export function isInsideInfirmary(x: number, y: number, z: number): boolean {
   return pointInsideAABB(x, y, z, ZONE_INFIRMARY_ED2);
 }
 
+/**
+ * Contorno curvo compartido (esquinas redondeadas) usado 1:1 entre la geometría 3D
+ * de los edificios (`CampusBuilding.tsx`) y los colliders físicos (`campus-layout.json`).
+ */
+export function getBuildingOutlinePoints(
+  w: number,
+  d: number,
+  cornerRadius = 3.2,
+  arcSteps = 6,
+): Array<{ readonly x: number; readonly z: number }> {
+  const R = Math.min(cornerRadius, w / 4, d / 4);
+  const hw = w / 2;
+  const hd = d / 2;
+  const pts: Array<{ readonly x: number; readonly z: number }> = [];
+  const corners = [
+    { cx: hw - R, cz: -hd + R, a0: -Math.PI / 2, a1: 0 },        // NE
+    { cx: hw - R, cz: hd - R, a0: 0, a1: Math.PI / 2 },          // SE
+    { cx: -hw + R, cz: hd - R, a0: Math.PI / 2, a1: Math.PI },   // SW
+    { cx: -hw + R, cz: -hd + R, a0: Math.PI, a1: 1.5 * Math.PI }, // NW
+  ];
+  for (const corner of corners) {
+    for (let i = 0; i <= arcSteps; i += 1) {
+      const t = corner.a0 + ((corner.a1 - corner.a0) * i) / arcSteps;
+      pts.push({ x: corner.cx + Math.cos(t) * R, z: corner.cz + Math.sin(t) * R });
+    }
+  }
+  return pts;
+}
+
 /** Clamp de un valor. */
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));

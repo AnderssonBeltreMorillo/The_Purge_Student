@@ -1,4 +1,5 @@
-import { createPortal, useFrame, useLoader } from "@react-three/fiber";
+import { useGLTF } from "@react-three/drei";
+import { createPortal, useFrame } from "@react-three/fiber";
 import { Component, memo, Suspense, useEffect, useMemo, useRef, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import {
   AnimationMixer,
@@ -19,12 +20,12 @@ import {
   type Object3D,
   type Skeleton,
 } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import {
   ATTACK_ANIMATION_MS,
   MEDKIT_USE_MS,
   NPC_ANIMATIONS_URL,
+  NPC_MODELS,
   characterModelUrl,
   isNamedNpcModel,
   resolveClothingPalette,
@@ -55,8 +56,6 @@ export interface MixamoAvatarProps {
   readonly groupName?: string;
   readonly disableThrottle?: boolean;
 }
-
-const WHITE = new Color(0xffffff);
 
 // Mallas y materiales que NUNCA deben teñirse (piel, rostro, ojos, pestañas, cabello, calzado, emblema ITLA).
 const EXCLUDED_MESH_RE = /body|head|face|skin|hair|eyelash|eyeleash|eye|teeth|shoe|sneaker|heel|boot|hand/i;
@@ -117,21 +116,31 @@ function isHeadOnlySkinnedMesh(mesh: SkinnedMesh): boolean {
   return true;
 }
 
-function buildLinearTint(hex: string, lift: number): Color {
-  const c = new Color(hex);
-  if (lift > 1) {
-    // Mezcla leve hacia blanco + realce para que telas oscuras con mapa difuso muestren el tinte con claridad.
-    c.lerp(WHITE, 0.18).multiplyScalar(lift);
-  }
-  return c;
-}
-
 function tintSeparateMaterial(base: Material, hex: string): Material {
   const cloned = base.clone();
   if (cloned instanceof MeshStandardMaterial) {
     if (cloned.map) {
-      // Malla con textura (jody/louise/megan): conserva pliegues y detalle sin oscurecer en exceso.
-      cloned.color.copy(new Color(hex).lerp(WHITE, 0.2));
+      // Malla de ropa con textura (jody/louise/megan): recolorea preservando pliegues incluso en telas oscuras.
+      const tint = new Color(hex);
+      cloned.color.setHex(0xffffff);
+      cloned.customProgramCacheKey = () => "mixamo-cloth-mat-v1";
+      cloned.onBeforeCompile = (shader) => {
+        shader.uniforms.uClothTint = { value: tint };
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            "#include <common>",
+            "#include <common>\nuniform vec3 uClothTint;",
+          )
+          .replace(
+            "#include <map_fragment>",
+            `#include <map_fragment>
+            {
+              float texLuma = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+              float fabricShade = clamp( 0.58 + sqrt( max( texLuma, 0.0 ) ) * 1.18, 0.52, 1.14 );
+              diffuseColor.rgb = uClothTint * fabricShade;
+            }`,
+          );
+      };
     } else {
       // Material de color sólido PBR (leonard/roth): aplica el color exacto de prenda.
       cloned.color.set(hex);
@@ -155,9 +164,10 @@ function tintSingleMeshByBones(
 
   const zones: BoneZone[] = bones.map((b) => classifyBone(b.name));
   const vertexCount = skinIndex.count;
-  const colors = new Float32Array(vertexCount * 3);
-  const topColor = topHex ? buildLinearTint(topHex, 2.0) : null;
-  const bottomColor = bottomHex ? buildLinearTint(bottomHex, 1.55) : null;
+  // RGBA por vértice: RGB = color de prenda elegido, A = máscara (0 = piel/rostro/cabello/manos/calzado intactos, 1 = ropa).
+  const colors = new Float32Array(vertexCount * 4);
+  const topColor = topHex ? new Color(topHex) : null;
+  const bottomColor = bottomHex ? new Color(bottomHex) : null;
 
   for (let i = 0; i < vertexCount; i += 1) {
     let protectedW = 0;
@@ -172,33 +182,53 @@ function tintSingleMeshByBones(
       else if (zone === "bottom") bottomW += w;
     }
 
-    const offset = i * 3;
-    // Piel, rostro, cuello, ojos, cabello, manos y calzado siempre quedan sin tinte (1, 1, 1).
+    const offset = i * 4;
+    // Piel, rostro, cuello, ojos, gafas, cabello, manos y calzado siempre quedan sin tinte (alpha = 0).
     if (protectedW > 0.02) {
       colors[offset] = 1;
       colors[offset + 1] = 1;
       colors[offset + 2] = 1;
+      colors[offset + 3] = 0;
     } else if (topColor && topW >= bottomW && topW > 0.1) {
       colors[offset] = topColor.r;
       colors[offset + 1] = topColor.g;
       colors[offset + 2] = topColor.b;
+      colors[offset + 3] = 1;
     } else if (bottomColor && bottomW > 0.1) {
       colors[offset] = bottomColor.r;
       colors[offset + 1] = bottomColor.g;
       colors[offset + 2] = bottomColor.b;
+      colors[offset + 3] = 1;
     } else {
       colors[offset] = 1;
       colors[offset + 1] = 1;
       colors[offset + 2] = 1;
+      colors[offset + 3] = 0;
     }
   }
 
   const clonedGeo = baseGeo.clone();
-  clonedGeo.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  clonedGeo.setAttribute("color", new Float32BufferAttribute(colors, 4));
 
   const clonedMat = baseMat.clone();
   if (clonedMat instanceof MeshStandardMaterial) {
     clonedMat.vertexColors = true;
+    clonedMat.customProgramCacheKey = () => "mixamo-cloth-recolor-v1";
+    clonedMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <color_fragment>",
+        `#if defined( USE_COLOR_ALPHA )
+          float clothMask = clamp( vColor.a, 0.0, 1.0 );
+          float texLuma = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+          // Conserva pliegues/textura sobre telas oscuras (alex/james) sin aplastar el color elegido a negro.
+          float fabricShade = clamp( 0.62 + sqrt( max( texLuma, 0.0 ) ) * 1.45, 0.55, 1.15 );
+          vec3 recolored = vColor.rgb * fabricShade;
+          diffuseColor.rgb = mix( diffuseColor.rgb, recolored, clothMask );
+        #elif defined( USE_COLOR )
+          diffuseColor.rgb *= vColor.rgb;
+        #endif`,
+      );
+    };
     clonedMat.needsUpdate = true;
   }
 
@@ -248,14 +278,17 @@ function PlayerNameBadge({
     if (head.current) {
       head.current.getWorldPosition(point);
       label.position.copy(label.parent.worldToLocal(point));
-      label.position.y += 0.34;
+      label.position.y += seated ? 0.24 : 0.34;
     } else {
-      label.position.set(0, seated ? 1.55 : 2.02, 0);
+      label.position.set(0, seated ? 1.38 : 2.02, 0);
     }
   });
 
+  // En el bus los asientos están a 0.62 m de separación: reducimos el nameplate para evitar solapamientos.
+  const badgeScale: [number, number, number] = seated ? [0.46, 0.095, 1] : [0.86, 0.161, 1];
+
   return (
-    <sprite ref={sprite} scale={[0.86, 0.161, 1]}>
+    <sprite ref={sprite} scale={badgeScale}>
       <spriteMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
     </sprite>
   );
@@ -274,8 +307,8 @@ function Rig({
   props: MixamoAvatarProps;
   headTarget: MutableRefObject<Object3D | null>;
 }) {
-  const gltf = useLoader(GLTFLoader, characterModelUrl(props.model));
-  const library = useLoader(GLTFLoader, NPC_ANIMATIONS_URL);
+  const gltf = useGLTF(characterModelUrl(props.model));
+  const library = useGLTF(NPC_ANIMATIONS_URL);
 
   const instance = useMemo(() => {
     const root = clone(gltf.scene);
@@ -563,4 +596,16 @@ export const MixamoAvatar = memo(function MixamoAvatar(props: MixamoAvatarProps)
   );
 });
 
-useLoader.preload(GLTFLoader, NPC_ANIMATIONS_URL);
+let preloadedAllModels = false;
+
+/** Precarga animations.glb y los 13 modelos .glb en caché durante el lobby para eliminar el tirón al entrar a Pre-Purga. */
+export function preloadMixamoAssets(): void {
+  if (preloadedAllModels) return;
+  preloadedAllModels = true;
+  useGLTF.preload(NPC_ANIMATIONS_URL);
+  for (const model of NPC_MODELS) {
+    useGLTF.preload(characterModelUrl(model));
+  }
+}
+
+useGLTF.preload(NPC_ANIMATIONS_URL);

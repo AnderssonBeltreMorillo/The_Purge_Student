@@ -20,10 +20,12 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const medical = phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
   const hasMedkit = me.handItemId === "MEDKIT" || me.pocketItemId === "MEDKIT" || me.backpackMedkits > 0;
   const distance = (p: PlayerSnapshot) => Math.hypot(me.x - p.x, me.y - p.y, me.z - p.z);
-  const closest = players.filter((p) => p.isAlive && p.sessionId !== me.sessionId && distance(p) <= TEAM_MERGE_DISTANCE_M)
+  const closest = players
+    .filter((p) => p.isAlive && p.sessionId !== me.sessionId && distance(p) <= TEAM_MERGE_DISTANCE_M)
     .sort((a, b) => distance(a) - distance(b));
   const side = (p: PlayerSnapshot) => p.teamId ? players.filter((q) => q.teamId === p.teamId) : [p];
   const mine = side(me);
+
   const invitee = canInvite ? closest.find((p) => {
     if (p.teamId && (p.npcModel || p.teamId === me.teamId)) return false;
     const participants = [...mine, ...side(p)];
@@ -31,11 +33,30 @@ export function Interactions({ me, players, canInvite, now, revive }: {
     if (phase !== "PRE_PURGE" && participants.some((q) => q.npcModel)) return false;
     return campusSegmentFraction(me, p) === 1;
   }) : undefined;
+
+  // NPC cercano no reclutable: mostramos motivo breve en HUD y permitimos feedback al pulsar R.
+  const nearbyNpc = !invitee ? closest.find((p) => p.npcModel && (!me.teamId || p.teamId !== me.teamId)) : undefined;
+  let npcBlockedReason: string | null = null;
+  if (nearbyNpc) {
+    if (nearbyNpc.teamId) {
+      npcBlockedReason = "Ya reclutado por otro equipo";
+    } else if (phase !== "PRE_PURGE") {
+      npcBlockedReason = "No reclutable fuera de Pre-Purga";
+    } else if (!canInvite) {
+      npcBlockedReason = "Solo el líder puede reclutar";
+    } else if ([...mine, ...side(nearbyNpc)].length > MAX_TEAM_SIZE) {
+      npcBlockedReason = `Sin espacio en el equipo (máx. ${MAX_TEAM_SIZE})`;
+    } else if (campusSegmentFraction(me, nearbyNpc) < 1) {
+      npcBlockedReason = "Obstáculo entre tú y el NPC";
+    }
+  }
+
   const receiver = medical && hasMedkit && me.teamId ? closest.find((p) =>
     p.teamId === me.teamId && distance(p) <= MEDKIT_GIVE_DISTANCE_M && campusSegmentFraction(me, p) === 1) : undefined;
   const showRevive = medical && me.inInfirmary && me.teamId && players.some((p) => p.teamId === me.teamId && !p.isAlive);
   const receiverId = receiver?.sessionId;
   const inviteeId = invitee?.sessionId;
+  const blockedNpcId = nearbyNpc?.sessionId;
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -43,13 +64,16 @@ export function Interactions({ me, players, canInvite, now, revive }: {
       if (e.code === "KeyH") {
         if (healing) room.sendUseMedkitCancel(); else room.sendUseMedkitStart();
       }
-      if (e.code === "KeyR" && inviteeId) room.sendTeamMergeRequest(inviteeId);
+      if (e.code === "KeyR") {
+        if (inviteeId) room.sendTeamMergeRequest(inviteeId);
+        else if (blockedNpcId) room.sendTeamMergeRequest(blockedNpcId);
+      }
       if (e.code === "KeyT" && receiverId) room.sendGiveMedkit(receiverId);
       if (e.code === "KeyV" && showRevive) revive();
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [healing, receiverId, inviteeId, showRevive, revive]);
+  }, [healing, receiverId, inviteeId, blockedNpcId, showRevive, revive]);
 
   if (healing) {
     return (
@@ -67,9 +91,19 @@ export function Interactions({ me, players, canInvite, now, revive }: {
       {showRevive && <button className="hud-btn confirm" onClick={revive}>
         {!touch && <kbd>V</kbd>}Enfermería · Revivir ({REVIVE_COST_POINTS} pts)
       </button>}
-      {invitee && <button className="hud-btn" onClick={() => room.sendTeamMergeRequest(invitee.sessionId)}>
-        {!touch && <kbd>R</kbd>}{invitee.npcModel ? "Reclutar a" : "Hacer equipo con"} {invitee.displayName}
+      {invitee && <button className={`hud-btn ${invitee.npcModel ? "confirm" : ""}`} onClick={() => room.sendTeamMergeRequest(invitee.sessionId)}>
+        {!touch && <kbd>R</kbd>}{invitee.npcModel ? `Reclutar NPC · ${invitee.displayName}` : `Hacer equipo con ${invitee.displayName}`}
       </button>}
+      {nearbyNpc && npcBlockedReason && (
+        <button
+          type="button"
+          className="hud-btn opacity-80"
+          onClick={() => room.sendTeamMergeRequest(nearbyNpc.sessionId)}
+          title={npcBlockedReason}
+        >
+          {nearbyNpc.displayName} · <span className="text-amber-300">{npcBlockedReason}</span>
+        </button>
+      )}
       {receiver && <button className="hud-btn confirm" onClick={() => room.sendGiveMedkit(receiver.sessionId)}>
         {!touch && <kbd>T</kbd>}Dar botiquín a {receiver.displayName}
       </button>}

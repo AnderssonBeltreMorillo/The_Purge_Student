@@ -38,17 +38,36 @@ export function InventoryHUD({ me, now }: { me: PlayerSnapshot; now: number }) {
       ]
     : [{ label: "Bolsillo", id: me.pocketItemId }];
 
+  const medkitInHand = handItemId === "MEDKIT";
+  const healing = me.animState === "heal" || me.healingUntil > now;
+
   return (
     <div className="hotbar" role="group" aria-label={hasBackpack ? "Inventario con mochila" : "Inventario sin mochila"}>
-      <div className="equipped" title={hand?.name}>
-        <small>{remaining > 0 ? `${(remaining / 1000).toFixed(1)} s` : "Mano"}</small>
-        <strong>{hand?.name ?? "Vacía"}</strong>
-      </div>
+      {medkitInHand ? (
+        <button
+          className="equipped"
+          onClick={() => (healing ? purgeRoomClient.sendUseMedkitCancel() : purgeRoomClient.sendUseMedkitStart())}
+          title="Usar botiquín (H o clic izquierdo)"
+        >
+          <small>{!touch && <kbd>H</kbd>}Mano · Clic</small>
+          <strong>✚ {hand?.name}</strong>
+        </button>
+      ) : (
+        <div className="equipped" title={hand?.name}>
+          <small>{remaining > 0 ? `${(remaining / 1000).toFixed(1)} s` : "Mano"}</small>
+          <strong>{hand?.name ?? "Vacía"}</strong>
+        </div>
+      )}
       {slots.map(({ id, label }, i) => {
         const name = ITEMS.find((item) => item.id === id)?.name;
+        const isMedkitSlot = id === "MEDKIT" && (!hasBackpack || me.backpackMedkits > 0);
         return (
-          <button key={label} onClick={() => swap(i + 2, hasBackpack)} title={`Intercambiar con mano: ${name ?? label}`}>
-            <small>{!touch && <kbd>{i + 2}</kbd>}{label}</small>
+          <button
+            key={label}
+            onClick={() => swap(i + 2, hasBackpack)}
+            title={isMedkitSlot ? "Pulsa H para curarte o clic/tecla para intercambiar con mano" : `Intercambiar con mano: ${name ?? label}`}
+          >
+            <small>{!touch && <kbd>{i + 2}</kbd>}{label}{isMedkitSlot && !touch ? " · H" : ""}</small>
             <strong>{hasBackpack && id === "MEDKIT"
               ? `✚ ${me.backpackMedkits}/${BACKPACK_BANDAGE_SLOTS}`
               : name ?? "—"}</strong>

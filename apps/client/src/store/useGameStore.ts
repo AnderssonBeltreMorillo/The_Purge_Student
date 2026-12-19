@@ -238,12 +238,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
           : { ...snapshot, spectateId };
       }),
       onError: (message) => {
-        set({ error: message });
+        set({ error: message, notification: null });
         if (errorTimer) clearTimeout(errorTimer);
         errorTimer = setTimeout(() => set({ error: null }), 3500);
       },
       onNotification: (message) => {
-        set({ notification: message });
+        set({ notification: message, error: null });
         if (notificationTimer) clearTimeout(notificationTimer);
         notificationTimer = setTimeout(() => set({ notification: null }), 3500);
       },

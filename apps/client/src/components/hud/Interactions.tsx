@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import {
-  MAX_TEAM_SIZE, MEDKIT_GIVE_DISTANCE_M, MEDKIT_USE_MS, REVIVE_COST_POINTS, TEAM_MERGE_DISTANCE_M,
+  MAX_TEAM_SIZE, MEDKIT_GIVE_DISTANCE_M, MEDKIT_HEAL, MEDKIT_USE_MS, REVIVE_COST_POINTS, TEAM_MERGE_DISTANCE_M,
   campusSegmentFraction, clamp,
 } from "@purge/shared";
 import { purgeRoomClient as room, type PlayerSnapshot } from "../../network/ColyseusClient";
@@ -16,7 +16,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const touch = useGameStore((s) => s.touchMode);
   const near = useGameStore((s) => s.nearbyPickup);
   const phase = useGameStore((s) => s.phase);
-  const healing = me.healingUntil > now;
+  const healing = me.animState === "heal" || me.healingUntil > now;
   const medical = phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
   const hasMedkit = me.handItemId === "MEDKIT" || me.pocketItemId === "MEDKIT" || me.backpackMedkits > 0;
   const distance = (p: PlayerSnapshot) => Math.hypot(me.x - p.x, me.y - p.y, me.z - p.z);
@@ -76,21 +76,38 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   }, [healing, receiverId, inviteeId, blockedNpcId, showRevive, revive]);
 
   if (healing) {
+    const secs = Math.max(0, (me.healingUntil - now) / 1000);
     return (
       <div className="interaction-stack">
         <div className="channel hud-card">
-          <span>Aplicando botiquín · {((me.healingUntil - now) / 1000).toFixed(1)} s</span>
-          <progress max={MEDKIT_USE_MS} value={clamp(MEDKIT_USE_MS - me.healingUntil + now, 0, MEDKIT_USE_MS)} />
+          <span>Aplicando botiquín · {secs.toFixed(1)} s</span>
+          <progress max={MEDKIT_USE_MS} value={clamp(MEDKIT_USE_MS - Math.max(0, me.healingUntil - now), 0, MEDKIT_USE_MS)} />
         </div>
+        <button className="hud-btn danger" onClick={() => room.sendUseMedkitCancel()}>
+          {!touch && <kbd>H</kbd>}Cancelar curación
+        </button>
       </div>
     );
   }
+
+  const medkitInHand = me.handItemId === "MEDKIT";
+  const healKeyLabel = medkitInHand ? "H / Clic" : "H";
 
   return (
     <div className="interaction-stack">
       {showRevive && <button className="hud-btn confirm" onClick={revive}>
         {!touch && <kbd>V</kbd>}Enfermería · Revivir ({REVIVE_COST_POINTS} pts)
       </button>}
+      {hasMedkit && medical && me.hp < me.maxHp && (
+        <button className="hud-btn confirm" onClick={() => room.sendUseMedkitStart()}>
+          {!touch && <kbd>{healKeyLabel}</kbd>}✚ Usar botiquín (+{MEDKIT_HEAL} HP)
+        </button>
+      )}
+      {medkitInHand && (!medical || me.hp >= me.maxHp) && (
+        <button className="hud-btn opacity-80" onClick={() => room.sendUseMedkitStart()}>
+          {!touch && <kbd>{healKeyLabel}</kbd>}Botiquín · {me.hp >= me.maxHp ? "Vida completa" : "Solo en Purga o Pausa"}
+        </button>
+      )}
       {invitee && <button className={`hud-btn ${invitee.npcModel ? "confirm" : ""}`} onClick={() => room.sendTeamMergeRequest(invitee.sessionId)}>
         {!touch && <kbd>R</kbd>}{invitee.npcModel ? `Reclutar NPC · ${invitee.displayName}` : `Hacer equipo con ${invitee.displayName}`}
       </button>}

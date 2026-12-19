@@ -140,7 +140,7 @@ export function Hud(): React.JSX.Element {
         </section>
         <CombatEvents />
         {me.isAlive ? !modal && <>
-          {touch && <MobileTouchControls healing={me.healingUntil > now} />}
+          {touch && <MobileTouchControls healing={me.animState === "heal" || me.healingUntil > now} />}
           {locked || touch
             ? <span className="crosshair" />
             : <p className="lock-hint">Clic para controlar la cámara · Esc para liberar</p>}

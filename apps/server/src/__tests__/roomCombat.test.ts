@@ -116,4 +116,43 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
     expect(alex.teamId).toBe(ana.teamId);
     expect(ana.teamId).not.toBe("");
   });
+
+  it("permite curarse desde bolsillo (sin cancelación por input residual) y desde mano con clic izq., rechazando con vida llena", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { room, send, clients } = await roomHarness(["ana", "bea"]);
+    const ana = room.state.players.get("ana")!;
+    room.state.phase = "PURGE_ACTIVE";
+
+    // 1) Rechazo con vida al máximo (100/100) sin consumir el botiquín
+    ana.hp = 100;
+    ana.pocketItemId = "MEDKIT";
+    send("ana", CLIENT_MESSAGES.USE_MEDKIT_START);
+    expect(ana.healingUntil).toBe(0);
+    expect(ana.pocketItemId).toBe("MEDKIT");
+    expect(clients.get("ana")!.send).toHaveBeenCalledWith(
+      SERVER_MESSAGES.ERROR,
+      expect.objectContaining({ code: "MEDKIT_START_REJECTED" }),
+    );
+
+    // 2) Curación desde bolsillo justo después de enviar input de movimiento residual
+    ana.hp = 40;
+    ana.handItemId = "BROOM";
+    send("ana", CLIENT_MESSAGES.PLAYER_INPUT, { moveX: 0, moveZ: 1, yaw: 0, sprint: false, jump: false, seq: 1 });
+    send("ana", CLIENT_MESSAGES.USE_MEDKIT_START);
+    expect(ana.animState).toBe("heal");
+    expect(ana.healingUntil).toBeGreaterThan(0);
+    vi.advanceTimersByTime(MEDKIT_USE_MS);
+    expect(ana.hp).toBe(90);
+    expect(ana.pocketItemId).toBe("");
+    expect(ana.handItemId).toBe("BROOM");
+
+    // 3) Curación desde mano al disparar ATTACK_INTENT (clic izquierdo) con tope maxHp=100
+    ana.handItemId = "MEDKIT";
+    send("ana", CLIENT_MESSAGES.ATTACK_INTENT, {});
+    expect(ana.animState).toBe("heal");
+    vi.advanceTimersByTime(MEDKIT_USE_MS);
+    expect(ana.hp).toBe(100);
+    expect(ana.handItemId).toBe("");
+  });
 });

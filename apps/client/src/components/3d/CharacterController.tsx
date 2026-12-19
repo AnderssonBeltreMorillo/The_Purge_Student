@@ -182,6 +182,16 @@ export function CharacterController(): React.JSX.Element {
       }
       if (event.button !== 0 && event.button !== 2) return;
       event.preventDefault();
+      if (event.button === 0) {
+        const state = useGameStore.getState();
+        const current = state.players.find((p) => p.sessionId === state.sessionId);
+        if (current?.handItemId === "MEDKIT") {
+          const isHealing = current.animState === "heal" || current.healingUntil > Date.now() + state.clockOffsetMs;
+          if (isHealing) purgeRoomClient.sendUseMedkitCancel();
+          else purgeRoomClient.sendUseMedkitStart();
+          return;
+        }
+      }
       purgeRoomClient.sendAttackIntent({ throwStone: event.button === 2, targetSessionId: crosshairTarget(camera) });
     };
     const context = (event: Event) => event.preventDefault();

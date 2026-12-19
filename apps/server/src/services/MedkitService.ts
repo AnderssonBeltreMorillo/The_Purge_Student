@@ -72,7 +72,7 @@ export function giveMedkitToPlayer(receiver: Pick<MedkitPlayerLike, "handItemId"
 }
 
 export function startMedkitUse(player: MedkitPlayerLike, now: number, phase: GamePhase): ServiceResult {
-  if (!canUseMedicalActions(phase)) return { ok: false, reason: "No se puede curar en esta fase." };
+  if (!canUseMedicalActions(phase)) return { ok: false, reason: "Solo puedes curarte durante la Purga o la Pausa." };
   if (!player.isAlive) return { ok: false, reason: "No puedes curarte estando eliminado." };
   if (player.y > 0) return { ok: false, reason: "Debes estar en el suelo para curarte." };
   if (player.hp >= player.maxHp) return { ok: false, reason: "Tu vida ya está completa." };
@@ -98,8 +98,8 @@ export function tickMedkitHealing(player: MedkitPlayerLike, now: number): Servic
     return { ok: true, completed: false };
   }
 
-  // Cancelar si se movió
-  const moved = player.y > 0 || distanceXZ(player.x, player.z, player.healingStartX, player.healingStartZ) > 1e-6;
+  // Cancelar si se movió (tolerancia de 5 cm para evitar cancelaciones por redondeo/colisión residual).
+  const moved = player.y > 0 || distanceXZ(player.x, player.z, player.healingStartX, player.healingStartZ) > 0.05;
   if (moved) {
     player.healingUntil = 0;
     return { ok: false, reason: "Curación cancelada por movimiento.", completed: false };

@@ -433,9 +433,13 @@ export class PurgeRoom extends Room<GameState> {
       if (!result.ok) continue;
       this.applyCombatPlayer(npc, attackerPlain);
       npc.animState = "attack";
+      const wasHealing = target.healingUntil > 0;
       this.applyCombatPlayer(target, targetPlain);
       const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
       this.feedback(targetClient, "damage", result.damage);
+      if (wasHealing && !target.healingUntil && !result.killed) {
+        targetClient?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_INTERRUPTED", message: "Curación interrumpida por daño." });
+      }
       if (!result.killed) continue;
       target.animState = "dead";
       this.placeRemains(result);
@@ -481,7 +485,10 @@ export class PurgeRoom extends Room<GameState> {
         this.applyMedkitPlayer(player, med);
         const client = this.clients.find((c) => c.sessionId === player.sessionId);
         if (medResult.completed) this.feedback(client, "heal", healed);
-        else if (!medResult.ok && medResult.reason) this.feedback(client, "miss", 0, medResult.reason);
+        else if (!medResult.ok && medResult.reason) {
+          this.feedback(client, "miss", 0, medResult.reason);
+          client?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_CANCELLED", message: medResult.reason });
+        }
       }
       player.animState = player.healingUntil ? "heal"
         : now - player.lastAttackAt < ATTACK_ANIMATION_MS ? "attack"
@@ -658,6 +665,10 @@ export class PurgeRoom extends Room<GameState> {
     if (!attacker || !attacker.isAlive || !this.isGameplayPhase()) return;
     const itemId = attacker.handItemId;
     const throwStone = payload?.throwStone === true;
+    if (!throwStone && itemId === "MEDKIT") {
+      this.handleUseMedkitStart(client);
+      return;
+    }
     const explicit = payload?.targetSessionId;
     if (explicit !== undefined && (typeof explicit !== "string" || !explicit)) return;
     const target = resolveAttackTarget(attacker, this.state.players.values(), explicit, throwStone);
@@ -682,9 +693,14 @@ export class PurgeRoom extends Room<GameState> {
       } satisfies ProjectilePayload);
     }
     if (!target || !targetPlain) return this.feedback(client, "miss", 0, result.reason);
+    const wasHealing = target.healingUntil > 0;
     this.applyCombatPlayer(target, targetPlain);
     this.feedback(client, "hit", result.damage);
-    this.feedback(this.clients.find((c) => c.sessionId === target.sessionId), "damage", result.damage);
+    const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
+    this.feedback(targetClient, "damage", result.damage);
+    if (wasHealing && !target.healingUntil && !result.killed) {
+      targetClient?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_INTERRUPTED", message: "Curación interrumpida por daño." });
+    }
     if (!result.killed) return;
 
     target.animState = "dead";
@@ -708,6 +724,13 @@ export class PurgeRoom extends Room<GameState> {
       client.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_START_REJECTED", message: result.reason ?? "No se pudo usar botiquín." });
       return;
     }
+    const prevInput = this.latestInputs.get(client.sessionId);
+    // Limpia movimiento residual en caché para que pulsar H justo al frenar no cancele la curación en el primer tick.
+    this.latestInputs.set(client.sessionId, {
+      ...sanitizeInput(null),
+      seq: prevInput?.seq ?? player.lastProcessedSeq,
+      yaw: prevInput?.yaw ?? player.rotY,
+    });
     player.animState = "heal";
   }
 
@@ -719,6 +742,7 @@ export class PurgeRoom extends Room<GameState> {
     const result = cancelMedkitUse(plain);
     this.applyMedkitPlayer(player, plain);
     if (result.ok) {
+      player.animState = "idle";
       client.send(SERVER_MESSAGES.NOTIFICATION, { code: "MEDKIT_CANCELLED", message: "Curación cancelada." });
     }
   }

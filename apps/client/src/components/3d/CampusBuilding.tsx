@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { getBuildingOutlinePoints, ZONE_INFIRMARY_ED2, type CampusBuildingDef } from "@purge/shared";
+import { getPbrTextureSet } from "../../utils/pbrTextures";
 import { getProceduralTexture } from "../../utils/proceduralTextures";
 import { Sign } from "./LowPoly";
 
@@ -372,8 +373,25 @@ function InfirmaryGlow() {
 
 function CurvedWallPanels({ w, d, entrances }: { w:number; d:number; entrances: Array<{side:string; centerX?:number; centerZ?:number; width:number}> }) {
   const geo = useGeo(() => new THREE.BoxGeometry(1, 1, 1), []);
-  const mat = useMemo(() => new THREE.MeshStandardMaterial({ color: C.cream, roughness: 0.78, metalness: 0.05 }), []);
-  const glassMat = useMemo(() => new THREE.MeshPhysicalMaterial({ color: C.glass, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.72, clearcoat: 0.6 }), []);
+  const concrete = useMemo(() => getPbrTextureSet("concrete", 1, 2), []);
+  const mat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: C.cream,
+    map: concrete.map,
+    normalMap: concrete.normalMap,
+    roughnessMap: concrete.roughnessMap,
+    roughness: 0.82,
+    metalness: 0.04,
+  }), [concrete]);
+  const glassMat = useMemo(() => new THREE.MeshPhysicalMaterial({
+    color: "#2b5c4b",
+    roughness: 0.06,
+    metalness: 0.45,
+    transparent: true,
+    opacity: 0.76,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.6,
+  }), []);
   const data = useMemo(() => {
     // Centerline inset by 0.225 m so the 0.45 m thick visual wall sits flush with [minX..maxX] x [minZ..maxZ] colliders.
     const pts = buildingOutline(w - 0.45, d - 0.45, 2.975, 6);
@@ -416,6 +434,7 @@ export const CampusBuilding = memo(function CampusBuilding({ building: b }: { bu
   }, [w, d]);
   const floorGeo = useGeo(() => makeFloorGeo(w,d), [w,d]);
   const floorTex = useMemo(() => getProceduralTexture("tileFloor", { repeatX: w/4, repeatY: d/4 }), [w,d]);
+  const roofConcrete = useMemo(() => getPbrTextureSet("concrete", 4, 4), []);
   const shape: any = (b as any).shape || {};
   const showInfirmary = b.rooms.some(r => r.kind === 'INFIRMARY');
   const entrancesLocal = ((b as any).entrances || (b.entrance?[b.entrance]:[])).map((e:any)=>({
@@ -429,7 +448,13 @@ export const CampusBuilding = memo(function CampusBuilding({ building: b }: { bu
       <group position={[cx,0,cz]}>
         <CurvedWallPanels w={w} d={d} entrances={entrancesLocal} />
         <mesh geometry={roofGeo} castShadow receiveShadow>
-          <meshStandardMaterial color="#d9d6ce" roughness={0.7} />
+          <meshStandardMaterial
+            color="#dfd9ce"
+            map={roofConcrete.map}
+            normalMap={roofConcrete.normalMap}
+            roughnessMap={roofConcrete.roughnessMap}
+            roughness={0.8}
+          />
         </mesh>
         <mesh geometry={floorGeo} position={[0,0.02,0]} receiveShadow>
           <meshStandardMaterial map={floorTex} color="#f4f8f8" roughness={0.35} metalness={0.05} />

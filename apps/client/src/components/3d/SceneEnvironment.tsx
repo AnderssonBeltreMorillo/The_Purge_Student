@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { Environment } from "@react-three/drei";
+import { Suspense, useMemo } from "react";
 import { BackSide, Color, ShaderMaterial } from "three";
 
 function SkyDome(): React.JSX.Element {
@@ -66,7 +67,10 @@ export function SceneEnvironment({ mode }: SceneEnvironmentProps): React.JSX.Ele
   return (
     <>
       <SkyDome />
-      <fog attach="fog" args={["#c8dff5", isCampus ? 65 : 30, isCampus ? 190 : 120]} />
+      <Suspense fallback={null}>
+        <Environment files="/hdris/campus_day.hdr" environmentIntensity={isCampus ? 0.85 : 0.72} />
+      </Suspense>
+      <fog attach="fog" args={["#c8dff5", isCampus ? 70 : 34, isCampus ? 195 : 125]} />
 
       {/* 3-layer lighting */}
       <hemisphereLight args={["#dbeafe", "#6b7280", 0.75]} />

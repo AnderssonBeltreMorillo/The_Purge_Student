@@ -31,15 +31,15 @@ function makeCombatPlayer(overrides: Partial<CombatPlayerLike> = {}): CombatPlay
 }
 
 describe("MatchCycleService / XP / Puntos", () => {
-  it("alterna PRE_PURGE(90s) -> PURGE_ACTIVE(300s) -> PURGE_PAUSE(90s) -> PURGE_ACTIVE(300s)", () => {
+  it("alterna PRE_PURGE(90s) -> PURGE_ACTIVE(180s) -> PURGE_PAUSE(90s) -> PURGE_ACTIVE(180s)", () => {
     expect(getPhaseDurationMs("PRE_PURGE")).toBe(PRE_PURGE_MS);
     expect(PRE_PURGE_MS).toBe(90_000);
-    expect(PURGE_ACTIVE_MS).toBe(300_000);
+    expect(PURGE_ACTIVE_MS).toBe(180_000);
     expect(PURGE_PAUSE_MS).toBe(90_000);
 
-    expect(getNextPhase("PRE_PURGE")).toEqual({ phase: "PURGE_ACTIVE", durationMs: 300_000 });
+    expect(getNextPhase("PRE_PURGE")).toEqual({ phase: "PURGE_ACTIVE", durationMs: 180_000 });
     expect(getNextPhase("PURGE_ACTIVE")).toEqual({ phase: "PURGE_PAUSE", durationMs: 90_000 });
-    expect(getNextPhase("PURGE_PAUSE")).toEqual({ phase: "PURGE_ACTIVE", durationMs: 300_000 });
+    expect(getNextPhase("PURGE_PAUSE")).toEqual({ phase: "PURGE_ACTIVE", durationMs: 180_000 });
   });
 
   it("puntos por baja: +3 a equipo y miembros (también caídos), +6 en solitario y solo una kill al ejecutor", () => {

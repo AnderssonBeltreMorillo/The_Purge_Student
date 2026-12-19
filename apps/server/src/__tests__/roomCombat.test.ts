@@ -5,6 +5,7 @@ import {
   MEDKIT_USE_MS,
   NPC_MODELS,
   PLAYER_RADIUS,
+  PURGE_ACTIVE_MS,
   REVIVE_COST_POINTS,
   SERVER_MESSAGES,
   TEAM_MERGE_TIMEOUT_MS,
@@ -267,7 +268,7 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
       james.handItemId = "STONE";
       james.x = 0; james.z = 2.2;
       const startHp = james.hp;
-      internals.setPhase("PURGE_ACTIVE", 300_000);
+      internals.setPhase("PURGE_ACTIVE", PURGE_ACTIVE_MS);
       const waitMs = npcStats("alex", alex.teamId, leaderLevel).reactionMs + 400;
       vi.advanceTimersByTime(waitMs);
       return {
@@ -299,7 +300,7 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
     ana.x = 1; ana.z = 0;
     send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: alex.sessionId });
 
-    internals.setPhase("PURGE_ACTIVE", 300_000);
+    internals.setPhase("PURGE_ACTIVE", PURGE_ACTIVE_MS);
     const freeTeam = room.state.teams.get(FREE_NPC_TEAM_ID);
     expect(freeTeam).toBeDefined();
     expect(freeTeam!.teamNumber).toBe(0);

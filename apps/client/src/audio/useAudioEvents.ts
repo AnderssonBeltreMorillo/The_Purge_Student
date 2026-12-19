@@ -3,34 +3,94 @@ import type { PlayerSnapshot } from "../network/ColyseusClient";
 import { useGameStore } from "../store/useGameStore";
 import { audioZoneManager as audio } from "./AudioZoneManager";
 
+function findRecentAttackerItem(players: readonly PlayerSnapshot[], victim: PlayerSnapshot | undefined): string | undefined {
+  if (!victim) return undefined;
+  let newestAt = 0;
+  for (const p of players) {
+    if (p.sessionId !== victim.sessionId && p.isAlive && p.lastAttackAt > newestAt) {
+      newestAt = p.lastAttackAt;
+    }
+  }
+  if (newestAt === 0) return undefined;
+  let best: PlayerSnapshot | undefined;
+  let bestDist = Infinity;
+  for (const p of players) {
+    if (p.sessionId === victim.sessionId || !p.isAlive || newestAt - p.lastAttackAt > 400) continue;
+    const dist = Math.hypot(p.x - victim.x, p.z - victim.z);
+    if (dist <= 9 && dist < bestDist) {
+      bestDist = dist;
+      best = p;
+    }
+  }
+  return best?.handItemId || undefined;
+}
+
 export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): void {
   const phase = useGameStore((s) => s.phase);
   const feedback = useGameStore((s) => s.feedback);
   const enabled = useGameStore((s) => s.audioEnabled);
   const previousPhase = useRef(phase);
   const previousPlayer = useRef(me);
+  const previousAttackAt = useRef(focus?.lastAttackAt ?? 0);
+  const previousHandItem = useRef(focus?.handItemId ?? "");
+  const lastHitCueAt = useRef(0);
 
   useEffect(() => {
     window.addEventListener("pointerdown", audio.resumeOnGesture);
     window.addEventListener("keydown", audio.resumeOnGesture);
+    window.addEventListener("touchstart", audio.resumeOnGesture, { passive: true });
     return () => {
       window.removeEventListener("pointerdown", audio.resumeOnGesture);
       window.removeEventListener("keydown", audio.resumeOnGesture);
+      window.removeEventListener("touchstart", audio.resumeOnGesture);
     };
   }, []);
 
+  // Timbre escolar al iniciar la Purga (Pre-Purga -> Purga y Pausa -> Purga) y tono de cese en pausa.
   useEffect(() => {
     if (phase !== previousPhase.current) {
-      if (phase === "PURGE_ACTIVE") audio.play("siren");
-      if (phase === "PURGE_PAUSE") audio.play("cease");
+      if (phase === "PURGE_ACTIVE" && (previousPhase.current === "PRE_PURGE" || previousPhase.current === "PURGE_PAUSE")) {
+        audio.play("school-bell");
+      } else if (phase === "PURGE_PAUSE") {
+        audio.play("cease");
+      }
       previousPhase.current = phase;
     }
   }, [phase]);
 
+  // Feedback de impacto, daño, curación y recogida diferenciado por arma (solo al cambiar `feedback`).
   useEffect(() => {
-    if (feedback && feedback.kind !== "miss") audio.play(feedback.kind);
+    if (!feedback || feedback.kind === "miss") return;
+    const { players, sessionId } = useGameStore.getState();
+    const currentMe = players.find((p) => p.sessionId === sessionId);
+    if (feedback.kind === "hit") {
+      lastHitCueAt.current = Date.now();
+      const weapon = currentMe?.handItemId || previousHandItem.current;
+      audio.playWeaponHit(weapon, { kind: "hit" });
+      return;
+    }
+    if (feedback.kind === "damage") {
+      const attackerWeapon = findRecentAttackerItem(players, currentMe);
+      audio.playWeaponHit(attackerWeapon, { kind: "damage" });
+      return;
+    }
+    audio.play(feedback.kind);
   }, [feedback]);
 
+  // Sonido de golpe al atacar (incluye lanzamientos o golpes sin impacto), evitando duplicar con `feedback.hit`.
+  useEffect(() => {
+    const attackAt = focus?.lastAttackAt ?? 0;
+    const currentItem = focus?.handItemId ?? "";
+    if (attackAt > 0 && attackAt !== previousAttackAt.current) {
+      previousAttackAt.current = attackAt;
+      if (Date.now() - lastHitCueAt.current > 150) {
+        audio.playWeaponHit(currentItem || previousHandItem.current, { kind: "swing" });
+      }
+    }
+    if (currentItem) previousHandItem.current = currentItem;
+  }, [focus?.lastAttackAt, focus?.handItemId]);
+
+  // Revivir jugador local.
   useEffect(() => {
     const prev = previousPlayer.current;
     if (prev && me && me.sessionId === prev.sessionId && (phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE")) {
@@ -39,10 +99,16 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
     previousPlayer.current = me;
   }, [phase, me]);
 
+  // Pasos diferenciados (caminar vs correr), detenidos al frenar, saltar o fuera del campus.
   useEffect(() => {
     const anim = focus?.animState;
-    if (!enabled || phase === "MATCH_END" || (anim !== "walk" && anim !== "run")) return;
-    const id = window.setInterval(() => audio.play("step"), anim === "run" ? 275 : 430);
+    const grounded = focus?.grounded !== false;
+    const onCampus = phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
+    if (!enabled || !onCampus || !grounded || (anim !== "walk" && anim !== "run")) return;
+    const cue = anim === "run" ? "step-run" : "step-walk";
+    const intervalMs = anim === "run" ? 270 : 440;
+    audio.play(cue);
+    const id = window.setInterval(() => audio.play(cue), intervalMs);
     return () => window.clearInterval(id);
-  }, [focus?.animState, enabled, phase]);
+  }, [focus?.animState, focus?.grounded, enabled, phase]);
 }

@@ -57,7 +57,7 @@ describe("constantes de balance de @purge/shared", () => {
 
   it("mantiene las reglas fijas de dominio", () => {
     expect(BASE_HEALTH).toBe(100);
-    expect(PURGE_ACTIVE_DURATION_MS).toBe(300_000);
+    expect(PURGE_ACTIVE_DURATION_MS).toBe(180_000);
     expect(PRE_PURGE_DURATION_MS).toBe(90_000);
     expect(PURGE_PAUSE_DURATION_MS).toBe(90_000);
     expect(MIN_STARTING_SIDES).toBe(2);

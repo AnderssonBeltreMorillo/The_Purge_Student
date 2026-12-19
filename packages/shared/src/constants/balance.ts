@@ -8,8 +8,8 @@
 /** Salud base de un jugador al iniciar la partida. */
 export const BASE_HEALTH = 100;
 
-/** Purga Activa: 5 minutos. */
-export const PURGE_ACTIVE_DURATION_MS = 300_000;
+/** Purga Activa: 3 minutos. */
+export const PURGE_ACTIVE_DURATION_MS = 180_000;
 
 /** Pre-Purga: 1 minuto 30 segundos. */
 export const PRE_PURGE_DURATION_MS = 90_000;

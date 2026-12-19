@@ -1,4 +1,4 @@
-import { CAMPUS_AUDIO_ZONES, type GamePhase } from "@purge/shared";
+import { CAMPUS_AUDIO_ZONES, isItemId, type GamePhase, type ItemId } from "@purge/shared";
 
 export type AudioSceneKey =
   | "LOBBY_BUS"
@@ -18,7 +18,64 @@ interface ZoneSound {
   stop: () => void;
 }
 
-type Cue = "siren" | "cease" | "revive" | "heal" | "pickup" | "hit" | "damage" | "step";
+/** Rutas públicas de los loops del motor del bus (reemplazables sin tocar código). */
+const BUS_AUDIO_URLS = {
+  LOBBY_BUS: "/audio/bus-idle.mp3",
+  BUS_TRANSIT: "/audio/bus-drive.mp3",
+} as const;
+type BusSceneKey = keyof typeof BUS_AUDIO_URLS;
+const isBusScene = (key: AudioSceneKey): key is BusSceneKey => key === "LOBBY_BUS" || key === "BUS_TRANSIT";
+
+/** Rutas públicas de los efectos de sonido (reemplazables sin tocar código). */
+export const SFX_URLS = {
+  "school-bell": "/audio/school-bell.mp3",
+  "step-walk": "/audio/step-walk.mp3",
+  "step-run": "/audio/step-run.mp3",
+  "hit-light": "/audio/hit-light.mp3",
+  "hit-tech": "/audio/hit-tech.mp3",
+  "hit-heavy": "/audio/hit-heavy.mp3",
+} as const;
+export type SfxKey = keyof typeof SFX_URLS;
+export type WeaponHitSound = "hit-light" | "hit-tech" | "hit-heavy";
+
+export type AudioCue =
+  | SfxKey
+  | "siren"
+  | "cease"
+  | "revive"
+  | "heal"
+  | "pickup"
+  | "hit"
+  | "damage"
+  | "step";
+
+const WEAPON_HIT_SOUND_BY_ITEM: Record<ItemId, WeaponHitSound> = {
+  STONE: "hit-light",
+  BOOK: "hit-light",
+  ETHERNET_CABLE: "hit-light",
+  PHOTO_CAMERA: "hit-light",
+  BACKPACK: "hit-light",
+  MEDKIT: "hit-light",
+  LAPTOP: "hit-tech",
+  KEYBOARD: "hit-tech",
+  MONITOR: "hit-tech",
+  ROBOT_ARM: "hit-tech",
+  MECHATRONICS_TOOLS: "hit-tech",
+  CHAIR: "hit-heavy",
+  SMALL_TRASH_CAN: "hit-heavy",
+  BROOM: "hit-heavy",
+  MOP: "hit-heavy",
+};
+
+/** Mapea cada `itemId` del catálogo a su categoría sonora de golpe (`hit-light`, `hit-tech`, `hit-heavy`). */
+export function resolveWeaponHitSound(itemId?: string | null): WeaponHitSound {
+  if (itemId && isItemId(itemId)) return WEAPON_HIT_SOUND_BY_ITEM[itemId];
+  return "hit-light";
+}
+
+/** Volumen relativo del motor del bus (moderado, bajo el master global). */
+const BUS_LEVEL = { LOBBY_BUS: 0.42, BUS_TRANSIT: 0.56 } as const;
+const FADE_S = 0.8;
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -29,27 +86,15 @@ function createNoiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < length; i += 1) {
-    // soft brown-ish noise
     const white = Math.random() * 2 - 1;
     data[i] = (i === 0 ? 0 : data[i - 1] * 0.98) + white * 0.02;
   }
   return buffer;
 }
 
-/** Archivos reales de motor (public/audio). Si no existen, se usa el respaldo de ruido marrón con paso bajo. */
-const BUS_AUDIO_URLS = {
-  LOBBY_BUS: "/audio/bus-idle.mp3",
-  BUS_TRANSIT: "/audio/bus-drive.mp3",
-} as const;
-type BusSceneKey = keyof typeof BUS_AUDIO_URLS;
-const isBusScene = (key: AudioSceneKey): key is BusSceneKey => key === "LOBBY_BUS" || key === "BUS_TRANSIT";
-/** Volumen relativo del motor del bus (moderado, bajo el master global). */
-const BUS_LEVEL = { LOBBY_BUS: 0.5, BUS_TRANSIT: 0.65 } as const;
-const FADE_S = 0.8;
-
 /**
- * Audio procedural por zona/fase usando Web Audio API.
- * No depende de archivos externos. Requiere gesto de usuario para iniciar.
+ * Motor de audio unificado (ambiente por zona + clips reales CC0 en `/audio/`).
+ * Todos los sonidos pasan por el nodo `master` (respeta silencio y volumen global del HUD).
  */
 export class AudioZoneManager {
   private ctx: AudioContext | null = null;
@@ -59,13 +104,14 @@ export class AudioZoneManager {
   private enabled = false;
   private volume = 0.6;
   private noiseBuffer: AudioBuffer | null = null;
-  private readonly busBuffers = new Map<BusSceneKey, AudioBuffer | null>();
-  private readonly busLoading = new Map<BusSceneKey, Promise<AudioBuffer | null>>();
+  private readonly buffers = new Map<string, AudioBuffer | null>();
+  private readonly loading = new Map<string, Promise<AudioBuffer | null>>();
 
   async enable(): Promise<void> {
     this.enabled = true;
     this.ensureContext();
     this.applyVolume();
+    this.preloadAll();
     if (this.currentKey) this.setScene(this.currentKey);
   }
 
@@ -79,17 +125,30 @@ export class AudioZoneManager {
     this.applyVolume();
   }
 
-  /** Cambia la escena/ambiente activo con crossfade suave. */
+  /** Precarga los clips de bus y efectos en caché para evitar latencia en el primer disparo. */
+  preloadAll(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    for (const url of Object.values(BUS_AUDIO_URLS)) void this.loadBuffer(url, ctx);
+    for (const url of Object.values(SFX_URLS)) void this.loadBuffer(url, ctx);
+  }
+
+  /** Cambia la escena/ambiente activo con crossfade suave (fade-out al salir del bus hacia el campus). */
   setScene(key: AudioSceneKey): void {
     this.currentKey = key;
     if (!this.enabled || this.currentSound?.key === key || !this.ctx || !this.master) return;
     const ctx = this.ctx;
     const master = this.master;
 
-    // Los sonidos del bus intentan primero el clip real y caen al ruido grave filtrado si no existe.
     if (isBusScene(key)) {
+      const url = BUS_AUDIO_URLS[key];
+      const cached = this.buffers.get(url);
+      if (cached) {
+        this.crossfadeTo(this.buildSound(key, ctx, master, cached), ctx);
+        return;
+      }
       this.crossfadeTo(this.buildSound(key, ctx, master, null), ctx);
-      void this.loadBusBuffer(key, ctx).then((buffer) => {
+      void this.loadBuffer(url, ctx).then((buffer) => {
         if (!buffer || this.currentKey !== key || this.currentSound?.key !== key || this.ctx !== ctx || !this.master) return;
         this.crossfadeTo(this.buildSound(key, ctx, this.master, buffer), ctx);
       });
@@ -98,7 +157,7 @@ export class AudioZoneManager {
     this.crossfadeTo(this.buildSound(key, ctx, master, null), ctx);
   }
 
-  /** Fade-out limpio y liberación del sonido activo (p. ej. al entrar al campus). */
+  /** Fade-out limpio y liberación del sonido activo. */
   private crossfadeTo(next: ZoneSound, ctx: AudioContext): void {
     const prev = this.currentSound;
     this.currentSound = next;
@@ -116,11 +175,11 @@ export class AudioZoneManager {
     }
   }
 
-  private loadBusBuffer(key: BusSceneKey, ctx: AudioContext): Promise<AudioBuffer | null> {
-    if (this.busBuffers.has(key)) return Promise.resolve(this.busBuffers.get(key) ?? null);
-    let pending = this.busLoading.get(key);
+  private loadBuffer(url: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+    if (this.buffers.has(url)) return Promise.resolve(this.buffers.get(url) ?? null);
+    let pending = this.loading.get(url);
     if (!pending) {
-      pending = fetch(BUS_AUDIO_URLS[key])
+      pending = fetch(url)
         .then(async (res) => {
           const type = res.headers.get("content-type") ?? "";
           if (!res.ok || type.includes("text/html")) return null; // SPA fallback => archivo inexistente
@@ -128,17 +187,108 @@ export class AudioZoneManager {
         })
         .catch(() => null)
         .then((buffer) => {
-          this.busBuffers.set(key, buffer);
-          this.busLoading.delete(key);
+          this.buffers.set(url, buffer);
+          this.loading.delete(url);
           return buffer;
         });
-      this.busLoading.set(key, pending);
+      this.loading.set(url, pending);
     }
     return pending;
   }
 
-  /** Una sola mezcla para ambiente, señales de fase y acciones confirmadas. */
-  play(cue: Cue): void {
+  private playDecoded(
+    ctx: AudioContext,
+    master: GainNode,
+    buffer: AudioBuffer,
+    gainLevel: number,
+    rateJitter = 0,
+  ): void {
+    if (!this.enabled || ctx.state !== "running") return;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    if (rateJitter > 0) {
+      source.playbackRate.value = 1 + (Math.random() * 2 - 1) * rateJitter;
+    }
+    const g = ctx.createGain();
+    g.gain.value = clamp01(gainLevel);
+    source.connect(g).connect(master);
+    source.start();
+  }
+
+  private playSfx(
+    key: SfxKey,
+    gainLevel: number,
+    rateJitter = 0,
+    playWhenLoaded = false,
+  ): boolean {
+    const ctx = this.ctx;
+    const master = this.master;
+    if (!this.enabled || !ctx || ctx.state !== "running" || !master) return false;
+    const url = SFX_URLS[key];
+    const cached = this.buffers.get(url);
+    if (cached) {
+      this.playDecoded(ctx, master, cached, gainLevel, rateJitter);
+      return true;
+    }
+    if (!this.buffers.has(url)) {
+      void this.loadBuffer(url, ctx).then((buffer) => {
+        if (playWhenLoaded && buffer && this.ctx === ctx && this.master) {
+          this.playDecoded(ctx, this.master, buffer, gainLevel, rateJitter);
+        }
+      });
+    }
+    return false;
+  }
+
+  /** Reproduce el golpe correspondiente al objeto equipado (`hit-light`, `hit-tech` o `hit-heavy`). */
+  playWeaponHit(itemId?: string | null, opts: { kind?: "swing" | "hit" | "damage" } = {}): void {
+    const kind = opts.kind ?? "hit";
+    const sfx = resolveWeaponHitSound(itemId);
+    const level = kind === "damage" ? 0.8 : kind === "hit" ? 0.65 : 0.36;
+    if (!this.playSfx(sfx, level, 0.06)) {
+      this.playFallbackTone(kind === "damage" ? "damage" : "hit");
+    }
+  }
+
+  /** Una sola mezcla para señales de fase, pasos y acciones confirmadas. */
+  play(cue: AudioCue): void {
+    const ctx = this.ctx;
+    const master = this.master;
+    if (!this.enabled || !ctx || !master) return;
+    if (ctx.state !== "running") return;
+
+    switch (cue) {
+      case "school-bell":
+      case "siren":
+        if (!this.playSfx("school-bell", 0.72, 0, true)) {
+          if (this.buffers.get(SFX_URLS["school-bell"]) === null) this.playFallbackTone("siren");
+        }
+        return;
+      case "step":
+      case "step-walk":
+        if (!this.playSfx("step-walk", 0.38, 0.06)) this.playFallbackTone("step");
+        return;
+      case "step-run":
+        if (!this.playSfx("step-run", 0.52, 0.07)) this.playFallbackTone("step");
+        return;
+      case "hit-light":
+      case "hit-tech":
+      case "hit-heavy":
+        if (!this.playSfx(cue, 0.65, 0.06)) this.playFallbackTone("hit");
+        return;
+      case "hit":
+        this.playWeaponHit(undefined, { kind: "hit" });
+        return;
+      case "damage":
+        this.playWeaponHit(undefined, { kind: "damage" });
+        return;
+      default:
+        this.playFallbackTone(cue);
+        return;
+    }
+  }
+
+  private playFallbackTone(cue: "siren" | "cease" | "revive" | "heal" | "pickup" | "hit" | "damage" | "step"): void {
     const ctx = this.ctx;
     const master = this.master;
     if (!this.enabled || !ctx || ctx.state !== "running" || !master) return;
@@ -178,15 +328,9 @@ export class AudioZoneManager {
         tone(225, 48, 0.21, cue === "damage" ? 0.21 : 0.14, 0, "triangle");
         tone(620, 90, 0.07, 0.08);
         break;
-      case "step": {
-        const tile = this.currentKey === "AUDIO_ZONE_BATHROOM";
+      case "step":
         tone(115, 61, 0.12, 0.047, 0, "triangle");
-        if (this.currentKey !== "AUDIO_ZONE_EXTERIOR") tone(530, 185, 0.06, 0.026);
-        if (tile || this.currentKey === "AUDIO_ZONE_HALLWAY") {
-          tone(tile ? 740 : 375, 145, 0.16, 0.011, tile ? 0.041 : 0.095);
-        }
         break;
-      }
     }
   }
 
@@ -200,12 +344,12 @@ export class AudioZoneManager {
     this.ctx = null;
     this.master = null;
     this.noiseBuffer = null;
-    this.busBuffers.clear();
-    this.busLoading.clear();
+    this.buffers.clear();
+    this.loading.clear();
     this.enabled = false;
   }
 
-  /** Se llama únicamente desde gestos, también tras suspensiones de Safari. */
+  /** Se llama únicamente desde gestos, también tras suspensiones de autoplay. */
   resumeOnGesture = (): void => {
     if (this.enabled && this.ctx && this.ctx.state !== "running") {
       void this.ctx.resume().catch(() => { /* reintentar en el próximo gesto */ });
@@ -243,7 +387,7 @@ export class AudioZoneManager {
     const stops: Array<() => void> = [];
     let level = 1;
 
-    const addNoise = (opts: { type: BiquadFilterType; freq: number; q?: number; gain: number; detune?: number }) => {
+    const addNoise = (opts: { type: BiquadFilterType; freq: number; q?: number; gain: number }) => {
       const source = ctx.createBufferSource();
       source.buffer = this.noiseBuffer ?? createNoiseBuffer(ctx, 2);
       source.loop = true;
@@ -262,11 +406,10 @@ export class AudioZoneManager {
       });
     };
 
-    const addTone = (opts: { type: OscillatorType; freq: number; gain: number; detune?: number; lfoFreq?: number; lfoDepth?: number }) => {
+    const addTone = (opts: { type: OscillatorType; freq: number; gain: number; lfoFreq?: number; lfoDepth?: number }) => {
       const osc = ctx.createOscillator();
       osc.type = opts.type;
       osc.frequency.value = opts.freq;
-      if (opts.detune) osc.detune.value = opts.detune;
       const g = ctx.createGain();
       g.gain.value = opts.gain;
       osc.connect(g);
@@ -296,7 +439,6 @@ export class AudioZoneManager {
       case "BUS_TRANSIT": {
         level = BUS_LEVEL[key];
         if (busBuffer) {
-          // Clip real de motor diésel en bucle.
           const source = ctx.createBufferSource();
           source.buffer = busBuffer;
           source.loop = true;
@@ -306,39 +448,33 @@ export class AudioZoneManager {
             try { source.stop(); } catch { /* noop */ }
           });
         } else {
-          // Respaldo: vibración grave suave (ruido marrón + paso bajo < 110 Hz), sin osciladores ni zumbido.
+          // Respaldo mientras carga o si falta el archivo: vibración grave suave sin zumbido agudo.
           addNoise({ type: "lowpass", freq: key === "LOBBY_BUS" ? 80 : 105, q: 0.4, gain: key === "LOBBY_BUS" ? 0.22 : 0.3 });
         }
         break;
       }
       case "AUDIO_ZONE_EXTERIOR":
-        // Exterior: viento suave + ambiente abierto.
         addNoise({ type: "bandpass", freq: 700, q: 0.4, gain: 0.035 });
         addNoise({ type: "lowpass", freq: 260, gain: 0.02 });
         break;
       case "AUDIO_ZONE_CLASSROOM":
-        // Aula: zumbido eléctrico leve.
         addTone({ type: "sine", freq: 60, gain: 0.006 });
         addNoise({ type: "lowpass", freq: 220, gain: 0.015 });
         break;
       case "AUDIO_ZONE_OFFICE":
-        // Oficina: hum de equipo + sala cerrada.
         addTone({ type: "sine", freq: 120, gain: 0.004 });
         addNoise({ type: "lowpass", freq: 300, gain: 0.018 });
         addNoise({ type: "bandpass", freq: 1200, q: 1.2, gain: 0.004 });
         break;
       case "AUDIO_ZONE_BATHROOM":
-        // Baño: resonancia/ventilación.
         addNoise({ type: "bandpass", freq: 1100, q: 1.8, gain: 0.03 });
         addNoise({ type: "lowpass", freq: 250, gain: 0.01 });
         break;
       case "AUDIO_ZONE_INFIRMARY":
-        // Enfermería: tono suave y calmado.
         addTone({ type: "sine", freq: 196, gain: 0.004, lfoFreq: 0.2, lfoDepth: 0.002 });
         addNoise({ type: "lowpass", freq: 180, gain: 0.012 });
         break;
       case "AUDIO_ZONE_HALLWAY":
-        // Pasillo: ambiente interior neutro.
         addNoise({ type: "lowpass", freq: 280, gain: 0.02 });
         addNoise({ type: "bandpass", freq: 600, q: 0.5, gain: 0.008 });
         break;

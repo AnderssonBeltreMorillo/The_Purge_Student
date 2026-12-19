@@ -391,6 +391,47 @@ export function getBuildingOutlinePoints(
   return pts;
 }
 
+/** Clave estable XZ para comparar/rotar puntos de spawn entre partidas. */
+export function spawnPointKey(p: Pick<Vec3, "x" | "z">): string {
+  return `${p.x.toFixed(2)},${p.z.toFixed(2)}`;
+}
+
+/** Baraja una copia usando Fisher-Yates con el PRNG proporcionado. */
+export function shuffleFisherYates<T>(items: readonly T[], rng: () => number = Math.random): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/**
+ * Ordena puntos de spawn priorizando los NO usados en la partida anterior (`previousKeys`).
+ * Si todos fueron usados, devuelve una permutación barajada distinta.
+ */
+export function prioritizeRotatedSpawns(
+  pool: readonly Vec3[],
+  previousKeys?: ReadonlySet<string>,
+  rng: () => number = Math.random,
+): Vec3[] {
+  if (!previousKeys || previousKeys.size === 0) return shuffleFisherYates(pool, rng);
+  const fresh: Vec3[] = [];
+  const used: Vec3[] = [];
+  for (const p of pool) {
+    if (previousKeys.has(spawnPointKey(p))) used.push(p);
+    else fresh.push(p);
+  }
+  return [...shuffleFisherYates(fresh, rng), ...shuffleFisherYates(used, rng)];
+}
+
+/** True si el punto (x,z) cae dentro de alguno de los 4 edificios principales (ED1–ED4). */
+export function isInsideMainBuilding(p: Pick<Vec3, "x" | "z">): boolean {
+  return CAMPUS_BUILDINGS.some(
+    (b) => b.id.startsWith("ED") && p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ,
+  );
+}
+
 /** Clamp de un valor. */
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));

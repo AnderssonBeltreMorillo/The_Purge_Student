@@ -1,7 +1,8 @@
 import {
-  CAMPUS_COLLIDERS, MOVEMENT_TICK_MS, NPC_AI, NPC_CATALOG, NPC_MODELS,
-  PLAYER_RADIUS, PURGE_PAUSE_MS, campusSegmentFraction, circleIntersectsAABB,
-  npcStats, type NpcModel, type Vec3,
+  ALLY_SCALING_MAX_LEVEL, BASE_HEALTH, CAMPUS_COLLIDERS, FREE_NPC_TEAM_ID, MOVEMENT_TICK_MS,
+  NPC_AI, NPC_CATALOG, NPC_MODELS, PLAYER_RADIUS, PURGE_PAUSE_MS, SPRINT_SPEED_MPS,
+  campusSegmentFraction, circleIntersectsAABB, getItemDefinition, npcStats,
+  selectDynamicNpcSpawns, spawnPointKey, type NpcModel, type Vec3,
 } from "@purge/shared";
 import { describe, expect, it } from "vitest";
 import { NpcAiService, type NpcActor } from "../services/NpcAiService.js";
@@ -181,5 +182,70 @@ describe("IA de campus", () => {
     const nearAlly = { ...bot("alex", { x: 0, y: 0, z: 2.8 }), teamId: "team" };
     const walkDecision = ai.decide(nearAlly, [walkLeader, nearAlly], "PRE_PURGE", 200);
     expect(walkDecision.input.sprint).toBe(false);
+  });
+
+  it("escala los stats del NPC aliado según el nivel del líder con tope y ataca rivales en Purga", () => {
+    const lvl1 = npcStats("alex", "team_1", 1);
+    const lvl10 = npcStats("alex", "team_1", 10);
+    const lvlMax = npcStats("alex", "team_1", ALLY_SCALING_MAX_LEVEL);
+    const lvlOver = npcStats("alex", "team_1", 99);
+
+    expect(lvl10.damageMultiplier).toBeGreaterThan(lvl1.damageMultiplier);
+    expect(lvl10.attackCooldownMultiplier).toBeLessThan(lvl1.attackCooldownMultiplier);
+    expect(lvl10.reactionMs).toBeLessThan(lvl1.reactionMs);
+    expect(lvlMax.damageMultiplier).toBeGreaterThan(lvl10.damageMultiplier);
+    expect(lvlOver).toEqual(lvlMax);
+
+    const ai = new NpcAiService();
+    const highLeader: NpcActor = { ...human(0, 0, "team_1"), level: 15 };
+    const ally = { ...bot("alex", { x: 0, y: 0, z: -0.5 }), teamId: "team_1" };
+    const rivalNpc = { ...bot("james", { x: 0, y: 0, z: -1.6 }), teamId: FREE_NPC_TEAM_ID };
+    const fastReaction = npcStats("alex", "team_1", 15).reactionMs;
+    expect(fastReaction).toBeLessThan(lvl1.reactionMs);
+
+    ai.decide(ally, [highLeader, ally, rivalNpc], "PURGE_ACTIVE", 0);
+    expect(ai.decide(ally, [highLeader, ally, rivalNpc], "PURGE_ACTIVE", fastReaction).targetSessionId).toBe("james");
+  });
+
+  it("aplica perfil 'Difícil jugable' al equipo de NPCs libres (<= 4.25 m/s, TTK >= 10 s y sin fuego amigo)", () => {
+    for (const model of NPC_MODELS) {
+      const base = npcStats(model, false);
+      const team = npcStats(model, FREE_NPC_TEAM_ID);
+      expect(team.speed * SPRINT_SPEED_MPS).toBeLessThanOrEqual(4.25);
+      expect(team.reactionMs).toBeLessThanOrEqual(base.reactionMs);
+      expect(team.detectionM).toBeGreaterThanOrEqual(base.detectionM);
+
+      const weapon = getItemDefinition(NPC_CATALOG[model].weapon);
+      const dmg = Math.max(1, Math.round(weapon.damage * team.damageMultiplier));
+      const hitsToKill = Math.ceil(BASE_HEALTH / dmg);
+      const cooldownS = (weapon.cooldownMs * team.attackCooldownMultiplier) / 1000;
+      const ttkS = (hitsToKill - 1) * cooldownS;
+      expect(ttkS).toBeGreaterThanOrEqual(10);
+    }
+
+    const ai = new NpcAiService();
+    const a = { ...bot("rosy_navarro", plaza), teamId: FREE_NPC_TEAM_ID };
+    const b = { ...bot("rector_jimmy", { x: 0, y: 0, z: -1 }), teamId: FREE_NPC_TEAM_ID };
+    ai.decide(a, [a, b], "PURGE_ACTIVE", 0);
+    expect(ai.decide(a, [a, b], "PURGE_ACTIVE", 5000).targetSessionId).toBeUndefined();
+  });
+
+  it("selecciona spawns dinámicos de NPCs sin colisiones, separados >= 1.5 m y rotados entre partidas", () => {
+    const first = selectDynamicNpcSpawns(undefined, () => 0.3);
+    expect(first.size).toBe(NPC_MODELS.length);
+    const prev = new Map<NpcModel, string>();
+    const pts = [...first.entries()];
+    for (let i = 0; i < pts.length; i += 1) {
+      const [model, p] = pts[i];
+      prev.set(model, spawnPointKey(p));
+      expect(CAMPUS_COLLIDERS.some((box) => circleIntersectsAABB(p.x, p.z, PLAYER_RADIUS, box))).toBe(false);
+      for (let j = i + 1; j < pts.length; j += 1) {
+        expect(Math.hypot(p.x - pts[j][1].x, p.z - pts[j][1].z)).toBeGreaterThanOrEqual(1.5);
+      }
+    }
+
+    const second = selectDynamicNpcSpawns(prev, () => 0.3);
+    const unchanged = NPC_MODELS.filter((m) => spawnPointKey(second.get(m)!) === prev.get(m)).length;
+    expect(unchanged).toBe(0);
   });
 });

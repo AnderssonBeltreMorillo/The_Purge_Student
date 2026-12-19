@@ -48,11 +48,11 @@ describe("constantes de balance de @purge/shared", () => {
     expect(medkit.heal).toBe(50);
 
     const stone = getItemDefinition("STONE");
-    expect(stone.damage).toBe(15);
+    expect(stone.damage).toBe(12);
     expect(stone.throwRangeMeters).toBe(8);
 
     const chair = getItemDefinition("CHAIR");
-    expect(chair.damage).toBe(40);
+    expect(chair.damage).toBe(44);
   });
 
   it("mantiene las reglas fijas de dominio", () => {
@@ -76,27 +76,41 @@ describe("constantes de balance de @purge/shared", () => {
     ]);
   });
 
-  it("la tabla completa de daño, cura, alcance y enfriamiento coincide con el GDD", () => {
-    // Datos esperados independientes: identificador, tamaño, daño, cura, melee, lanzamiento, segundos.
+  it("la tabla completa de daño, cura, alcance, peso y enfriamiento coincide con el balance", () => {
+    // Datos esperados independientes: id, tamaño, peso, daño, cura, melee, lanzamiento, cooldownMs, segundos.
     expect(ITEMS.map((item) => [
-      item.id, item.size, item.damage, item.heal, item.rangeMeters, item.throwRangeMeters, item.useDurationSeconds,
+      item.id, item.size, item.weight, item.damage, item.heal, item.rangeMeters, item.throwRangeMeters, item.cooldownMs, item.useDurationSeconds,
     ])).toEqual([
-      ["STONE", "SMALL", 15, 0, 1.5, 8, 0.9],
-      ["ETHERNET_CABLE", "SMALL", 16, 0, 2.6, undefined, 0.8],
-      ["BOOK", "SMALL", 18, 0, 1.6, 1.6, 0.8],
-      ["KEYBOARD", "SMALL", 20, 0, 1.7, undefined, 0.9],
-      ["PHOTO_CAMERA", "SMALL", 22, 0, 1.6, undefined, 1],
-      ["MECHATRONICS_TOOLS", "SMALL", 25, 0, 1.7, undefined, 1],
-      ["MEDKIT", "SMALL", 0, 50, 0, undefined, 3],
-      ["BACKPACK", "LARGE", 15, 0, 1.8, undefined, 1.1],
-      ["BROOM", "LARGE", 22, 0, 2.8, undefined, 1],
-      ["MOP", "LARGE", 22, 0, 2.8, undefined, 1],
-      ["SMALL_TRASH_CAN", "LARGE", 26, 0, 1.9, undefined, 1.2],
-      ["LAPTOP", "LARGE", 28, 0, 1.8, undefined, 1.1],
-      ["ROBOT_ARM", "LARGE", 35, 0, 2.2, undefined, 1.4],
-      ["MONITOR", "LARGE", 38, 0, 1.8, undefined, 1.6],
-      ["CHAIR", "LARGE", 40, 0, 2.1, undefined, 1.7],
+      ["STONE", "SMALL", "LIGHT", 12, 0, 1.5, 8, 480, 0.48],
+      ["ETHERNET_CABLE", "SMALL", "LIGHT", 14, 0, 2.6, undefined, 520, 0.52],
+      ["BOOK", "SMALL", "LIGHT", 15, 0, 1.6, 1.6, 560, 0.56],
+      ["KEYBOARD", "SMALL", "MEDIUM", 20, 0, 1.7, undefined, 760, 0.76],
+      ["PHOTO_CAMERA", "SMALL", "LIGHT", 17, 0, 1.6, undefined, 620, 0.62],
+      ["MECHATRONICS_TOOLS", "SMALL", "MEDIUM", 22, 0, 1.7, undefined, 800, 0.8],
+      ["MEDKIT", "SMALL", "LIGHT", 0, 50, 0, undefined, 3000, 3],
+      ["BACKPACK", "LARGE", "LIGHT", 14, 0, 1.8, undefined, 640, 0.64],
+      ["BROOM", "LARGE", "MEDIUM", 22, 0, 2.8, undefined, 820, 0.82],
+      ["MOP", "LARGE", "MEDIUM", 22, 0, 2.8, undefined, 840, 0.84],
+      ["SMALL_TRASH_CAN", "LARGE", "HEAVY", 32, 0, 2, undefined, 1280, 1.28],
+      ["LAPTOP", "LARGE", "MEDIUM", 25, 0, 1.8, undefined, 880, 0.88],
+      ["ROBOT_ARM", "LARGE", "MEDIUM", 29, 0, 2.2, undefined, 940, 0.94],
+      ["MONITOR", "LARGE", "HEAVY", 38, 0, 2.1, undefined, 1420, 1.42],
+      ["CHAIR", "LARGE", "HEAVY", 44, 0, 2.3, undefined, 1560, 1.56],
     ]);
     expect(ITEMS.every((it) => it.kind === (it.id === "MEDKIT" ? "MEDICAL" : "WEAPON"))).toBe(true);
+
+    const chair = getItemDefinition("CHAIR");
+    const laptop = getItemDefinition("LAPTOP");
+    expect(chair.cooldownMs).toBeGreaterThan(laptop.cooldownMs);
+    expect(chair.damage).toBeGreaterThan(laptop.damage);
+
+    for (const weapon of ITEMS.filter((it) => it.kind === "WEAPON")) {
+      if (weapon.weight === "LIGHT") expect(weapon.cooldownMs).toBeGreaterThanOrEqual(450);
+      if (weapon.weight === "LIGHT") expect(weapon.cooldownMs).toBeLessThanOrEqual(650);
+      if (weapon.weight === "MEDIUM") expect(weapon.cooldownMs).toBeGreaterThanOrEqual(750);
+      if (weapon.weight === "MEDIUM") expect(weapon.cooldownMs).toBeLessThanOrEqual(950);
+      if (weapon.weight === "HEAVY") expect(weapon.cooldownMs).toBeGreaterThanOrEqual(1250);
+      if (weapon.weight === "HEAVY") expect(weapon.cooldownMs).toBeLessThanOrEqual(1600);
+    }
   });
 });

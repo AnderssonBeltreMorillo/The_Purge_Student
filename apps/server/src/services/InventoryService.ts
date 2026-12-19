@@ -14,9 +14,18 @@ import {
   PLAYER_RADIUS,
   campusSegmentFraction,
   clamp,
+  isInsideMainBuilding,
+  prioritizeRotatedSpawns,
+  shuffleFisherYates,
+  spawnPointKey,
   type SwapHandWithSlotPayload,
   type Vec3,
 } from "@purge/shared";
+
+export interface GenerateLootOptions {
+  rng?: () => number;
+  previousMatchSpawns?: ReadonlyMap<string, string>;
+}
 
 export interface InventoryPlayerLike {
   sessionId: string;
@@ -66,24 +75,65 @@ export function dropPosition(origin: Pick<Vec3, "x" | "z">, dx: number, dz: numb
   };
 }
 
-function shufflePoints(points: readonly Vec3[], rng: () => number): Vec3[] {
-  const copy = [...points];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(rng() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
+function interleaveBalanced(a: readonly Vec3[], b: readonly Vec3[]): Vec3[] {
+  const result: Vec3[] = [];
+  const maxLen = Math.max(a.length, b.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    if (i < a.length) result.push(a[i]);
+    if (i < b.length) result.push(b[i]);
   }
-  return copy;
+  return result;
 }
 
-/** Al menos una vuelta del catálogo. Cada vuelta visita todo el campus; las mochilas rotan aleatoriamente cada partida. */
-export function generateWorldLoot(totalPlayers: number, rng: () => number = Math.random): WorldItemLike[] {
+/** Evita puntos fijos respecto a la partida anterior manteniendo intacto el conteo exacto por tipo de ítem. */
+function avoidPreviousFixedItems(
+  itemKeys: string[],
+  points: readonly Vec3[],
+  previousMatchSpawns?: ReadonlyMap<string, string>,
+): void {
+  if (!previousMatchSpawns || previousMatchSpawns.size === 0) return;
+  const limit = Math.min(itemKeys.length, points.length);
+  for (let i = 0; i < limit; i += 1) {
+    const keyI = spawnPointKey(points[i]);
+    if (previousMatchSpawns.get(keyI) !== itemKeys[i]) continue;
+    for (let j = 0; j < limit; j += 1) {
+      if (j === i || itemKeys[j] === itemKeys[i]) continue;
+      const keyJ = spawnPointKey(points[j]);
+      if (previousMatchSpawns.get(keyI) !== itemKeys[j] && previousMatchSpawns.get(keyJ) !== itemKeys[i]) {
+        [itemKeys[i], itemKeys[j]] = [itemKeys[j], itemKeys[i]];
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Al menos una vuelta del catálogo. Baraja con Fisher-Yates, equilibra interior/exterior
+ * y rota respecto a `previousMatchSpawns` (priorizando puntos no usados o permutando sin puntos fijos).
+ */
+export function generateWorldLoot(
+  totalPlayers: number,
+  options: (() => number) | GenerateLootOptions = Math.random,
+): WorldItemLike[] {
+  const rng = typeof options === "function" ? options : (options.rng ?? Math.random);
+  const previousMatchSpawns = typeof options === "function" ? undefined : options.previousMatchSpawns;
+  const previousBackpackKeys = new Set<string>();
+  const previousLootKeys = new Set<string>();
+  if (previousMatchSpawns) {
+    for (const [key, itemKey] of previousMatchSpawns.entries()) {
+      if (itemKey === "BACKPACK") previousBackpackKeys.add(key);
+      else previousLootKeys.add(key);
+    }
+  }
+
   const items: WorldItemLike[] = [];
-  const distribute = (count: number, points: readonly Vec3[], catalog: readonly string[]) => {
+  const distribute = (count: number, points: readonly Vec3[], catalog: readonly string[], avoidFixed: boolean) => {
+    const assigned = Array.from({ length: count }, (_, i) => catalog[i % catalog.length]);
+    if (avoidFixed) avoidPreviousFixedItems(assigned, points, previousMatchSpawns);
     for (let i = 0; i < count; i += 1) {
-      const index = Math.floor((i % points.length) * points.length / Math.min(count, points.length));
-      const p = points[index];
+      const p = points[i % points.length];
       const repeat = Math.floor(i / points.length);
-      const itemKey = catalog[i % catalog.length];
+      const itemKey = assigned[i];
       const pos = repeat === 0
         ? { x: p.x, y: Math.max(p.y, LOOT_MIN_Y), z: p.z }
         : dropPosition(p, PLAYER_RADIUS * 2 * repeat, 0);
@@ -95,11 +145,27 @@ export function generateWorldLoot(totalPlayers: number, rng: () => number = Math
       });
     }
   };
-  const loot = ITEMS.filter((item) => item.id !== "BACKPACK").map((item) => item.id);
+
+  const loot = shuffleFisherYates(
+    ITEMS.filter((item) => item.id !== "BACKPACK").map((item) => item.id),
+    rng,
+  );
   const population = Number.isFinite(totalPlayers) ? Math.max(0, Math.floor(totalPlayers)) : 0;
-  const randomizedBackpackPoints = shufflePoints(SPAWN_BACKPACK_POINTS, rng);
-  distribute(getBackpackCount(population), randomizedBackpackPoints, ["BACKPACK"]);
-  distribute(Math.max(loot.length, population * LOOT_PER_PLAYER), SPAWN_LOOT_POINTS, loot);
+
+  const backpackCount = getBackpackCount(population);
+  const backpackPoints = prioritizeRotatedSpawns(SPAWN_BACKPACK_POINTS, previousBackpackKeys, rng);
+  if (backpackCount === 1 && backpackPoints.length > 1 && previousBackpackKeys.has(spawnPointKey(backpackPoints[0]))) {
+    [backpackPoints[0], backpackPoints[1]] = [backpackPoints[1], backpackPoints[0]];
+  }
+  distribute(backpackCount, backpackPoints, ["BACKPACK"], false);
+
+  const interiorPoints = SPAWN_LOOT_POINTS.filter((p) => isInsideMainBuilding(p));
+  const exteriorPoints = SPAWN_LOOT_POINTS.filter((p) => !isInsideMainBuilding(p));
+  const balancedLootPoints = interleaveBalanced(
+    prioritizeRotatedSpawns(interiorPoints, previousLootKeys, rng),
+    prioritizeRotatedSpawns(exteriorPoints, previousLootKeys, rng),
+  );
+  distribute(Math.max(loot.length, population * LOOT_PER_PLAYER), balancedLootPoints, loot, true);
   return items;
 }
 

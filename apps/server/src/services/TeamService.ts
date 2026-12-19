@@ -1,4 +1,6 @@
 import {
+  FREE_NPC_TEAM_ID,
+  FREE_NPC_TEAM_NAME,
   MAX_TEAM_SIZE,
   MIN_FREE_NPCS,
   TEAM_MERGE_IMMUNITY_MS,
@@ -6,6 +8,8 @@ import {
   TEAM_MERGE_DISTANCE_M,
   campusSegmentFraction,
   formatTeamName,
+  isFreeNpcTeamId,
+  isNpcRecruited,
   type GamePhase,
   type NpcModel,
   type Vec3,
@@ -45,9 +49,39 @@ const MIN_FREE_NPCS_REASON = `Deben quedar al menos ${MIN_FREE_NPCS} NPCs libres
 export function countFreeAliveNpcs(players: Iterable<Pick<TeamPlayerLike, "isAlive" | "npcModel" | "teamId">>): number {
   let count = 0;
   for (const p of players) {
-    if (p.isAlive && p.npcModel && !p.teamId) count += 1;
+    if (p.isAlive && p.npcModel && !isNpcRecruited(p.teamId)) count += 1;
   }
   return count;
+}
+
+/** Agrupa automáticamente a todos los NPCs vivos sin equipo humano en un solo equipo compartido al iniciar la Purga. */
+export function groupFreeNpcsIntoTeam(
+  teams: Map<string, TeamLike>,
+  players: Map<string, TeamPlayerLike>,
+): string[] {
+  const ids: string[] = [];
+  for (const p of players.values()) {
+    if (p.isAlive && p.npcModel && !isNpcRecruited(p.teamId)) {
+      ids.push(p.sessionId);
+    }
+  }
+  if (ids.length === 0) {
+    teams.delete(FREE_NPC_TEAM_ID);
+    return [];
+  }
+  const existing = teams.get(FREE_NPC_TEAM_ID);
+  teams.set(FREE_NPC_TEAM_ID, {
+    id: FREE_NPC_TEAM_ID,
+    teamNumber: 0,
+    name: FREE_NPC_TEAM_NAME,
+    points: existing?.points ?? 0,
+    memberSessionIds: ids,
+  });
+  for (const id of ids) {
+    const p = players.get(id);
+    if (p) p.teamId = FREE_NPC_TEAM_ID;
+  }
+  return ids;
 }
 
 /** Sirve tanto para el esquema de sala como para las propuestas de dominio. */
@@ -83,8 +117,9 @@ export function createTeam(teams: Map<string, TeamLike>, memberIds: string[], fo
   return team;
 }
 
-/** Sin integrantes humanos, los NPC vuelven a ser solitarios, no un equipo autónomo. */
+/** Sin integrantes humanos, los NPC vuelven a ser solitarios, salvo el equipo unificado de NPCs libres. */
 function dissolveOrphanTeam(teams: Map<string, TeamLike>, players: Map<string, TeamPlayerLike>, team: TeamLike): void {
+  if (isFreeNpcTeamId(team.id)) return;
   const members = team.memberSessionIds.map((id) => players.get(id));
   if (members.some((p) => p && !p.npcModel)) return;
   for (const p of members) {
@@ -119,6 +154,7 @@ export function pruneIncompleteTeams(
   proposals: Map<string, MergeProposalLike>,
 ): void {
   for (const team of teams.values()) {
+    if (isFreeNpcTeamId(team.id)) continue;
     dissolveOrphanTeam(teams, players, team);
     if (team.memberSessionIds.length !== 1 || !teams.has(team.id)) continue;
     const sole = team.memberSessionIds[0];
@@ -169,7 +205,7 @@ export function createMergeProposal(params: {
   const target = players.get(targetSessionId);
   if (!requester || !target) return { ok: false, reason: "Jugador no encontrado." };
   if (requester.npcModel) return { ok: false, reason: "Un NPC no puede proponer una fusión." };
-  if (target.npcModel && target.teamId) return { ok: false, reason: "Ese NPC ya tiene equipo." };
+  if (target.npcModel && isNpcRecruited(target.teamId)) return { ok: false, reason: "Ese NPC ya tiene equipo." };
   if (requesterSessionId === targetSessionId) return { ok: false, reason: "No puedes unirte contigo mismo." };
   if (!requester.isAlive || !target.isAlive) return { ok: false, reason: "Ambos jugadores deben estar vivos para formar equipo." };
   if (requester.teamId && requester.teamId === target.teamId) return { ok: false, reason: "Ya pertenecen al mismo equipo." };
@@ -196,7 +232,7 @@ export function createMergeProposal(params: {
   if (bots.length && params.phase !== "PRE_PURGE") return { ok: false, reason: RECRUITMENT_CLOSED };
   const newlyRecruitedNpcs = bots.filter((id) => {
     const bot = players.get(id);
-    return bot?.isAlive && !bot.teamId;
+    return bot?.isAlive && !isNpcRecruited(bot.teamId);
   });
   if (newlyRecruitedNpcs.length > 0 && countFreeAliveNpcs(players.values()) - newlyRecruitedNpcs.length < MIN_FREE_NPCS) {
     return { ok: false, reason: MIN_FREE_NPCS_REASON };
@@ -273,7 +309,7 @@ export function resolveMergeProposal(params: {
   if (accepted.length > MAX_TEAM_SIZE) return { mergedTeamId: null, affectedIds: [] };
   const newlyRecruitedNpcs = accepted.filter((id) => {
     const p = players.get(id);
-    return p?.isAlive && p.npcModel && !p.teamId;
+    return p?.isAlive && p.npcModel && !isNpcRecruited(p.teamId);
   });
   if (newlyRecruitedNpcs.length > 0 && countFreeAliveNpcs(players.values()) - newlyRecruitedNpcs.length < MIN_FREE_NPCS) {
     return { mergedTeamId: null, affectedIds: [] };

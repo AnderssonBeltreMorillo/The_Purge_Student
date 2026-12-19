@@ -6,6 +6,9 @@ export type ItemSize = "SMALL" | "LARGE";
 /** Naturaleza de uso del objeto. */
 export type ItemKind = "WEAPON" | "MEDICAL";
 
+/** Categoría de peso físico (define cadencia y velocidad visual de golpe). */
+export type ItemWeight = "LIGHT" | "MEDIUM" | "HEAVY";
+
 /** Identificadores estables del catálogo (14 objetos + botiquín). */
 export const ITEM_IDS = [
   // Pequeños
@@ -40,6 +43,8 @@ export interface ItemDefinition {
   readonly kind: ItemKind;
   /** Tamaño para las reglas de inventario. */
   readonly size: ItemSize;
+  /** Categoría de peso físico. */
+  readonly weight: ItemWeight;
   /** Daño en HP (0 si no inflige daño). */
   readonly damage: number;
   /** Curación en HP (0 si no cura). */
@@ -48,77 +53,98 @@ export interface ItemDefinition {
   readonly rangeMeters: number;
   /** Alcance de lanzamiento en metros (Piedra o Libro). */
   readonly throwRangeMeters?: number;
-  /** Duración del ataque/uso en segundos. */
+  /** Cooldown entre golpes / duración de uso en milisegundos. */
+  readonly cooldownMs: number;
+  /** Duración equivalente en segundos (derivada de `cooldownMs`). */
   readonly useDurationSeconds: number;
 }
 
 /**
  * Catálogo exacto de los 14 objetos + botiquín.
- * Cualquier ajuste de daño, alcance o duración se hace únicamente aquí.
+ * Cualquier ajuste de daño, alcance, peso o cooldown se hace únicamente aquí.
+ *
+ * Categorías de peso:
+ * - LIGHT  (450–650 ms): golpe rápido, daño bajo-medio.
+ * - MEDIUM (750–950 ms): golpe moderado, daño medio.
+ * - HEAVY  (1250–1600 ms): golpe lento, daño alto y mayor alcance.
  */
 export const ITEMS_CATALOG = {
-  // ---------------------------- Pequeños -----------------------------------
+  // ---------------------------- Ligeras (SMALL) ----------------------------
   STONE: {
     id: "STONE",
     name: "Piedra",
     kind: "WEAPON",
     size: "SMALL",
-    damage: 15,
+    weight: "LIGHT",
+    damage: 12,
     heal: 0,
     rangeMeters: 1.5,
     throwRangeMeters: 8.0,
-    useDurationSeconds: 0.9,
+    cooldownMs: 480,
+    useDurationSeconds: 0.48,
   },
   ETHERNET_CABLE: {
     id: "ETHERNET_CABLE",
     name: "Cable de Ethernet",
     kind: "WEAPON",
     size: "SMALL",
-    damage: 16,
+    weight: "LIGHT",
+    damage: 14,
     heal: 0,
     rangeMeters: 2.6,
-    useDurationSeconds: 0.8,
+    cooldownMs: 520,
+    useDurationSeconds: 0.52,
   },
   BOOK: {
     id: "BOOK",
     name: "Libro",
     kind: "WEAPON",
     size: "SMALL",
-    damage: 18,
+    weight: "LIGHT",
+    damage: 15,
     heal: 0,
     rangeMeters: 1.6,
     throwRangeMeters: 1.6,
-    useDurationSeconds: 0.8,
-  },
-  KEYBOARD: {
-    id: "KEYBOARD",
-    name: "Teclado",
-    kind: "WEAPON",
-    size: "SMALL",
-    damage: 20,
-    heal: 0,
-    rangeMeters: 1.7,
-    useDurationSeconds: 0.9,
+    cooldownMs: 560,
+    useDurationSeconds: 0.56,
   },
   PHOTO_CAMERA: {
     id: "PHOTO_CAMERA",
     name: "Cámara de fotografía",
     kind: "WEAPON",
     size: "SMALL",
-    damage: 22,
+    weight: "LIGHT",
+    damage: 17,
     heal: 0,
     rangeMeters: 1.6,
-    useDurationSeconds: 1.0,
+    cooldownMs: 620,
+    useDurationSeconds: 0.62,
+  },
+
+  // ---------------------------- Medianas (SMALL) ---------------------------
+  KEYBOARD: {
+    id: "KEYBOARD",
+    name: "Teclado",
+    kind: "WEAPON",
+    size: "SMALL",
+    weight: "MEDIUM",
+    damage: 20,
+    heal: 0,
+    rangeMeters: 1.7,
+    cooldownMs: 760,
+    useDurationSeconds: 0.76,
   },
   MECHATRONICS_TOOLS: {
     id: "MECHATRONICS_TOOLS",
     name: "Herramientas de mecatrónica",
     kind: "WEAPON",
     size: "SMALL",
-    damage: 25,
+    weight: "MEDIUM",
+    damage: 22,
     heal: 0,
     rangeMeters: 1.7,
-    useDurationSeconds: 1.0,
+    cooldownMs: 800,
+    useDurationSeconds: 0.8,
   },
 
   // ---------------------------- Botiquín -----------------------------------
@@ -127,98 +153,118 @@ export const ITEMS_CATALOG = {
     name: "Botiquín",
     kind: "MEDICAL",
     size: "SMALL",
+    weight: "LIGHT",
     damage: 0,
     heal: MEDKIT_HEAL,
     rangeMeters: 0,
+    cooldownMs: MEDKIT_USE_MS,
     useDurationSeconds: MEDKIT_USE_MS / 1000,
   },
 
-  // ------------------------------ Grandes ----------------------------------
+  // ---------------------------- Grandes (LIGHT/MEDIUM) ---------------------
   BACKPACK: {
     id: "BACKPACK",
     name: "Mochila en mano",
     kind: "WEAPON",
     size: "LARGE",
-    damage: 15,
+    weight: "LIGHT",
+    damage: 14,
     heal: 0,
     rangeMeters: 1.8,
-    useDurationSeconds: 1.1,
+    cooldownMs: 640,
+    useDurationSeconds: 0.64,
   },
   BROOM: {
     id: "BROOM",
     name: "Escoba",
     kind: "WEAPON",
     size: "LARGE",
+    weight: "MEDIUM",
     damage: 22,
     heal: 0,
     rangeMeters: 2.8,
-    useDurationSeconds: 1.0,
+    cooldownMs: 820,
+    useDurationSeconds: 0.82,
   },
   MOP: {
     id: "MOP",
     name: "Trapeador",
     kind: "WEAPON",
     size: "LARGE",
+    weight: "MEDIUM",
     damage: 22,
     heal: 0,
     rangeMeters: 2.8,
-    useDurationSeconds: 1.0,
-  },
-  SMALL_TRASH_CAN: {
-    id: "SMALL_TRASH_CAN",
-    name: "Zafacón pequeño",
-    kind: "WEAPON",
-    size: "LARGE",
-    damage: 26,
-    heal: 0,
-    rangeMeters: 1.9,
-    useDurationSeconds: 1.2,
+    cooldownMs: 840,
+    useDurationSeconds: 0.84,
   },
   LAPTOP: {
     id: "LAPTOP",
     name: "Laptop",
     kind: "WEAPON",
     size: "LARGE",
-    damage: 28,
+    weight: "MEDIUM",
+    damage: 25,
     heal: 0,
     rangeMeters: 1.8,
-    useDurationSeconds: 1.1,
+    cooldownMs: 880,
+    useDurationSeconds: 0.88,
   },
   ROBOT_ARM: {
     id: "ROBOT_ARM",
     name: "Pata o brazo de robot",
     kind: "WEAPON",
     size: "LARGE",
-    damage: 35,
+    weight: "MEDIUM",
+    damage: 29,
     heal: 0,
     rangeMeters: 2.2,
-    useDurationSeconds: 1.4,
+    cooldownMs: 940,
+    useDurationSeconds: 0.94,
+  },
+
+  // ---------------------------- Pesadas (HEAVY) ----------------------------
+  SMALL_TRASH_CAN: {
+    id: "SMALL_TRASH_CAN",
+    name: "Zafacón pequeño",
+    kind: "WEAPON",
+    size: "LARGE",
+    weight: "HEAVY",
+    damage: 32,
+    heal: 0,
+    rangeMeters: 2.0,
+    cooldownMs: 1280,
+    useDurationSeconds: 1.28,
   },
   MONITOR: {
     id: "MONITOR",
     name: "Monitor",
     kind: "WEAPON",
     size: "LARGE",
+    weight: "HEAVY",
     damage: 38,
     heal: 0,
-    rangeMeters: 1.8,
-    useDurationSeconds: 1.6,
+    rangeMeters: 2.1,
+    cooldownMs: 1420,
+    useDurationSeconds: 1.42,
   },
   CHAIR: {
     id: "CHAIR",
     name: "Silla",
     kind: "WEAPON",
     size: "LARGE",
-    damage: 40,
+    weight: "HEAVY",
+    damage: 44,
     heal: 0,
-    rangeMeters: 2.1,
-    useDurationSeconds: 1.7,
+    rangeMeters: 2.3,
+    cooldownMs: 1560,
+    useDurationSeconds: 1.56,
   },
 } as const satisfies Record<ItemId, ItemDefinition>;
 
 /** Lista completa del catálogo (15 elementos: 14 objetos + botiquín). */
 export const ITEMS: readonly ItemDefinition[] = Object.freeze(
-  Object.values(ITEMS_CATALOG) as ItemDefinition[],
+  ITEM_IDS.map((id) => ITEMS_CATALOG[id] as ItemDefinition),
 );
 
 /** Total de elementos del catálogo. Debe ser siempre 15. */

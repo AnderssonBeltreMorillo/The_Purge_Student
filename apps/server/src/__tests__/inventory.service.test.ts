@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAMPUS_COLLIDERS, getBackpackCount, pointInsideAABB } from "@purge/shared";
+import { CAMPUS_COLLIDERS, SPAWN_LOOT_POINTS, getBackpackCount, isInsideMainBuilding, pointInsideAABB, spawnPointKey } from "@purge/shared";
 import {
   canPickupDistance,
   equipBackpackFromHand,
@@ -149,5 +149,35 @@ describe("InventoryService", () => {
     for (const bag of [bagA, bagB]) {
       expect(CAMPUS_COLLIDERS.some((box) => pointInsideAABB(bag.x, bag.y, bag.z, box))).toBe(false);
     }
+  });
+
+  it("rota spawns respecto a la partida anterior, equilibra interior/exterior y evita puntos fijos a pool lleno", () => {
+    const match1 = generateWorldLoot(2, () => 0.42);
+    const prev = new Map(match1.map((item) => [spawnPointKey(item), item.itemKey]));
+    const match2 = generateWorldLoot(2, { rng: () => 0.42, previousMatchSpawns: prev });
+
+    const bag1 = match1.find((i) => i.isBackpack)!;
+    const bag2 = match2.find((i) => i.isBackpack)!;
+    expect(spawnPointKey(bag2)).not.toBe(spawnPointKey(bag1));
+
+    const loot1 = match1.filter((i) => !i.isBackpack);
+    const loot2 = match2.filter((i) => !i.isBackpack);
+    const prevLootKeys = new Set(loot1.map((i) => spawnPointKey(i)));
+    const repeatedPositions = loot2.filter((i) => prevLootKeys.has(spawnPointKey(i))).length;
+    expect(repeatedPositions).toBeLessThan(loot2.length);
+
+    const interiorCount = loot2.filter((i) => isInsideMainBuilding(i)).length;
+    const exteriorCount = loot2.length - interiorCount;
+    expect(interiorCount).toBeGreaterThan(0);
+    expect(exteriorCount).toBeGreaterThan(0);
+
+    // Pool lleno: ningún punto debe conservar exactamente el mismo itemKey en la primera vuelta.
+    const full1 = generateWorldLoot(20, () => 0.5).filter((i) => !i.isBackpack);
+    const prevFull = new Map(full1.slice(0, SPAWN_LOOT_POINTS.length).map((i) => [spawnPointKey(i), i.itemKey]));
+    const full2 = generateWorldLoot(20, { rng: () => 0.5, previousMatchSpawns: prevFull }).filter((i) => !i.isBackpack);
+    const fixedPoints = full2
+      .slice(0, SPAWN_LOOT_POINTS.length)
+      .filter((i) => prevFull.get(spawnPointKey(i)) === i.itemKey).length;
+    expect(fixedPoints).toBe(0);
   });
 });

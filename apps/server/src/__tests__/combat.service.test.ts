@@ -28,13 +28,13 @@ function makePlayer(overrides: Partial<CombatPlayerLike> = {}): CombatPlayerLike
 const nextId = (s: string) => `id_${s}`;
 
 describe("CombatService", () => {
-  it("aplica daño exacto por objeto (Silla 40, Monitor 38) y valida lanzamiento de piedra por distancia", () => {
+  it("aplica daño exacto por objeto (Silla 44, Monitor 38) y valida lanzamiento de piedra por distancia", () => {
     const attacker = makePlayer({ handItemId: "CHAIR" });
     const target = makePlayer({ sessionId: "b", x: 1, z: 0 });
     const r1 = performAttack({ phase: "PURGE_ACTIVE", attacker, target, now: 10_000, nextDroppedItemId: nextId });
     expect(r1.ok).toBe(true);
-    expect(r1.damage).toBe(40);
-    expect(target.hp).toBe(60);
+    expect(r1.damage).toBe(44);
+    expect(target.hp).toBe(56);
 
     const attacker2 = makePlayer({ sessionId: "a2", handItemId: "MONITOR" });
     const target2 = makePlayer({ sessionId: "b2", x: 1, z: 0 });
@@ -48,7 +48,7 @@ describe("CombatService", () => {
     const farTarget = makePlayer({ sessionId: "t1", x: 7.5, z: 0 });
     const r3 = performAttack({ phase: "PURGE_ACTIVE", attacker: stoneThrower, target: farTarget, now: 10_000, throwStone: true, nextDroppedItemId: nextId });
     expect(r3.ok).toBe(true);
-    expect(r3.damage).toBe(15);
+    expect(r3.damage).toBe(12);
     expect(stoneThrower.handItemId).toBe(""); // salió de la mano
 
     // Piedra lanzada a 9.0m rechazada
@@ -164,16 +164,17 @@ describe("CombatService", () => {
     const hit = performAttack({ phase: "PURGE_ACTIVE", attacker, target, now: 1000, throwStone: true, nextDroppedItemId: nextId });
     expect(hit.thrownWorldItem).toMatchObject({ itemKey: "BOOK", x: 1.6 });
     expect(attacker.handItemId).toBe("");
-    expect(target.hp).toBe(82);
+    expect(target.hp).toBe(85);
     expect(target.healingUntil).toBe(0);
     expect(attacker.uniqueToolsUsed).toEqual(["BOOK"]);
 
     attacker.handItemId = "CHAIR";
     const melee = (now: number) => performAttack({ phase: "PURGE_ACTIVE", attacker, target, now, nextDroppedItemId: nextId });
-    expect(melee(1800).ok).toBe(true);
+    expect(melee(1559).ok).toBe(false);
+    expect(melee(1560).ok).toBe(true);
     attacker.handItemId = "BOOK";
-    expect(melee(2600).ok).toBe(false);
-    expect(melee(3500).ok).toBe(true);
+    expect(melee(2500).ok).toBe(false);
+    expect(melee(3120).ok).toBe(true);
     expect(attacker.uniqueToolsUsed).toEqual(["BOOK", "CHAIR"]);
   });
 
@@ -182,7 +183,7 @@ describe("CombatService", () => {
     const miss = performAttack({ phase: "PURGE_ACTIVE", attacker, target: null, now: 0, throwStone: true, nextDroppedItemId: nextId });
     expect(miss.ok).toBe(true);
     expect(miss.thrownWorldItem).toMatchObject({ itemKey: "STONE", x: 8 });
-    expect(attacker.attackReadyAt).toBe(900);
+    expect(attacker.attackReadyAt).toBe(480);
     expect(attacker.handItemId).toBe("");
     expect(attacker.uniqueToolsUsed).toEqual([]);
   });

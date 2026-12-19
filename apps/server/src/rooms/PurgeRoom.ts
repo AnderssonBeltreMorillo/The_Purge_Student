@@ -11,7 +11,10 @@ import {
   sanitizeAppearance,
   NPC_CATALOG,
   NPC_MODELS,
+  isNpcRecruited,
   npcStats,
+  selectDynamicNpcSpawns,
+  spawnPointKey,
   type CharacterAppearance,
   type NpcModel,
   type PlayerInputPayload,
@@ -43,7 +46,17 @@ import { awardKill, killPlayer, resolveAttackTarget, type AttackResult, performA
 import { cancelMedkitUse, giveMedkit, startMedkitUse, tickMedkitHealing, type MedkitPlayerLike } from "../services/MedkitService.js";
 import { TeamState } from "./schema/TeamState.js";
 import { MergeProposalState } from "./schema/MergeProposalState.js";
-import { disconnectFromTeams, createMergeProposal, resolveMergeProposal, voteMergeProposal, type MergeProposalLike, type TeamLike, type TeamPlayerLike } from "../services/TeamService.js";
+import {
+  disconnectFromTeams,
+  createMergeProposal,
+  groupFreeNpcsIntoTeam,
+  proposalHasNpc,
+  resolveMergeProposal,
+  voteMergeProposal,
+  type MergeProposalLike,
+  type TeamLike,
+  type TeamPlayerLike,
+} from "../services/TeamService.js";
 import { applyRevive, canRevive } from "../services/ReviveService.js";
 import { countAliveSides, getAliveWinner, getNextPhase, getPhaseDurationMs } from "../services/MatchCycleService.js";
 import { calculateMatchXp } from "../services/XpService.js";
@@ -66,6 +79,9 @@ export class PurgeRoom extends Room<GameState> {
   private nextTeamSeq = 1;
   private matchStartedAt = 0;
   private matchId = "";
+  /** Historial de spawns de la partida anterior para rotar ubicaciones entre partidas consecutivas. */
+  private previousMatchSpawns = new Map<string, string>();
+  private previousNpcSpawns = new Map<NpcModel, string>();
 
   private readonly access = new RoomAccessService();
   private readonly npcAi = new NpcAiService();
@@ -419,7 +435,13 @@ export class PurgeRoom extends Room<GameState> {
       npc.inputReceivedAt = now;
       if (!decision.targetSessionId || this.state.phase !== "PURGE_ACTIVE") continue;
       const target = this.state.players.get(decision.targetSessionId);
-      if (!target || !target.isAlive || target.npcModel) continue; // NPCs atacan solo humanos
+      if (!target || !target.isAlive) continue;
+      const attackerRecruited = isNpcRecruited(npc.teamId);
+      const targetRecruited = isNpcRecruited(target.teamId);
+      if (npc.teamId && npc.teamId === target.teamId) continue;
+      if (!attackerRecruited && target.npcModel && !targetRecruited) continue;
+      // Alinea yaw antes de validar el cono de ataque (tickNpcs corre antes de simulateMovementTickAll).
+      npc.rotY = decision.input.yaw;
       const attackerPlain = this.toCombatPlayer(npc);
       const targetPlain = this.toCombatPlayer(target);
       const result = performAttack({
@@ -493,8 +515,11 @@ export class PurgeRoom extends Room<GameState> {
           client?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_CANCELLED", message: medResult.reason });
         }
       }
+      const attackAnimMs = isItemId(player.handItemId)
+        ? Math.min(900, Math.max(ATTACK_ANIMATION_MS, Math.round(getItemDefinition(player.handItemId).cooldownMs * 0.6)))
+        : ATTACK_ANIMATION_MS;
       player.animState = player.healingUntil ? "heal"
-        : now - player.lastAttackAt < ATTACK_ANIMATION_MS ? "attack"
+        : now - player.lastAttackAt < attackAnimMs ? "attack"
         : moving ? (running ? "run" : "walk") : "idle";
     }
   }
@@ -512,38 +537,46 @@ export class PurgeRoom extends Room<GameState> {
   private spawnNpcs(): void {
     if ([...this.state.players.values()].some((p) => !!p.npcModel)) return;
     this.npcAi.clear();
+    const dynamicSpawns = selectDynamicNpcSpawns(this.previousNpcSpawns);
+    const nextNpcSpawns = new Map<NpcModel, string>();
     for (const model of NPC_MODELS) {
       const def = NPC_CATALOG[model];
       const stats = npcStats(model, false);
+      const spawn = dynamicSpawns.get(model) ?? def.spawn;
       const npc = new PlayerState(`npc:${model}`, def.displayName);
       npc.npcModel = model;
       npc.displayName = def.displayName;
       npc.animState = "idle";
       npc.zoneId = "AUDIO_ZONE_EXTERIOR";
-      npc.x = def.spawn.x;
-      npc.y = def.spawn.y;
-      npc.z = def.spawn.z;
+      npc.x = spawn.x;
+      npc.y = spawn.y;
+      npc.z = spawn.z;
       npc.rotY = 0;
       npc.hp = stats.hp;
       npc.maxHp = stats.hp;
       npc.isAlive = true;
       npc.handItemId = def.weapon;
       npc.npcBonusXp = 0;
+      nextNpcSpawns.set(model, spawnPointKey(spawn));
       // NPCs no cuentan en lobby/ready; aparecen desplegados en campus.
       this.state.players.set(npc.sessionId, npc);
       this.latestInputs.set(npc.sessionId, sanitizeInput(null));
       this.refreshPlayerZone(npc);
     }
+    this.previousNpcSpawns = nextNpcSpawns;
     this.syncPlayersCount();
   }
 
   private spawnWorldLoot(): void {
     // Idempotente por partida: solo si no hay loot.
     if (this.state.worldItems.size > 0) return;
-    const loot = generateWorldLoot(this.humanPlayers().length);
+    const loot = generateWorldLoot(this.humanPlayers().length, { previousMatchSpawns: this.previousMatchSpawns });
+    const nextSpawns = new Map<string, string>();
     for (const item of loot) {
       this.state.worldItems.set(item.id, new WorldItemState(item.id, item.itemKey, item.x, item.y, item.z, item.isBackpack));
+      nextSpawns.set(spawnPointKey(item), item.itemKey);
     }
+    this.previousMatchSpawns = nextSpawns;
   }
 
   private handlePickupItem(client: Client, payload: Partial<PickupItemPayload>): void {
@@ -796,6 +829,21 @@ export class PurgeRoom extends Room<GameState> {
     return `world_${this.lootSeq}_${suffix}`;
   }
 
+  private getLeaderLevel(player: PlayerState): number {
+    if (!player.npcModel || !isNpcRecruited(player.teamId)) return 1;
+    const team = this.state.teams.get(player.teamId);
+    if (team) {
+      for (const id of team.memberSessionIds) {
+        const member = this.state.players.get(id);
+        if (member?.isAlive && !member.npcModel) return member.level;
+      }
+    }
+    for (const member of this.state.players.values()) {
+      if (member.isAlive && !member.npcModel && member.teamId === player.teamId) return member.level;
+    }
+    return 1;
+  }
+
   private toCombatPlayer(player: PlayerState): CombatPlayerLike {
     return {
       sessionId: player.sessionId,
@@ -830,6 +878,7 @@ export class PurgeRoom extends Room<GameState> {
       pointsEarned: player.pointsEarned,
       npcModel: (player.npcModel || "") as NpcModel | "",
       npcBonusXp: player.npcBonusXp,
+      leaderLevel: this.getLeaderLevel(player),
     };
   }
 
@@ -888,11 +937,27 @@ export class PurgeRoom extends Room<GameState> {
   /* Fase 4: Equipos / Revivir / Ciclo / Victoria                            */
   /* ------------------------------------------------------------------------ */
 
+  private groupFreeNpcsForPurge(): void {
+    const players = this.getTeamPlayersMap();
+    const stale: string[] = [];
+    this.state.mergeProposals.forEach((prop, id) => {
+      if (proposalHasNpc(prop, players)) stale.push(id);
+    });
+    for (const id of stale) this.state.mergeProposals.delete(id);
+
+    const teams = this.getTeamsMap();
+    groupFreeNpcsIntoTeam(teams, players);
+    this.syncTeamsToSchema(teams, players);
+  }
+
   private setPhase(phase: "PRE_PURGE" | "PURGE_ACTIVE" | "PURGE_PAUSE" | "MATCH_END", durationMs: number): void {
     this.clearPhaseTimer();
     this.state.phase = phase;
     this.state.phaseEndsAt = durationMs > 0 ? Date.now() + durationMs : 0;
-    if (phase === "PURGE_ACTIVE") this.state.purgeCycleCount += 1;
+    if (phase === "PURGE_ACTIVE") {
+      this.state.purgeCycleCount += 1;
+      this.groupFreeNpcsForPurge();
+    }
     if (phase !== "MATCH_END" && durationMs > 0) {
       this.phaseTimer = setTimeout(() => this.advancePhase(), durationMs);
     }

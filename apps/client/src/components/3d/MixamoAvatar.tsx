@@ -27,6 +27,8 @@ import {
   NPC_ANIMATIONS_URL,
   NPC_MODELS,
   characterModelUrl,
+  getItemDefinition,
+  isItemId,
   isNamedNpcModel,
   resolveClothingPalette,
   type AnimState,
@@ -500,6 +502,15 @@ function Rig({
       if (!current) play("Dying");
     } else if (attack) {
       instance.alternate = !instance.alternate;
+      const weaponId = props.item && isItemId(props.item)
+        ? props.item
+        : previous?.item && isItemId(previous.item)
+          ? previous.item
+          : null;
+      const equipped = weaponId ? getItemDefinition(weaponId) : null;
+      const swingDur = equipped?.kind === "WEAPON"
+        ? Math.max(0.32, (equipped.cooldownMs / 1000) * 0.85)
+        : swing * 1.5;
       play(
         !props.grounded
           ? "Jump_Attack"
@@ -508,7 +519,7 @@ function Rig({
             : instance.alternate
               ? "Melee_Attack"
               : "Melee_Attack_2",
-        swing * 1.5,
+        swingDur,
       );
     } else if (tookHit) {
       play("Hit_Reaction", swing);

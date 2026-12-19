@@ -2,7 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { Group, Vector3, type Camera } from "three";
 import {
-  MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction,
+  MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction, isNpcRecruited,
   projectMotion, sanitizeInput, type NpcModel, type PlayerInputPayload, type ProjectilePayload,
 } from "@purge/shared";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
@@ -15,7 +15,7 @@ import { NpcAvatar } from "./NpcAvatar";
 function npcStatus(player: PlayerSnapshot, phase: string): "Aliado" | "Hostil" | "Reclutable" | "Chofer" | "Caído" {
   if (!player.isAlive) return "Caído";
   if (player.npcModel === "chofer" && !player.teamId) return "Chofer";
-  if (player.teamId) return "Aliado";
+  if (isNpcRecruited(player.teamId)) return "Aliado";
   if (phase === "PRE_PURGE") return "Reclutable";
   return "Hostil";
 }

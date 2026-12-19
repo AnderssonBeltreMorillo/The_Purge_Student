@@ -1,6 +1,15 @@
 import { BASE_HEALTH, XP_KILL } from "./balance.js";
 import type { ItemId } from "./items.catalog.js";
-import type { Vec3 } from "./map.js";
+import {
+  CAMPUS_COLLIDERS,
+  SPAWN_BACKPACK_POINTS,
+  SPAWN_LOOT_POINTS,
+  circleIntersectsAABB,
+  prioritizeRotatedSpawns,
+  shuffleFisherYates,
+  spawnPointKey,
+  type Vec3,
+} from "./map.js";
 
 /** Configuración de combate. killXp es la recompensa TOTAL, no un plus sobre XP_KILL. */
 export interface NpcStats {
@@ -15,25 +24,30 @@ export interface NpcStats {
   readonly evade: number;
 }
 
+/**
+ * Velocidades normalizadas respecto a SPRINT_SPEED_MPS (5.4 m/s).
+ * Con el equipo unificado de NPCs libres ("Difícil jugable"), el tope estricto es 0.785 (~4.24 m/s <= 4.25 m/s)
+ * y el TTK 1v1 contra un jugador de 100 HP permanece >= 10 s incluso tras el rebalance de cadencia por peso.
+ */
 const normal: NpcStats = {
-  difficulty: "normal", hp: BASE_HEALTH, killXp: XP_KILL, damageMultiplier: 0.45, attackCooldownMultiplier: 2.4,
-  reactionMs: 680, detectionM: 9, speed: 0.56, evade: 0.2,
+  difficulty: "normal", hp: BASE_HEALTH, killXp: XP_KILL, damageMultiplier: 0.5, attackCooldownMultiplier: 2.6,
+  reactionMs: 650, detectionM: 10, speed: 0.58, evade: 0.22,
 };
 const coordinator: NpcStats = {
-  difficulty: "ultra", hp: 200, killXp: 125, damageMultiplier: 0.55, attackCooldownMultiplier: 2.3,
-  reactionMs: 360, detectionM: 13, speed: 0.68, evade: 0.45,
+  difficulty: "ultra", hp: 200, killXp: 125, damageMultiplier: 0.55, attackCooldownMultiplier: 2.2,
+  reactionMs: 320, detectionM: 15, speed: 0.72, evade: 0.45,
 };
 const rosy: NpcStats = {
   ...coordinator, hp: 300, killXp: 180, damageMultiplier: 0.68, attackCooldownMultiplier: 2.2,
-  reactionMs: 260, detectionM: 14, speed: 0.73, evade: 0.55,
+  reactionMs: 240, detectionM: 16, speed: 0.77, evade: 0.55,
 };
 const rector: NpcStats = {
-  ...coordinator, hp: 250, killXp: 250, damageMultiplier: 0.64, attackCooldownMultiplier: 2.2,
-  reactionMs: 300, detectionM: 14, speed: 0.71, evade: 0.5,
+  ...coordinator, hp: 250, killXp: 250, damageMultiplier: 0.64, attackCooldownMultiplier: 2.15,
+  reactionMs: 280, detectionM: 16, speed: 0.75, evade: 0.5,
 };
 const driver: NpcStats = {
-  ...coordinator, hp: 155, killXp: 85, damageMultiplier: 0.55, attackCooldownMultiplier: 2.4,
-  reactionMs: 420, detectionM: 11, speed: 0.64, evade: 0.35,
+  ...coordinator, hp: 155, killXp: 85, damageMultiplier: 0.55, attackCooldownMultiplier: 2.3,
+  reactionMs: 380, detectionM: 13, speed: 0.68, evade: 0.35,
 };
 
 function entry(displayName: string, x: number, z: number, weapon: ItemId, hostile: NpcStats = normal) {
@@ -75,15 +89,123 @@ export const npcModelUrl = (model: NpcModel): string => `/models/characters/${mo
 export const characterModelUrl = npcModelUrl;
 export const isNpcModel = (value: unknown): value is NpcModel =>
   typeof value === "string" && Object.hasOwn(NPC_CATALOG, value);
-export const npcStats = (model: NpcModel, allied: boolean): NpcStats =>
-  NPC_CATALOG[model][allied ? "allied" : "hostile"];
 
-/** Mínimo de NPCs vivos que deben permanecer libres (sin equipo) en el campus. */
+/** Equipo único que agrupa a los NPCs vivos que quedan libres al iniciar la Purga. */
+export const FREE_NPC_TEAM_ID = "team_npcs";
+export const FREE_NPC_TEAM_NAME = "Docentes del ITLA";
+export const isFreeNpcTeamId = (teamId: string | undefined): boolean => teamId === FREE_NPC_TEAM_ID;
+/** True únicamente si el NPC fue reclutado por un equipo humano (no libre ni en `team_npcs`). */
+export const isNpcRecruited = (teamId: string | undefined): boolean =>
+  typeof teamId === "string" && teamId.trim() !== "" && teamId !== FREE_NPC_TEAM_ID;
+
+/** Mínimo de NPCs vivos que deben permanecer libres (sin equipo humano) en el campus. */
 export const MIN_FREE_NPCS = 2;
+
+/** Factor máximo de velocidad del equipo unificado de NPCs libres (0.785 × 5.4 = 4.239 m/s <= 4.25 m/s). */
+export const FREE_NPC_TEAM_MAX_SPEED_FACTOR = 0.785;
+
+/** Nivel máximo que otorga bonificación de escalado a NPCs aliados. */
+export const ALLY_SCALING_MAX_LEVEL = 21;
+
+/** Escala gradualmente los stats de un NPC aliado según el nivel del jugador líder (con tope justo). */
+export function scaleAlliedNpcStats(base: NpcStats, leaderLevel = 1): NpcStats {
+  const safeLevel = Number.isFinite(leaderLevel) ? Math.floor(leaderLevel) : 1;
+  const bonus = Math.max(0, Math.min(ALLY_SCALING_MAX_LEVEL - 1, safeLevel - 1));
+  if (bonus === 0) return base;
+  const t = bonus / (ALLY_SCALING_MAX_LEVEL - 1);
+  return {
+    ...base,
+    damageMultiplier: Number((base.damageMultiplier * (1 + t * 0.65)).toFixed(3)),
+    attackCooldownMultiplier: Number((base.attackCooldownMultiplier * (1 - t * 0.35)).toFixed(3)),
+    reactionMs: Math.max(220, Math.round(base.reactionMs * (1 - t * 0.55))),
+    detectionM: Number((base.detectionM + t * 4).toFixed(2)),
+    evade: Number(Math.min(0.65, base.evade + t * 0.25).toFixed(3)),
+  };
+}
+
+/** Perfil "Difícil jugable" del equipo único de NPCs libres en Purga (velocidad <= 4.25 m/s, TTK 1v1 >= 10 s). */
+export function freeTeamNpcStats(base: NpcStats): NpcStats {
+  return {
+    ...base,
+    reactionMs: Math.max(200, Math.round(base.reactionMs * 0.85)),
+    detectionM: Math.min(18, base.detectionM + 2),
+    speed: Math.min(FREE_NPC_TEAM_MAX_SPEED_FACTOR, Number((base.speed + 0.03).toFixed(3))),
+    evade: Number(Math.min(0.62, base.evade + 0.06).toFixed(3)),
+  };
+}
+
+export const npcStats = (
+  model: NpcModel,
+  alliedOrTeamId: boolean | string,
+  leaderLevel = 1,
+): NpcStats => {
+  const entryDef = NPC_CATALOG[model];
+  if (typeof alliedOrTeamId === "string") {
+    if (isNpcRecruited(alliedOrTeamId)) return scaleAlliedNpcStats(entryDef.allied, leaderLevel);
+    if (isFreeNpcTeamId(alliedOrTeamId)) return freeTeamNpcStats(entryDef.hostile);
+    return entryDef.hostile;
+  }
+  return alliedOrTeamId ? scaleAlliedNpcStats(entryDef.allied, leaderLevel) : entryDef.hostile;
+};
 
 export const NPC_AI = {
   repathMs: 600, memoryMs: 2300, patrolWaitMs: 1400, dodgeMs: 410,
   allyLeashM: 12, followM: 2.4, allyCatchupDistanceM: 3.5, allySprintSpeed: 1, maxPursuers: 3,
   separationM: 1.1, leaderSeparationM: 1.1, formationMinM: 1.85, formationMaxM: 2.15,
+  spawnMinSeparationM: 1.5,
   driverExit: { x: -42, y: 0, z: 51 }, disembarkMs: 1100,
 } as const;
+
+const NPC_SPAWN_CLEARANCE_M = 0.45;
+
+/** Pool deduplicado de todos los puntos transitables válidos del campus para spawns dinámicos de NPCs. */
+function buildNpcSpawnPool(): Vec3[] {
+  const seen = new Set<string>();
+  const pool: Vec3[] = [];
+  const raw: Vec3[] = [
+    ...NPC_MODELS.map((m) => NPC_CATALOG[m].spawn),
+    ...SPAWN_LOOT_POINTS,
+    ...SPAWN_BACKPACK_POINTS,
+  ];
+  for (const p of raw) {
+    const candidate: Vec3 = { x: p.x, y: 0, z: p.z };
+    const key = spawnPointKey(candidate);
+    if (seen.has(key)) continue;
+    if (CAMPUS_COLLIDERS.some((box) => circleIntersectsAABB(candidate.x, candidate.z, NPC_SPAWN_CLEARANCE_M, box))) {
+      continue;
+    }
+    seen.add(key);
+    pool.push(candidate);
+  }
+  return pool;
+}
+
+const VALID_NPC_SPAWN_POOL: readonly Vec3[] = Object.freeze(buildNpcSpawnPool());
+
+/**
+ * Selecciona aleatoriamente las posiciones iniciales de los 13 NPCs rotando respecto a la partida anterior,
+ * garantizando separación mínima de `1.5 m` entre NPCs y 0 colisiones con muros.
+ */
+export function selectDynamicNpcSpawns(
+  previousByModel?: ReadonlyMap<NpcModel, string>,
+  rng: () => number = Math.random,
+): Map<NpcModel, Vec3> {
+  const previousUsed = new Set<string>(previousByModel ? previousByModel.values() : []);
+  const orderedPool = prioritizeRotatedSpawns(VALID_NPC_SPAWN_POOL, previousUsed, rng);
+  const models = shuffleFisherYates(NPC_MODELS, rng);
+  const assigned = new Map<NpcModel, Vec3>();
+  const chosen: Vec3[] = [];
+
+  const canPlace = (p: Vec3) =>
+    chosen.every((other) => Math.hypot(p.x - other.x, p.z - other.z) >= NPC_AI.spawnMinSeparationM);
+
+  for (const model of models) {
+    const prevKey = previousByModel?.get(model);
+    let pick = orderedPool.find((p) => spawnPointKey(p) !== prevKey && canPlace(p));
+    if (!pick) pick = orderedPool.find((p) => canPlace(p));
+    if (!pick) pick = { ...NPC_CATALOG[model].spawn };
+    assigned.set(model, { x: pick.x, y: 0, z: pick.z });
+    chosen.push(pick);
+  }
+  return assigned;
+}

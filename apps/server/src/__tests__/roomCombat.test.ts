@@ -1,10 +1,17 @@
 import {
+  CAMPUS_COLLIDERS,
   CLIENT_MESSAGES,
+  FREE_NPC_TEAM_ID,
   MEDKIT_USE_MS,
+  NPC_MODELS,
+  PLAYER_RADIUS,
   REVIVE_COST_POINTS,
   SERVER_MESSAGES,
   TEAM_MERGE_TIMEOUT_MS,
   ZONE_INFIRMARY_ED2,
+  circleIntersectsAABB,
+  npcStats,
+  spawnPointKey,
 } from "@purge/shared";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { roomHarness } from "./roomHarness.js";
@@ -108,8 +115,8 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
     (room as unknown as { spawnNpcs: () => void }).spawnNpcs();
     const alex = players.get("npc:alex")!;
     expect(alex).toBeDefined();
-    ana.x = alex.x + 1;
-    ana.z = alex.z;
+    alex.x = 0; alex.z = 0;
+    ana.x = 1; ana.z = 0;
     send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: alex.sessionId });
     expect(mergeProposals.size).toBe(0);
     expect(teams.size).toBe(1);
@@ -181,12 +188,136 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
     const freeNpcs = [...players.values()].filter((p) => p.npcModel && !p.teamId);
     for (const extra of freeNpcs.slice(2)) extra.teamId = "team_other";
     const target = freeNpcs[0]!;
-    ana.x = target.x + 1; ana.z = target.z;
+    target.x = 0; target.z = 0;
+    ana.x = 1; ana.z = 0;
     send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: target.sessionId });
     expect(target.teamId).toBe("");
     expect(clients.get("ana")!.send).toHaveBeenCalledWith(
       SERVER_MESSAGES.ERROR,
       expect.objectContaining({ message: "Deben quedar al menos 2 NPCs libres en el campus." }),
     );
+  });
+
+  it("rota spawns de ítems y NPCs entre partidas consecutivas con >= 1.5 m de separación y 0 colisiones", async () => {
+    const { room } = await roomHarness(["ana", "bea"]);
+    const internals = room as unknown as {
+      spawnNpcs: () => void;
+      spawnWorldLoot: () => void;
+      resetMatchToLobby: () => void;
+    };
+
+    room.state.phase = "PRE_PURGE";
+    internals.spawnNpcs();
+    internals.spawnWorldLoot();
+    const npcPos1 = new Map(NPC_MODELS.map((m) => [m, spawnPointKey(room.state.players.get(`npc:${m}`)!)]));
+    const lootPos1 = new Set([...room.state.worldItems.values()].map((i) => `${spawnPointKey(i)}:${i.itemKey}`));
+
+    internals.resetMatchToLobby();
+    room.state.phase = "PRE_PURGE";
+    internals.spawnNpcs();
+    internals.spawnWorldLoot();
+    const npcs2 = NPC_MODELS.map((m) => room.state.players.get(`npc:${m}`)!);
+    const lootPos2 = new Set([...room.state.worldItems.values()].map((i) => `${spawnPointKey(i)}:${i.itemKey}`));
+
+    const npcChanged = NPC_MODELS.filter((m) => spawnPointKey(room.state.players.get(`npc:${m}`)!) !== npcPos1.get(m)).length;
+    expect(npcChanged).toBeGreaterThan(0);
+    const lootRepeated = [...lootPos2].filter((k) => lootPos1.has(k)).length;
+    expect(lootRepeated).toBeLessThan(lootPos2.size);
+
+    for (let i = 0; i < npcs2.length; i += 1) {
+      const a = npcs2[i];
+      expect(CAMPUS_COLLIDERS.some((box) => circleIntersectsAABB(a.x, a.z, PLAYER_RADIUS, box))).toBe(false);
+      for (let j = i + 1; j < npcs2.length; j += 1) {
+        expect(Math.hypot(a.x - npcs2[j].x, a.z - npcs2[j].z)).toBeGreaterThanOrEqual(1.5);
+      }
+    }
+  });
+
+  it("permite que un NPC aliado ataque a un NPC rival en Purga y mejore su daño/cadencia con el nivel del líder", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const runHit = async (leaderLevel: number) => {
+      const { room, send } = await roomHarness(["ana", "bea"]);
+      const internals = room as unknown as {
+        spawnNpcs: () => void;
+        setPhase: (phase: "PRE_PURGE" | "PURGE_ACTIVE" | "PURGE_PAUSE" | "MATCH_END", durationMs: number) => void;
+      };
+      const ana = room.state.players.get("ana")!;
+      const bea = room.state.players.get("bea")!;
+      ana.level = leaderLevel;
+      ana.x = 0; ana.z = 0;
+      bea.x = -50; bea.z = -50;
+      room.state.phase = "PRE_PURGE";
+      internals.spawnNpcs();
+      const alex = room.state.players.get("npc:alex")!;
+      const james = room.state.players.get("npc:james")!;
+      // Aleja a los demás NPCs para aislar el duelo 1v1.
+      for (const p of room.state.players.values()) {
+        if (p.npcModel && p.sessionId !== alex.sessionId && p.sessionId !== james.sessionId) {
+          p.x = 40; p.z = 40;
+        }
+      }
+      alex.x = 0; alex.z = 1; alex.rotY = 0; // mirando a -Z
+      send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: alex.sessionId });
+      expect(alex.teamId).toBe(ana.teamId);
+
+      // Aleja ligeramente a ana (dentro de allyLeashM) para no interferir con la separación ni el aggro de james.
+      ana.x = -3; ana.z = 1;
+      // Coloca al rival DETRÁS de alex (+Z) para verificar que tickNpcs alinea yaw antes del cono.
+      james.handItemId = "STONE";
+      james.x = 0; james.z = 2.2;
+      const startHp = james.hp;
+      internals.setPhase("PURGE_ACTIVE", 300_000);
+      const waitMs = npcStats("alex", alex.teamId, leaderLevel).reactionMs + 400;
+      vi.advanceTimersByTime(waitMs);
+      return {
+        damage: startHp - james.hp,
+        cooldownMs: alex.attackReadyAt - alex.lastAttackAt,
+      };
+    };
+
+    const low = await runHit(1);
+    const high = await runHit(20);
+    expect(low.damage).toBeGreaterThan(0);
+    expect(high.damage).toBeGreaterThan(low.damage);
+    expect(high.cooldownMs).toBeLessThan(low.cooldownMs);
+  });
+
+  it("agrupa a los NPCs libres en un solo equipo al iniciar Purga y evita que se ataquen entre sí", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { room, send } = await roomHarness(["ana", "bea"]);
+    const internals = room as unknown as {
+      spawnNpcs: () => void;
+      setPhase: (phase: "PRE_PURGE" | "PURGE_ACTIVE" | "PURGE_PAUSE" | "MATCH_END", durationMs: number) => void;
+    };
+    const ana = room.state.players.get("ana")!;
+    room.state.phase = "PRE_PURGE";
+    internals.spawnNpcs();
+    const alex = room.state.players.get("npc:alex")!;
+    alex.x = 0; alex.z = 0;
+    ana.x = 1; ana.z = 0;
+    send("ana", CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId: alex.sessionId });
+
+    internals.setPhase("PURGE_ACTIVE", 300_000);
+    const freeTeam = room.state.teams.get(FREE_NPC_TEAM_ID);
+    expect(freeTeam).toBeDefined();
+    expect(freeTeam!.teamNumber).toBe(0);
+    expect(freeTeam!.memberSessionIds).toHaveLength(NPC_MODELS.length - 1);
+    expect(alex.teamId).toBe(ana.teamId);
+
+    const rosy = room.state.players.get("npc:rosy_navarro")!;
+    const jimmy = room.state.players.get("npc:rector_jimmy")!;
+    expect(rosy.teamId).toBe(FREE_NPC_TEAM_ID);
+    expect(jimmy.teamId).toBe(FREE_NPC_TEAM_ID);
+    ana.x = -50; ana.z = -50;
+    room.state.players.get("bea")!.x = -50;
+    rosy.x = 0; rosy.z = 0;
+    jimmy.x = 0; jimmy.z = -1;
+    const rosyHp = rosy.hp;
+    const jimmyHp = jimmy.hp;
+    vi.advanceTimersByTime(2000);
+    expect(rosy.hp).toBe(rosyHp);
+    expect(jimmy.hp).toBe(jimmyHp);
   });
 });

@@ -3,6 +3,7 @@ import {
   DEFAULT_CHARACTER_APPEARANCE,
   getItemDefinition,
   isItemId,
+  isNpcRecruited,
   POINTS_PER_INDIVIDUAL_KILL,
   POINTS_PER_TEAM_KILL,
   POINTS_PER_SOLO_KILL,
@@ -48,6 +49,7 @@ export interface CombatPlayerLike {
   pointsEarned: number;
   npcModel?: NpcModel | "";
   npcBonusXp?: number;
+  leaderLevel?: number;
 }
 
 export type DroppedWorldItem = WorldItemLike;
@@ -104,20 +106,20 @@ const NPC_DAMAGE_MITIGATION: Record<NpcModel, number> = {
   roth: 1,
 };
 
-export function getNpcDamageMultiplier(attacker: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
+export function getNpcDamageMultiplier(attacker: Pick<CombatPlayerLike, "npcModel" | "teamId" | "leaderLevel">): number {
   if (!attacker.npcModel) return 1;
-  return npcStats(attacker.npcModel, attacker.teamId.trim() !== "").damageMultiplier;
+  return npcStats(attacker.npcModel, attacker.teamId, attacker.leaderLevel ?? 1).damageMultiplier;
 }
 
-export function getNpcAttackCooldownMultiplier(attacker: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
+export function getNpcAttackCooldownMultiplier(attacker: Pick<CombatPlayerLike, "npcModel" | "teamId" | "leaderLevel">): number {
   if (!attacker.npcModel) return 1;
-  return npcStats(attacker.npcModel, attacker.teamId.trim() !== "").attackCooldownMultiplier;
+  return npcStats(attacker.npcModel, attacker.teamId, attacker.leaderLevel ?? 1).attackCooldownMultiplier;
 }
 
 export function getNpcIncomingDamageMultiplier(target: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
   if (!target.npcModel) return 1;
-  // Aliado a jugadores: dificultad fácil/normal.
-  if (target.teamId.trim() !== "") return 1;
+  // Aliado reclutado por humanos: sin mitigación de jefe; `team_npcs` conserva su mitigación hostil.
+  if (isNpcRecruited(target.teamId)) return 1;
   return NPC_DAMAGE_MITIGATION[target.npcModel];
 }
 
@@ -222,7 +224,7 @@ export function performAttack(params: {
 
   // Incluso un fallo consume el enfriamiento del arma usada, no el de la siguiente.
   attacker.lastAttackAt = now;
-  attacker.attackReadyAt = now + Math.round(weapon.useDurationSeconds * 1000 * getNpcAttackCooldownMultiplier(attacker));
+  attacker.attackReadyAt = now + Math.round(weapon.cooldownMs * getNpcAttackCooldownMultiplier(attacker));
   const result: AttackResult = { ok: true, killed: false };
   if (throwStone) {
     const dx = target ? target.x - attacker.x : -Math.sin(attacker.rotY) * range;

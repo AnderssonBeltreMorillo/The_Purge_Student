@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import {
   MAX_TEAM_SIZE, MEDKIT_GIVE_DISTANCE_M, MEDKIT_HEAL, MEDKIT_USE_MS, MIN_FREE_NPCS, REVIVE_COST_POINTS, TEAM_MERGE_DISTANCE_M,
-  campusSegmentFraction, clamp,
+  campusSegmentFraction, clamp, isNpcRecruited,
 } from "@purge/shared";
 import { purgeRoomClient as room, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
@@ -26,12 +26,12 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const side = (p: PlayerSnapshot) => p.teamId ? players.filter((q) => q.teamId === p.teamId) : [p];
   const mine = side(me);
 
-  const freeNpcsCount = players.filter((p) => p.isAlive && p.npcModel && !p.teamId).length;
+  const freeNpcsCount = players.filter((p) => p.isAlive && p.npcModel && !isNpcRecruited(p.teamId)).length;
   const npcRecruitLimitReached = freeNpcsCount <= MIN_FREE_NPCS;
 
   const invitee = canInvite ? closest.find((p) => {
-    if (p.teamId && (p.npcModel || p.teamId === me.teamId)) return false;
-    if (p.npcModel && !p.teamId && npcRecruitLimitReached) return false;
+    if (p.teamId && ((p.npcModel && isNpcRecruited(p.teamId)) || p.teamId === me.teamId)) return false;
+    if (p.npcModel && !isNpcRecruited(p.teamId) && npcRecruitLimitReached) return false;
     const participants = [...mine, ...side(p)];
     if (participants.length > MAX_TEAM_SIZE) return false;
     if (phase !== "PRE_PURGE" && participants.some((q) => q.npcModel)) return false;
@@ -42,7 +42,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const nearbyNpc = !invitee ? closest.find((p) => p.npcModel && (!me.teamId || p.teamId !== me.teamId)) : undefined;
   let npcBlockedReason: string | null = null;
   if (nearbyNpc) {
-    if (nearbyNpc.teamId) {
+    if (isNpcRecruited(nearbyNpc.teamId)) {
       npcBlockedReason = "Ya reclutado por otro equipo";
     } else if (phase !== "PRE_PURGE") {
       npcBlockedReason = "No reclutable fuera de Pre-Purga";

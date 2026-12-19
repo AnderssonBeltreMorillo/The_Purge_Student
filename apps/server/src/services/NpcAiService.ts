@@ -1,7 +1,7 @@
 import {
   CAMPUS_COLLIDERS, MAP_BOUNDS, MOVEMENT_TICK_S, NPC_AI, NPC_CATALOG, NPC_MODELS,
   PICKUP_MAX_DISTANCE, PLAYER_RADIUS, SPAWN_LOOT_POINTS, SPRINT_SPEED_MPS, WALK_SPEED_MPS,
-  campusSegmentFraction, npcStats, type AnimState, type GamePhase, type NpcModel, type NpcStats,
+  campusSegmentFraction, isNpcRecruited, npcStats, type AnimState, type GamePhase, type NpcModel, type NpcStats,
   type PlayerInputPayload, type Vec3,
 } from "@purge/shared";
 import { getWeaponFromHand } from "./CombatService.js";
@@ -16,6 +16,7 @@ export interface NpcActor extends Vec3 {
   readonly attackReadyAt: number;
   readonly immunityUntil: number;
   readonly animState?: AnimState;
+  readonly level?: number;
 }
 
 interface Decision {
@@ -24,6 +25,7 @@ interface Decision {
 }
 interface Memory {
   seq: number;
+  home: Vec3;
   patrolIndex: number;
   waitUntil: number;
   route?: { goal: Vec3; waypoints: Vec3[]; refreshAt: number };
@@ -310,7 +312,7 @@ export class NpcAiService {
   private engaged(target: string, actors: readonly NpcActor[], now: number): number {
     let count = 0;
     for (const actor of actors) {
-      if (!actor.npcModel || actor.teamId || !actor.isAlive) continue;
+      if (!actor.npcModel || isNpcRecruited(actor.teamId) || !actor.isAlive) continue;
       const focus = this.minds.get(actor.sessionId)?.target;
       if (focus?.id === target && now - focus.seenAt < NPC_AI.memoryMs) count++;
     }
@@ -319,13 +321,14 @@ export class NpcAiService {
 
   private pursue(npc: NpcActor, actors: readonly NpcActor[], mem: Memory, stats: NpcStats,
     now: number, range: number, leader?: NpcActor): Decision | undefined {
+    const recruited = isNpcRecruited(npc.teamId);
     const speed = stats.speed * SPRINT_SPEED_MPS;
     const rival = (p: NpcActor) => p.isAlive && p.sessionId !== npc.sessionId &&
-      (!npc.teamId ? !p.npcModel || !!p.teamId : p.teamId !== npc.teamId) &&
+      (!recruited ? !p.npcModel || isNpcRecruited(p.teamId) : p.teamId !== npc.teamId) &&
       (!leader || distance(leader, p) <= NPC_AI.allyLeashM);
     const enemy = nearest(npc, actors, (p) => rival(p) && distance(npc, p) <= stats.detectionM &&
       campusSegmentFraction(npc, p) === 1 &&
-      (npc.teamId !== "" || mem.target?.id === p.sessionId || this.engaged(p.sessionId, actors, now) < NPC_AI.maxPursuers));
+      (recruited || mem.target?.id === p.sessionId || this.engaged(p.sessionId, actors, now) < NPC_AI.maxPursuers));
     if (!enemy) {
       const last = mem.target;
       if (last && now - last.seenAt < NPC_AI.memoryMs && actors.some((p) => p.sessionId === last.id && rival(p))) {
@@ -368,13 +371,19 @@ export class NpcAiService {
     }
     let mem = this.minds.get(npc.sessionId);
     if (!mem) {
-      mem = { seq: 0, patrolIndex: Math.floor(NPC_MODELS.indexOf(model) * patrol.length / NPC_MODELS.length), waitUntil: 0 };
+      mem = {
+        seq: 0,
+        home: ground(npc),
+        patrolIndex: Math.floor(NPC_MODELS.indexOf(model) * patrol.length / NPC_MODELS.length),
+        waitUntil: 0,
+      };
       this.minds.set(npc.sessionId, mem);
     }
     mem.seq++;
-    const stats = npcStats(model, !!npc.teamId);
+    const recruited = isNpcRecruited(npc.teamId);
+    const leader = recruited ? nearest(npc, actors, (p) => !p.npcModel && p.teamId === npc.teamId && p.isAlive) : undefined;
+    const stats = npcStats(model, npc.teamId, leader?.level ?? 1);
     const speed = stats.speed * SPRINT_SPEED_MPS;
-    const leader = npc.teamId ? nearest(npc, actors, (p) => !p.npcModel && p.teamId === npc.teamId && p.isAlive) : undefined;
     const weapon = getWeaponFromHand(npc.handItemId);
 
     const finalize = (decision: Decision) => applySeparation(decision, npc, actors, leader);
@@ -397,7 +406,9 @@ export class NpcAiService {
       return finalize(navigate(mem, npc, slot.goal, now, followSpeed, slot.stop));
     }
     if (phase === "PRE_PURGE") {
-      const home = model === "chofer" ? NPC_AI.driverExit : NPC_CATALOG[model].spawn;
+      const home = model === "chofer" && distance(mem.home, NPC_CATALOG.chofer.spawn) <= 5
+        ? NPC_AI.driverExit
+        : mem.home;
       return finalize(navigate(mem, npc, home, now, WALK_SPEED_MPS, PLAYER_RADIUS / 2));
     }
 

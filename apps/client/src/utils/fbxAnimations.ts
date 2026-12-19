@@ -71,6 +71,10 @@ export function canonicalBoneName(raw: string): string {
   return raw.replace(/^mixamorig\d*:?/i, "").toLowerCase();
 }
 
+/** Nodos de esqueleto humanoide Mixamo que GLTFLoader/FBXLoader pueden instanciar como `Object3D` cuando no hay `SkinnedMesh`. */
+const HUMANOID_JOINT_RE =
+  /^(hips|spine\d*|neck|head(top_end)?|(left|right)(shoulder|arm|forearm|hand(thumb|index|middle|ring|pinky)?\d*|upleg|leg|foot|toe_?base|toe_?end))$/i;
+
 /** Captura los cuaterniones y escalas mundiales en pose de reposo de un esqueleto para retargeting sin distorsión. */
 export function captureSkeletonMeta(root: Object3D): SkeletonRestMeta {
   root.updateMatrixWorld(true);
@@ -80,8 +84,9 @@ export function captureSkeletonMeta(root: Object3D): SkeletonRestMeta {
   let foundHips = false;
 
   root.traverse((obj) => {
-    if (!(obj instanceof Bone)) return;
-    const key = canonicalBoneName(obj.name);
+    if (obj instanceof Mesh) return;
+    const key = canonicalBoneName(obj.name || "");
+    if (!(obj instanceof Bone) && !HUMANOID_JOINT_RE.test(key)) return;
     if (!key || bones.has(key)) return;
 
     const worldQuat = new Quaternion();

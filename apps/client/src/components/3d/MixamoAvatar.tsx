@@ -860,7 +860,7 @@ function OwnerFbxRig({
     const head = findBone(root, ["mixamorigHead", "Head"], /(?:^|:)head$/i);
     const spine2 = findBone(root, ["mixamorigSpine2", "Spine2", "mixamorigSpine1", "Spine1"], /spine2$/i);
 
-    const targetMeta = getCachedSkeletonMeta(root);
+    const targetMeta = template.meta;
     const glbMeta = getCachedSkeletonMeta(library.scene);
     const clips = new Map<string, AnimationClip>();
     for (const raw of library.animations) {

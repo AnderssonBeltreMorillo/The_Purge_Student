@@ -6,11 +6,13 @@ import {
   campusSegmentFraction,
   formatTeamName,
   type GamePhase,
+  type NpcModel,
   type Vec3,
 } from "@purge/shared";
 
 export interface TeamPlayerLike {
   sessionId: string;
+  npcModel?: NpcModel | "";
   teamId: string;
   isAlive: boolean;
   immunityUntil: number;
@@ -35,6 +37,16 @@ export interface MergeProposalLike {
 }
 
 export interface TeamServiceResult<T = undefined> { ok: boolean; reason?: string; value?: T }
+
+const RECRUITMENT_CLOSED = "Solo se puede formar equipo con NPC durante la Pre-Purga.";
+
+/** Sirve tanto para el esquema de sala como para las propuestas de dominio. */
+export function proposalHasNpc(
+  proposal: { acceptedIds: Iterable<string>; pendingVoterIds: Iterable<string> },
+  players: Pick<Map<string, Pick<TeamPlayerLike, "npcModel">>, "get">,
+): boolean {
+  return [...proposal.acceptedIds, ...proposal.pendingVoterIds].some((id) => players.get(id)?.npcModel);
+}
 
 export function getPlayerTeam(teams: Map<string, TeamLike>, player: Pick<TeamPlayerLike, "teamId">): TeamLike | null {
   if (!player.teamId) return null;
@@ -61,6 +73,16 @@ export function createTeam(teams: Map<string, TeamLike>, memberIds: string[], fo
   return team;
 }
 
+/** Sin integrantes humanos, los NPC vuelven a ser solitarios, no un equipo autónomo. */
+function dissolveOrphanTeam(teams: Map<string, TeamLike>, players: Map<string, TeamPlayerLike>, team: TeamLike): void {
+  const members = team.memberSessionIds.map((id) => players.get(id));
+  if (members.some((p) => p && !p.npcModel)) return;
+  for (const p of members) {
+    if (p?.teamId === team.id) p.teamId = "";
+  }
+  teams.delete(team.id);
+}
+
 /** Una negativa se aplica en el acto; la fusión decidirá el destino del resto del bando. */
 function detachPlayer(teams: Map<string, TeamLike>, players: Map<string, TeamPlayerLike>, sessionId: string): void {
   const player = players.get(sessionId);
@@ -69,7 +91,7 @@ function detachPlayer(teams: Map<string, TeamLike>, players: Map<string, TeamPla
   player.teamId = "";
   if (!team) return;
   team.memberSessionIds = team.memberSessionIds.filter((id) => id !== sessionId);
-  if (!team.memberSessionIds.length) teams.delete(team.id);
+  dissolveOrphanTeam(teams, players, team);
 }
 
 export function hasActiveProposalForPlayer(proposals: Map<string, MergeProposalLike>, sessionId: string): boolean {
@@ -78,6 +100,20 @@ export function hasActiveProposalForPlayer(proposals: Map<string, MergeProposalL
     if (p.pendingVoterIds.includes(sessionId) || p.acceptedIds.includes(sessionId) || p.rejectedIds.includes(sessionId)) return true;
   }
   return false;
+}
+
+/** Conservar una escuadra de un humano solo mientras se decide su fusión. */
+export function pruneIncompleteTeams(
+  teams: Map<string, TeamLike>,
+  players: Map<string, TeamPlayerLike>,
+  proposals: Map<string, MergeProposalLike>,
+): void {
+  for (const team of teams.values()) {
+    dissolveOrphanTeam(teams, players, team);
+    if (team.memberSessionIds.length !== 1 || !teams.has(team.id)) continue;
+    const sole = team.memberSessionIds[0];
+    if (!hasActiveProposalForPlayer(proposals, sole)) detachPlayer(teams, players, sole);
+  }
 }
 
 /** Cancela solicitudes huérfanas y devuelve las que quedaron sin votos pendientes. */
@@ -100,16 +136,11 @@ export function disconnectFromTeams(params: {
     proposal.rejectedIds = proposal.rejectedIds.filter(other);
     if (!proposal.pendingVoterIds.length) ready.push(id);
   }
-  for (const [id, team] of teams) {
+  for (const team of teams.values()) {
     team.memberSessionIds = team.memberSessionIds.filter((member) => member !== sessionId);
-    if (team.memberSessionIds.length > 1) continue;
-    const sole = team.memberSessionIds[0];
-    if (sole && hasActiveProposalForPlayer(proposals, sole)) continue;
-    const remaining = players.get(sole);
-    if (remaining) remaining.teamId = "";
-    teams.delete(id);
   }
   players.delete(sessionId);
+  pruneIncompleteTeams(teams, players, proposals);
   return ready;
 }
 
@@ -119,6 +150,7 @@ export function createMergeProposal(params: {
   players: Map<string, TeamPlayerLike>;
   requesterSessionId: string;
   targetSessionId: string;
+  phase?: GamePhase;
   positions?: Pick<Map<string, Vec3>, "get">;
   now: number;
 }): TeamServiceResult<MergeProposalLike> {
@@ -126,6 +158,8 @@ export function createMergeProposal(params: {
   const requester = players.get(requesterSessionId);
   const target = players.get(targetSessionId);
   if (!requester || !target) return { ok: false, reason: "Jugador no encontrado." };
+  if (requester.npcModel) return { ok: false, reason: "Un NPC no puede proponer una fusión." };
+  if (target.npcModel && target.teamId) return { ok: false, reason: "Ese NPC ya tiene equipo." };
   if (requesterSessionId === targetSessionId) return { ok: false, reason: "No puedes unirte contigo mismo." };
   if (!requester.isAlive || !target.isAlive) return { ok: false, reason: "Ambos jugadores deben estar vivos para formar equipo." };
   if (requester.teamId && requester.teamId === target.teamId) return { ok: false, reason: "Ya pertenecen al mismo equipo." };
@@ -138,11 +172,18 @@ export function createMergeProposal(params: {
   }
 
   const sideA = getSideMemberIds(teams, requester);
-  if (sideA.find((id) => players.get(id)?.isAlive) !== requesterSessionId) {
+  const leader = sideA.find((id) => {
+    const member = players.get(id);
+    return member?.isAlive && !member.npcModel;
+  });
+  if (leader !== requesterSessionId) {
     return { ok: false, reason: "Solo el líder del equipo puede proponer una fusión." };
   }
   const sideB = getSideMemberIds(teams, target);
   const unique = new Set([...sideA, ...sideB]);
+  const bots = [...unique].filter((id) => players.get(id)?.npcModel);
+  // Incluye fusiones indirectas: apuntar al humano de un equipo mixto no evita el cierre.
+  if (bots.length && params.phase !== "PRE_PURGE") return { ok: false, reason: RECRUITMENT_CLOSED };
   if ([...unique].some((id) => hasActiveProposalForPlayer(proposals, id))) {
     return { ok: false, reason: "Ya hay una propuesta de equipo pendiente para este grupo." };
   }
@@ -150,12 +191,12 @@ export function createMergeProposal(params: {
     return { ok: false, reason: `No se puede fusionar: máximo ${MAX_TEAM_SIZE} jugadores por equipo.` };
   }
 
-  const pending = [...unique].filter((id) => id !== requesterSessionId);
+  const pending = [...unique].filter((id) => id !== requesterSessionId && !players.get(id)?.npcModel);
   const proposal: MergeProposalLike = {
     id: `merge_${now}_${requesterSessionId}`,
     requesterSessionId,
     pendingVoterIds: pending,
-    acceptedIds: [requesterSessionId],
+    acceptedIds: [requesterSessionId, ...bots],
     rejectedIds: [],
     expiresAt: now + TEAM_MERGE_TIMEOUT_MS,
   };
@@ -171,9 +212,13 @@ export function voteMergeProposal(params: {
   proposalId: string;
   voterSessionId: string;
   accept: boolean;
+  phase?: GamePhase;
 }): TeamServiceResult<MergeProposalLike> {
   const proposal = params.proposals.get(params.proposalId);
   if (!proposal) return { ok: false, reason: "La propuesta ya no existe." };
+  if (params.phase !== "PRE_PURGE" && proposalHasNpc(proposal, params.players)) {
+    return { ok: false, reason: RECRUITMENT_CLOSED };
+  }
   if (params.now >= proposal.expiresAt) return { ok: false, reason: "La propuesta ha caducado." };
   if (!proposal.pendingVoterIds.includes(params.voterSessionId)) {
     return { ok: false, reason: "No tienes una votación pendiente en esta propuesta." };
@@ -197,6 +242,13 @@ export function resolveMergeProposal(params: {
   reservedTeamNumber?: number;
 }): { mergedTeamId: string | null; affectedIds: string[] } {
   const { teams, players, proposal, now, phase } = params;
+  const requester = players.get(proposal.requesterSessionId);
+  // Una propuesta de Pre-Purga nunca se puede consolidar en la fase siguiente,
+  // ni por expiración ni por la desconexión del último votante.
+  if (!requester || requester.npcModel || !proposal.acceptedIds.includes(requester.sessionId) ||
+      (phase !== "PRE_PURGE" && proposalHasNpc(proposal, players))) {
+    return { mergedTeamId: null, affectedIds: [] };
+  }
   if (proposal.pendingVoterIds.length && now < proposal.expiresAt) {
     return { mergedTeamId: null, affectedIds: [] };
   }

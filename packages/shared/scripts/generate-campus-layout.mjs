@@ -144,7 +144,7 @@ const ed3 = { id:'ED3', name:'Edificio 3', minX:-46, minZ:-34, maxX:-18, maxZ:-1
     room('ED3_R1','Lab Mecatrónica 3-1','Lab Mecatrónica 3-1','CLASSROOM', -44, -33.5, -34, -28.5),
     room('ED3_R2','Taller Mecatrónica 3-2','Taller Mecatrónica 3-2','CLASSROOM', -32, -33.5, -20.5, -28.5),
     room('ED3_R3','Lab Mecatrónica 3-3','Lab Mecatrónica 3-3','CLASSROOM', -44, -19.5, -34, -10.5),
-    room('ED3_R4','Aula Mecatrónica 3-4','Aula Mecatrónica 3-4','CLASSROOM', -32, -19.5, -20.5, -10.5),
+    room('ED3_R4','Rectoría','Rectoría','OFFICE', -32, -19.5, -20.5, -10.5),
     room('ED3_R5','Pasillo Mecatrónica','Pasillo Mecatrónica','HALLWAY', -44, -28, -20, -20),
   ]};
 addBuildingShell(ed3);

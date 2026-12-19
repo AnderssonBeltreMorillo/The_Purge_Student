@@ -1,5 +1,5 @@
 import { ArraySchema, Schema, type } from "@colyseus/schema";
-import { BASE_HEALTH, XP_PER_LEVEL_BASE, type AnimState, DEFAULT_CHARACTER_APPEARANCE, getSpawnPoint } from "@purge/shared";
+import { BASE_HEALTH, XP_PER_LEVEL_BASE, type AnimState, type NpcModel, DEFAULT_CHARACTER_APPEARANCE, getSpawnPoint } from "@purge/shared";
 
 /**
  * Estado autoritativo de un jugador sincronizado por Colyseus.
@@ -7,6 +7,8 @@ import { BASE_HEALTH, XP_PER_LEVEL_BASE, type AnimState, DEFAULT_CHARACTER_APPEA
  */
 export class PlayerState extends Schema {
   @type("string") sessionId = "";
+  /** Solo el servidor asigna modelos de personal del campus. Vacío = humano. */
+  @type("string") npcModel: NpcModel | "" = "";
   /** ID persistente (localStorage/Firestore). "" si no autenticado. */
   @type("string") userId = "";
   @type("string") displayName = "";
@@ -70,6 +72,7 @@ export class PlayerState extends Schema {
   @type("number") lastProcessedSeq = 0;
   @type("string") animState: AnimState = "seated";
   attackReadyAt = 0;
+  npcBonusXp = 0;
   inputReceivedAt = 0;
   /** Posición al iniciar canalización de botiquín (server-only). */
   healingStartX = 0;

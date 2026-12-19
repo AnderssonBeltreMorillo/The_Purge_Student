@@ -57,7 +57,7 @@ export function Hud(): React.JSX.Element {
   const me = players.find((p) => p.sessionId === sessionId);
   const team = teams.find((t) => t.id === me?.teamId);
   const focus = players.find((p) => p.sessionId === watching) ?? me;
-  const leader = team?.memberSessionIds.find((id) => players.some((p) => p.sessionId === id && p.isAlive));
+  const leader = team?.memberSessionIds.find((id) => players.some((p) => p.sessionId === id && p.isAlive && !p.npcModel));
   const voting = proposals.find((p) => sessionId && p.pendingVoterIds.includes(sessionId));
   const canInvite = (!team || leader === sessionId) && !proposals.some((p) => sessionId && p.acceptedIds.includes(sessionId));
   const lobby = phase === "LOBBY_BUS";
@@ -148,7 +148,7 @@ export function Hud(): React.JSX.Element {
           <InventoryHUD me={me} now={now} />
         </> : <section className="hud-card spectating">
           <p className="hud-kicker">Espectador · {watching ? focus.displayName : "Sin objetivo"}</p>
-          <p>{team && players.some((p) => p.teamId === team.id && p.isAlive)
+          <p>{team && players.some((p) => p.teamId === team.id && p.isAlive && !p.npcModel)
             ? "Esperando reanimación en Enfermería · Edificio 2"
             : "Tu bando ha sido eliminado."}</p>
           {watching && <button className="hud-btn mt-3" onClick={cycle}>{!touch && <kbd>C</kbd>}Cambiar cámara</button>}
@@ -195,7 +195,7 @@ export function Hud(): React.JSX.Element {
         </section>
       </div>}
 
-      {ended && connected && <MatchSummaryModal players={players} teams={teams} sessionId={sessionId}
+      {ended && connected && <MatchSummaryModal players={players.filter((p) => !p.npcModel)} teams={teams} sessionId={sessionId}
         winnerType={winnerType} winnerId={winnerId} winnerName={winnerName} />}
 
       {!connected && <div className="hud-overlay">

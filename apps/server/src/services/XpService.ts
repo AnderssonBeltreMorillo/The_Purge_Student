@@ -5,6 +5,7 @@ export interface XpPlayerLike {
   uniqueToolsUsed: string[];
   teamsFormedCount: number;
   revivesDone: number;
+  npcBonusXp?: number;
 }
 
 export function calculateMatchXp(player: XpPlayerLike, isWinner: boolean): number {
@@ -13,6 +14,7 @@ export function calculateMatchXp(player: XpPlayerLike, isWinner: boolean): numbe
     WEAPONS.filter((weapon) => player.uniqueToolsUsed.includes(weapon.id)).length * XP_UNIQUE_TOOL +
     player.teamsFormedCount * XP_TEAM_FORMED +
     player.revivesDone * XP_REVIVE +
+    (player.npcBonusXp ?? 0) +
     (isWinner ? XP_VICTORY : 0)
   );
 }

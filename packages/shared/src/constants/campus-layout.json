@@ -2033,7 +2033,7 @@
     },
     {
       "id": "AUDIO_ZONE_ED3_R4",
-      "name": "Aula Mecatrónica 3-4",
+      "name": "Rectoría",
       "bounds": {
         "id": "AUDIO_ZONE_ED3_R4",
         "min": {
@@ -2050,8 +2050,8 @@
       "priority": 40,
       "buildingId": "ED3",
       "buildingName": "Edificio 3 - Mecatrónica",
-      "roomName": "Aula Mecatrónica 3-4",
-      "kind": "CLASSROOM"
+      "roomName": "Rectoría",
+      "kind": "OFFICE"
     },
     {
       "id": "AUDIO_ZONE_ED3_R5",
@@ -2538,9 +2538,9 @@
         },
         {
           "id": "ED3_R4",
-          "name": "Aula Mecatrónica 3-4",
-          "label": "Aula Mecatrónica 3-4",
-          "kind": "CLASSROOM",
+          "name": "Rectoría",
+          "label": "Rectoría",
+          "kind": "OFFICE",
           "minX": -32,
           "minZ": -19.5,
           "maxX": -20.5,

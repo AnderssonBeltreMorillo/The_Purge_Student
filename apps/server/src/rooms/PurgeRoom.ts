@@ -9,7 +9,11 @@ import {
   ROOM_NAME,
   computeLevelProgression,
   sanitizeAppearance,
+  NPC_CATALOG,
+  NPC_MODELS,
+  npcStats,
   type CharacterAppearance,
+  type NpcModel,
   type PlayerInputPayload,
   type SelectSeatPayload,
   type ToggleReadyPayload,
@@ -44,6 +48,7 @@ import { applyRevive, canRevive } from "../services/ReviveService.js";
 import { countAliveSides, getAliveWinner, getNextPhase, getPhaseDurationMs } from "../services/MatchCycleService.js";
 import { calculateMatchXp } from "../services/XpService.js";
 import { PRE_PURGE_MS } from "@purge/shared";
+import { NpcAiService } from "../services/NpcAiService.js";
 import { matchRepository, userRepository } from "../repositories/index.js";
 
 /**
@@ -63,6 +68,7 @@ export class PurgeRoom extends Room<GameState> {
   private matchId = "";
 
   private readonly access = new RoomAccessService();
+  private readonly npcAi = new NpcAiService();
 
   private listen<T>(type: ClientMessageType, handler: (client: Client, payload: T) => void): void {
     this.onMessage(type, (client, payload: T) => {
@@ -225,7 +231,7 @@ export class PurgeRoom extends Room<GameState> {
     if (this.state.phase === "LOBBY_BUS") {
       this.reassignSeats();
       this.tryStartFromLobby();
-    } else if (this.state.phase === "BUS_TRANSIT" && !canStartMatch([...this.state.players.values()]).ok) {
+    } else if (this.state.phase === "BUS_TRANSIT" && !canStartMatch(this.humanPlayers().map((p) => ({ sessionId: p.sessionId, teamId: p.teamId }))).ok) {
       this.resetMatchToLobby();
     }
     if (this.state.phase === "PRE_PURGE" || this.state.phase === "PURGE_ACTIVE" || this.state.phase === "PURGE_PAUSE") {
@@ -307,11 +313,15 @@ export class PurgeRoom extends Room<GameState> {
   /* Flujo de fases                                                           */
   /* ------------------------------------------------------------------------ */
 
+  private humanPlayers(): PlayerState[] {
+    return [...this.state.players.values()].filter((p) => !p.npcModel);
+  }
+
   private tryStartFromLobby(requester?: Client): void {
     if (this.state.phase !== "LOBBY_BUS") return;
 
     if (this.state.mergeProposals.size) return;
-    const players = [...this.state.players.values()];
+    const players = this.humanPlayers();
     const quorum = canStartMatch(players.map((p) => ({ sessionId: p.sessionId, teamId: p.teamId })));
     if (!quorum.ok) {
       if (requester) {
@@ -358,15 +368,17 @@ export class PurgeRoom extends Room<GameState> {
     this.clearPhaseTimer();
     this.setPhase("PRE_PURGE", PRE_PURGE_MS);
 
-    // Desplegar jugadores en puntos de spawn.
+    // Desplegar jugadores humanos en puntos de spawn.
     let index = 0;
     for (const player of this.state.players.values()) {
+      if (player.npcModel) continue;
       player.applySpawn(index);
       this.refreshPlayerZone(player);
       player.isReady = false;
       index += 1;
     }
 
+    this.spawnNpcs();
     this.spawnWorldLoot();
   }
 
@@ -388,6 +400,46 @@ export class PurgeRoom extends Room<GameState> {
     }
   }
 
+  private tickNpcs(now: number): void {
+    if (this.state.phase !== "PRE_PURGE" && this.state.phase !== "PURGE_ACTIVE" && this.state.phase !== "PURGE_PAUSE") return;
+    const npcs = [...this.state.players.values()].filter((p) => p.npcModel && p.isAlive);
+    if (npcs.length === 0) return;
+    const players = [...this.state.players.values()].filter((p) => p.isAlive);
+    for (const npc of npcs) {
+      const decision = this.npcAi.decide(npc as any, players as any, this.state.phase as any, now, this.state.worldItems.values() as any);
+      this.latestInputs.set(npc.sessionId, decision.input);
+      npc.inputReceivedAt = now;
+      if (!decision.targetSessionId || this.state.phase !== "PURGE_ACTIVE") continue;
+      const target = this.state.players.get(decision.targetSessionId);
+      if (!target || !target.isAlive || target.npcModel) continue; // NPCs atacan solo humanos
+      const attackerPlain = this.toCombatPlayer(npc);
+      const targetPlain = this.toCombatPlayer(target);
+      const result = performAttack({
+        phase: this.state.phase,
+        attacker: attackerPlain,
+        target: targetPlain,
+        now,
+        throwStone: false,
+        nextDroppedItemId: (suffix) => this.nextWorldItemId(suffix),
+      });
+      if (!result.ok) continue;
+      this.applyCombatPlayer(npc, attackerPlain);
+      npc.animState = "attack";
+      this.applyCombatPlayer(target, targetPlain);
+      const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
+      this.feedback(targetClient, "damage", result.damage);
+      if (!result.killed) continue;
+      target.animState = "dead";
+      this.placeRemains(result);
+      this.latestInputs.delete(target.sessionId);
+      this.broadcast(SERVER_MESSAGES.KILL_FEED, {
+        kind: "kill", actor: npc.displayName, target: target.displayName, itemId: npc.handItemId, at: now,
+      } as KillFeedPayload);
+      this.checkVictoryCondition();
+      if ((this.state.phase as string) === "MATCH_END") return;
+    }
+  }
+
   private simulateMovementTickAll(): void {
     if (this.state.mergeProposals.size) this.resolveExpiredMergeProposals();
     if (this.state.phase !== "PRE_PURGE" && this.state.phase !== "PURGE_ACTIVE" && this.state.phase !== "PURGE_PAUSE") {
@@ -395,16 +447,21 @@ export class PurgeRoom extends Room<GameState> {
     }
 
     const now = Date.now();
-    // Fallback de avance de fase por si el timeout no disparó (seguridad)
+    // Fallback de avance de fase por si el timeout no disparo (seguridad)
     if (this.state.phaseEndsAt > 0 && now >= this.state.phaseEndsAt && (this.state.phase === "PRE_PURGE" || this.state.phase === "PURGE_ACTIVE" || this.state.phase === "PURGE_PAUSE")) {
       this.advancePhase();
     }
+    this.tickNpcs(now);
+
     for (const player of this.state.players.values()) {
       if (!player.isAlive) continue;
+      const isNpc = !!player.npcModel;
       const last = this.latestInputs.get(player.sessionId);
-      const input = last && now - player.inputReceivedAt <= INPUT_TIMEOUT_MS
-        ? last : { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY };
-      if (last?.jump) this.latestInputs.set(player.sessionId, { ...last, jump: false });
+      const input = isNpc
+        ? (last ?? { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY })
+        : (last && now - player.inputReceivedAt <= INPUT_TIMEOUT_MS
+          ? last : { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY });
+      if (!isNpc && last?.jump) this.latestInputs.set(player.sessionId, { ...last, jump: false });
       const result = simulateMovementTick(player, input);
       const moving = Math.hypot(result.x - player.x, result.z - player.z) > 0.001;
       applyMovementResult(player, result, input.seq);
@@ -434,10 +491,38 @@ export class PurgeRoom extends Room<GameState> {
   /* Fase 2: Inventario / Loot                                                */
   /* ------------------------------------------------------------------------ */
 
+  private spawnNpcs(): void {
+    if ([...this.state.players.values()].some((p) => !!p.npcModel)) return;
+    this.npcAi.clear();
+    for (const model of NPC_MODELS) {
+      const def = NPC_CATALOG[model];
+      const stats = npcStats(model, false);
+      const npc = new PlayerState(`npc:${model}`, def.displayName);
+      npc.npcModel = model;
+      npc.displayName = def.displayName;
+      npc.animState = "idle";
+      npc.zoneId = "AUDIO_ZONE_EXTERIOR";
+      npc.x = def.spawn.x;
+      npc.y = def.spawn.y;
+      npc.z = def.spawn.z;
+      npc.rotY = 0;
+      npc.hp = stats.hp;
+      npc.maxHp = stats.hp;
+      npc.isAlive = true;
+      npc.handItemId = def.weapon;
+      npc.npcBonusXp = 0;
+      // NPCs no cuentan en lobby/ready; aparecen desplegados en campus.
+      this.state.players.set(npc.sessionId, npc);
+      this.latestInputs.set(npc.sessionId, sanitizeInput(null));
+      this.refreshPlayerZone(npc);
+    }
+    this.syncPlayersCount();
+  }
+
   private spawnWorldLoot(): void {
     // Idempotente por partida: solo si no hay loot.
     if (this.state.worldItems.size > 0) return;
-    const loot = generateWorldLoot(this.state.playersCount);
+    const loot = generateWorldLoot(this.humanPlayers().length);
     for (const item of loot) {
       this.state.worldItems.set(item.id, new WorldItemState(item.id, item.itemKey, item.x, item.y, item.z, item.isBackpack));
     }
@@ -706,6 +791,8 @@ export class PurgeRoom extends Room<GameState> {
       teamId: player.teamId,
       immunityUntil: player.immunityUntil,
       pointsEarned: player.pointsEarned,
+      npcModel: (player.npcModel || "") as NpcModel | "",
+      npcBonusXp: player.npcBonusXp,
     };
   }
 
@@ -724,6 +811,7 @@ export class PurgeRoom extends Room<GameState> {
     player.hasBackpack = plain.hasBackpack;
     player.backpackMedkits = plain.backpackMedkits;
     player.backpackWeapons = new ArraySchema<string>(...plain.backpackWeapons);
+    player.npcBonusXp = plain.npcBonusXp ?? player.npcBonusXp;
   }
 
   private toMedkitPlayer(player: PlayerState): MedkitPlayerLike {
@@ -797,11 +885,19 @@ export class PurgeRoom extends Room<GameState> {
     this.nextTeamSeq = 1;
     this.matchStartedAt = 0;
     this.matchId = "";
+    this.npcAi.clear();
+    // Remove NPCs
+    for (const [id, p] of this.state.players.entries()) {
+      if (p.npcModel) {
+        this.state.players.delete(id);
+        this.latestInputs.delete(id);
+      }
+    }
     for (const p of this.state.players.values()) {
       p.animState = "seated"; p.zoneId = "AUDIO_ZONE_BUS"; p.inInfirmary = false;
       p.lastProcessedSeq = 0; p.attackReadyAt = 0; p.inputReceivedAt = 0;
       p.hp = BASE_HEALTH; p.maxHp = BASE_HEALTH; p.isAlive = true; p.kills = 0; p.deaths = 0; p.healingUntil = 0; p.lastAttackAt = 0;
-      p.pointsEarned = 0; p.revivesDone = 0; p.teamsFormedCount = 0; p.immunityUntil = 0; p.xpGained = 0;
+      p.pointsEarned = 0; p.revivesDone = 0; p.teamsFormedCount = 0; p.immunityUntil = 0; p.xpGained = 0; p.npcBonusXp = 0;
       p.handItemId = ""; p.pocketItemId = ""; p.hasBackpack = false; p.backpackMedkits = 0;
       p.backpackWeapons = new ArraySchema<string>();
       p.uniqueToolsUsed = new ArraySchema<string>();
@@ -810,6 +906,7 @@ export class PurgeRoom extends Room<GameState> {
       p.x = 0; p.y = 0; p.z = 0; p.rotY = 0; p.velocityY = 0; p.grounded = true;
       this.latestInputs.set(p.sessionId, sanitizeInput(null));
     }
+    this.syncPlayersCount();
     this.reassignSeats();
   }
 
@@ -828,6 +925,7 @@ export class PurgeRoom extends Room<GameState> {
       positions: this.isGameplayPhase() ? this.state.players : undefined,
       requesterSessionId: requester.sessionId,
       targetSessionId: target.sessionId,
+      phase: this.state.phase as any,
       now: Date.now(),
     });
     if (!result.ok || !result.value) {
@@ -945,7 +1043,7 @@ export class PurgeRoom extends Room<GameState> {
 
   private checkVictoryCondition(): void {
     if (!(this.state.phase === "PRE_PURGE" || this.state.phase === "PURGE_ACTIVE" || this.state.phase === "PURGE_PAUSE")) return;
-    const players = [...this.state.players.values()].map((p) => ({ sessionId: p.sessionId, teamId: p.teamId, isAlive: p.isAlive }));
+    const players = this.humanPlayers().map((p) => ({ sessionId: p.sessionId, teamId: p.teamId, isAlive: p.isAlive }));
     const aliveSides = countAliveSides(players);
     if (aliveSides > 1) return;
     const winner = getAliveWinner(players);
@@ -960,10 +1058,10 @@ export class PurgeRoom extends Room<GameState> {
     } else {
       this.state.winnerName = "";
     }
-    // XP + persistencia
-    for (const p of this.state.players.values()) {
+    // XP + persistencia (solo humanos)
+    for (const p of this.humanPlayers()) {
       const isWinner = (winner.winnerType === "TEAM" && p.teamId !== "" && p.teamId === winner.winnerId) || (winner.winnerType === "SOLO" && p.sessionId === winner.winnerId);
-      p.xpGained = calculateMatchXp({ kills: p.kills, uniqueToolsUsed: Array.from(p.uniqueToolsUsed), teamsFormedCount: p.teamsFormedCount, revivesDone: p.revivesDone }, isWinner);
+      p.xpGained = calculateMatchXp({ kills: p.kills, uniqueToolsUsed: Array.from(p.uniqueToolsUsed), teamsFormedCount: p.teamsFormedCount, revivesDone: p.revivesDone, npcBonusXp: p.npcBonusXp }, isWinner);
       const progression = computeLevelProgression(p.totalXp + p.xpGained);
       p.level = progression.level;
       p.totalXp = progression.totalXp;
@@ -1039,7 +1137,7 @@ export class PurgeRoom extends Room<GameState> {
   /* ------------------------------------------------------------------------ */
 
   private reassignSeats(): void {
-    const players = [...this.state.players.values()].map((p) => ({
+    const players = this.humanPlayers().map((p) => ({
       sessionId: p.sessionId,
       teamId: p.teamId,
     }));
@@ -1092,7 +1190,7 @@ export class PurgeRoom extends Room<GameState> {
     const endedAt = Date.now();
     const matchId = this.matchId || `match_${endedAt.toString(36)}`;
     const startedAt = this.matchStartedAt || endedAt;
-    const players = [...this.state.players.values()];
+    const players = this.humanPlayers();
     const winnerType = this.state.winnerType;
     const winnerId = this.state.winnerId;
 

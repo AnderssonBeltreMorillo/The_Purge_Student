@@ -5,6 +5,7 @@ export * from "./constants/balance.js";
 export * from "./constants/items.catalog.js";
 export * from "./constants/map.js";
 export * from "./constants/movement.js";
+export * from "./constants/npcs.js";
 export * from "./types/character.js";
 export * from "./types/inventory.js";
 export * from "./types/network.js";

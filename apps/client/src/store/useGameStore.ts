@@ -22,7 +22,7 @@ export interface NearbyPickupPrompt {
 function spectatorTargets(players: readonly PlayerSnapshot[], id: string | null): PlayerSnapshot[] {
   const me = players.find((p) => p.sessionId === id);
   if (!me || me.isAlive) return [];
-  const alive = players.filter((p) => p.isAlive);
+  const alive = players.filter((p) => p.isAlive && !p.npcModel);
   const allies = alive.filter((p) => me.teamId && p.teamId === me.teamId);
   return allies.length ? allies : alive;
 }

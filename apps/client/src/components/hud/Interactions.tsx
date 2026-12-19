@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import {
-  MEDKIT_GIVE_DISTANCE_M, MEDKIT_USE_MS, REVIVE_COST_POINTS, TEAM_MERGE_DISTANCE_M,
+  MAX_TEAM_SIZE, MEDKIT_GIVE_DISTANCE_M, MEDKIT_USE_MS, REVIVE_COST_POINTS, TEAM_MERGE_DISTANCE_M,
   campusSegmentFraction, clamp,
 } from "@purge/shared";
 import { purgeRoomClient as room, type PlayerSnapshot } from "../../network/ColyseusClient";
@@ -22,8 +22,15 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const distance = (p: PlayerSnapshot) => Math.hypot(me.x - p.x, me.y - p.y, me.z - p.z);
   const closest = players.filter((p) => p.isAlive && p.sessionId !== me.sessionId && distance(p) <= TEAM_MERGE_DISTANCE_M)
     .sort((a, b) => distance(a) - distance(b));
-  const invitee = canInvite ? closest.find((p) =>
-    (!me.teamId || p.teamId !== me.teamId) && campusSegmentFraction(me, p) === 1) : undefined;
+  const side = (p: PlayerSnapshot) => p.teamId ? players.filter((q) => q.teamId === p.teamId) : [p];
+  const mine = side(me);
+  const invitee = canInvite ? closest.find((p) => {
+    if (p.teamId && (p.npcModel || p.teamId === me.teamId)) return false;
+    const participants = [...mine, ...side(p)];
+    if (participants.length > MAX_TEAM_SIZE) return false;
+    if (phase !== "PRE_PURGE" && participants.some((q) => q.npcModel)) return false;
+    return campusSegmentFraction(me, p) === 1;
+  }) : undefined;
   const receiver = medical && hasMedkit && me.teamId ? closest.find((p) =>
     p.teamId === me.teamId && distance(p) <= MEDKIT_GIVE_DISTANCE_M && campusSegmentFraction(me, p) === 1) : undefined;
   const showRevive = medical && me.inInfirmary && me.teamId && players.some((p) => p.teamId === me.teamId && !p.isAlive);
@@ -61,7 +68,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
         {!touch && <kbd>V</kbd>}Enfermería · Revivir ({REVIVE_COST_POINTS} pts)
       </button>}
       {invitee && <button className="hud-btn" onClick={() => room.sendTeamMergeRequest(invitee.sessionId)}>
-        {!touch && <kbd>R</kbd>}Hacer equipo con {invitee.displayName}
+        {!touch && <kbd>R</kbd>}{invitee.npcModel ? "Reclutar a" : "Hacer equipo con"} {invitee.displayName}
       </button>}
       {receiver && <button className="hud-btn confirm" onClick={() => room.sendGiveMedkit(receiver.sessionId)}>
         {!touch && <kbd>T</kbd>}Dar botiquín a {receiver.displayName}

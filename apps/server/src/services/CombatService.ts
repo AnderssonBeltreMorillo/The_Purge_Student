@@ -5,9 +5,12 @@ import {
   POINTS_PER_INDIVIDUAL_KILL,
   POINTS_PER_TEAM_KILL,
   POINTS_PER_SOLO_KILL,
+  XP_KILL,
   campusSegmentFraction,
+  npcStats,
   type GamePhase,
   type ItemDefinition,
+  type NpcModel,
 } from "@purge/shared";
 import { dropPosition, type WorldItemLike } from "./InventoryService.js";
 
@@ -40,6 +43,8 @@ export interface CombatPlayerLike {
   teamId: string;
   immunityUntil?: number;
   pointsEarned: number;
+  npcModel?: NpcModel | "";
+  npcBonusXp?: number;
 }
 
 export type DroppedWorldItem = WorldItemLike;
@@ -75,6 +80,39 @@ export function getWeaponFromHand(handItemId: string): ItemDefinition | null {
   if (!isItemId(handItemId)) return null;
   const item = getItemDefinition(handItemId);
   return item.kind === "WEAPON" ? item : null;
+}
+
+const NPC_DAMAGE_MITIGATION: Record<NpcModel, number> = {
+  rosy_navarro: 0.45,
+  rector_jimmy: 0.55,
+  francisco_genao: 0.7,
+  werner_olmos: 0.7,
+  virginia_mercedes_rymer: 0.7,
+  chofer: 0.82,
+  alex: 1,
+  james: 1,
+  jody: 1,
+  leonard: 1,
+  louise: 1,
+  megan: 1,
+  roth: 1,
+};
+
+export function getNpcDamageMultiplier(attacker: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
+  if (!attacker.npcModel) return 1;
+  return npcStats(attacker.npcModel, attacker.teamId.trim() !== "").damageMultiplier;
+}
+
+export function getNpcIncomingDamageMultiplier(target: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
+  if (!target.npcModel) return 1;
+  // Aliado a jugadores: dificultad fácil/normal.
+  if (target.teamId.trim() !== "") return 1;
+  return NPC_DAMAGE_MITIGATION[target.npcModel];
+}
+
+export function getNpcKillXp(target: Pick<CombatPlayerLike, "npcModel">): number {
+  if (!target.npcModel) return 0;
+  return Math.max(0, npcStats(target.npcModel, false).killXp - XP_KILL);
 }
 
 function isInFront(attacker: Combatant, target: Combatant): boolean {
@@ -188,11 +226,16 @@ export function performAttack(params: {
   }
 
   if (!target) return { ...result, reason: "Sin impacto." };
-  result.damage = Math.min(target.hp, weapon.damage);
+  const rawDamage = weapon.damage * getNpcDamageMultiplier(attacker);
+  const mitigated = Math.max(1, Math.round(rawDamage * getNpcIncomingDamageMultiplier(target)));
+  result.damage = Math.min(target.hp, mitigated);
   target.hp -= result.damage;
   target.healingUntil = 0;
   if (result.damage > 0 && !attacker.uniqueToolsUsed.includes(weapon.id)) attacker.uniqueToolsUsed.push(weapon.id);
-  if (target.hp <= 0) killPlayer(target, nextDroppedItemId, result);
+  if (target.hp <= 0) {
+    attacker.npcBonusXp = (attacker.npcBonusXp ?? 0) + getNpcKillXp(target);
+    killPlayer(target, nextDroppedItemId, result);
+  }
   return result;
 }
 

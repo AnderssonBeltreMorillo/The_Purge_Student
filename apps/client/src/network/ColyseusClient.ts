@@ -5,6 +5,7 @@ import {
   type PongPayload, type SwapHandWithSlotPayload,
   ROOM_NAME,
   isGamePhase,
+  isNpcModel, type NpcModel,
   type ClientMessageType,
   type GamePhase,
   type PlayerInputPayload,
@@ -34,6 +35,7 @@ export type ConnectionStatus = "DISCONNECTED" | "CONNECTING" | "CONNECTED";
 
 /** Snapshot de jugador para UI/render (cliente). */
 export interface PlayerSnapshot {
+  readonly npcModel: NpcModel | "";
   readonly sessionId: string;
   readonly userId: string;
   readonly displayName: string;
@@ -92,6 +94,7 @@ export interface WorldItemSnapshot {
 }
 
 export interface CorpseSnapshot {
+  readonly npcModel: NpcModel | "";
   readonly id: string;
   readonly playerSessionId: string;
   readonly displayName: string;
@@ -157,6 +160,7 @@ export interface JoinOptions {
 }
 
 interface PlayerStateLike {
+  npcModel?: string;
   sessionId?: string;
   userId?: string;
   displayName?: string;
@@ -212,6 +216,7 @@ interface WorldItemLike {
 }
 
 interface CorpseLike {
+  npcModel?: string;
   id?: string;
   playerSessionId?: string;
   displayName?: string;
@@ -257,6 +262,7 @@ function toStringArray(value: PlayerStateLike["backpackWeapons"]): string[] {
 
 function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
   return {
+    npcModel: isNpcModel(p.npcModel) ? p.npcModel : "",
     sessionId: typeof p.sessionId === "string" && p.sessionId ? p.sessionId : key,
     userId: typeof p.userId === "string" ? p.userId : "",
     displayName: typeof p.displayName === "string" ? p.displayName : "Jugador",
@@ -330,6 +336,7 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
   if (cs && typeof cs.forEach === "function") {
     cs.forEach((c: CorpseLike, key: string) => {
       corpses.push({
+        npcModel: isNpcModel(c.npcModel) ? c.npcModel : "",
         id: typeof c.id === "string" && c.id ? c.id : key,
         playerSessionId: typeof c.playerSessionId === "string" ? c.playerSessionId : "",
         displayName: typeof c.displayName === "string" ? c.displayName : "Jugador",

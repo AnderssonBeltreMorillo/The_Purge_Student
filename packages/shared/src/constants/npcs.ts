@@ -81,5 +81,6 @@ export const npcStats = (model: NpcModel, allied: boolean): NpcStats =>
 export const NPC_AI = {
   repathMs: 600, memoryMs: 2300, patrolWaitMs: 1400, dodgeMs: 410,
   allyLeashM: 12, followM: 2.4, maxPursuers: 3,
+  separationM: 1.1, leaderSeparationM: 1.1, formationMinM: 1.85, formationMaxM: 2.15,
   driverExit: { x: -42, y: 0, z: 51 }, disembarkMs: 1100,
 } as const;

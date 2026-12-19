@@ -138,6 +138,165 @@ function nearest<T extends Vec3>(origin: Vec3, choices: Iterable<T>, allowed: (c
   return best;
 }
 
+/** Dirección unitaria determinista y opuesta para desempatar solapamientos exactos (d ≈ 0). */
+function pairTieBreakUnit(idA: string, idB: string): [number, number] {
+  const first = idA < idB ? idA : idB;
+  const second = idA < idB ? idB : idA;
+  const key = `${first}|${second}`;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const angle = ((hash >>> 0) % 360) * (Math.PI / 180);
+  const sign = idA < idB ? 1 : -1;
+  return [Math.cos(angle) * sign, Math.sin(angle) * sign];
+}
+
+/** Calcula una posición de formación en abanico detrás/a los lados del líder para evitar que los aliados se apilen. */
+function formationSlot(npc: NpcActor, leader: NpcActor, actors: readonly NpcActor[]): { goal: Vec3; stop: number } {
+  const allies = actors
+    .filter((p) => p.isAlive && p.npcModel && p.teamId === npc.teamId)
+    .sort((a, b) => a.sessionId.localeCompare(b.sessionId));
+  const index = Math.max(0, allies.findIndex((p) => p.sessionId === npc.sessionId));
+  const count = Math.max(1, allies.length);
+
+  // Abanico centrado detrás del líder (rotY=0 mira a -Z, espalda = +Z) entre 1.85 m y 2.15 m.
+  const spread = count <= 1 ? 0 : Math.min(Math.PI * 1.2, (count - 1) * 0.95);
+  const baseAngle = count <= 1 ? 0 : -spread / 2 + (spread * index) / (count - 1);
+  const radius = index % 2 === 0 ? NPC_AI.formationMinM : NPC_AI.formationMaxM;
+  const origin = ground(leader);
+  const cos = Math.cos(leader.rotY);
+  const sin = Math.sin(leader.rotY);
+
+  const candidateAngles = [
+    baseAngle,
+    -baseAngle,
+    baseAngle + Math.PI / 2,
+    baseAngle - Math.PI / 2,
+    baseAngle + Math.PI,
+  ];
+
+  let best: Vec3 | null = null;
+  let bestDist = 0;
+  for (const angle of candidateAngles) {
+    const lx = Math.sin(angle) * radius;
+    const lz = Math.cos(angle) * radius;
+    const target: Vec3 = {
+      x: origin.x + lx * cos + lz * sin,
+      y: 0,
+      z: origin.z - lx * sin + lz * cos,
+    };
+    const frac = campusSegmentFraction(origin, target, PLAYER_RADIUS);
+    if (frac === 1) return { goal: target, stop: 0.25 };
+    const safeDist = frac * radius - 0.12;
+    if (safeDist >= NPC_AI.leaderSeparationM && safeDist > bestDist) {
+      bestDist = safeDist;
+      const ratio = safeDist / radius;
+      best = {
+        x: origin.x + (target.x - origin.x) * ratio,
+        y: 0,
+        z: origin.z + (target.z - origin.z) * ratio,
+      };
+    }
+  }
+
+  return best ? { goal: best, stop: 0.25 } : { goal: origin, stop: NPC_AI.formationMinM };
+}
+
+/** Aplica separación suave entre NPCs vivos (< 1.1 m) y respecto al líder aliado, respetando colliders. */
+function applySeparation(
+  decision: Decision,
+  npc: NpcActor,
+  actors: readonly NpcActor[],
+  leader?: NpcActor,
+): Decision {
+  let sepX = 0;
+  let sepZ = 0;
+
+  for (const other of actors) {
+    if (!other.isAlive || other.sessionId === npc.sessionId) continue;
+    const isOtherNpc = Boolean(other.npcModel);
+    const isLeader = leader !== undefined && other.sessionId === leader.sessionId;
+    if (!isOtherNpc && !isLeader) continue;
+
+    const minDist = isOtherNpc ? NPC_AI.separationM : NPC_AI.leaderSeparationM;
+    const dx = npc.x - other.x;
+    const dz = npc.z - other.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= minDist) continue;
+
+    const [ux, uz] = d > 1e-4 ? [dx / d, dz / d] : pairTieBreakUnit(npc.sessionId, other.sessionId);
+    const overlap = (minDist - d) / minDist;
+    // Mantiene un empuje mínimo sobre la deadzone para terminar de separar sin quedar atascados.
+    const push = Math.max(overlap, 0.28) * WALK_SPEED_MPS * 0.95;
+    sepX += ux * push;
+    sepZ += uz * push;
+  }
+
+  const sepLen = Math.hypot(sepX, sepZ);
+  if (sepLen <= 1e-4) return decision;
+
+  // Evita empujar directamente contra un muro; si está bloqueado, desliza por la tangente o eje libre.
+  const origin = ground(npc);
+  const probeDist = 0.4;
+  const dirX = sepX / sepLen;
+  const dirZ = sepZ / sepLen;
+  const clearance = (vx: number, vz: number) =>
+    campusSegmentFraction(origin, { x: origin.x + vx * probeDist, y: 0, z: origin.z + vz * probeDist }, PLAYER_RADIUS);
+
+  if (clearance(dirX, dirZ) < 0.5) {
+    const candidates: ReadonlyArray<[number, number]> = [
+      [-dirZ, dirX],
+      [dirZ, -dirX],
+      [dirX !== 0 ? Math.sign(dirX) : 0, 0],
+      [0, dirZ !== 0 ? Math.sign(dirZ) : 0],
+    ];
+    let bestDir: [number, number] | null = null;
+    let bestClear = 0.15;
+    for (const [cx, cz] of candidates) {
+      if (cx === 0 && cz === 0) continue;
+      const c = clearance(cx, cz);
+      if (c > bestClear) {
+        bestClear = c;
+        bestDir = [cx, cz];
+      }
+    }
+    if (!bestDir) return decision;
+    sepX = bestDir[0] * sepLen * bestClear;
+    sepZ = bestDir[1] * sepLen * bestClear;
+  }
+
+  const { input } = decision;
+  const maxSpeed = input.sprint ? SPRINT_SPEED_MPS : WALK_SPEED_MPS;
+  const cos = Math.cos(input.yaw);
+  const sin = Math.sin(input.yaw);
+
+  // Suma velocidad deseada en mundo con la velocidad de separación y proyecta de vuelta a (moveX, moveZ).
+  const baseVx = (input.moveX * cos - input.moveZ * sin) * maxSpeed;
+  const baseVz = (-input.moveX * sin - input.moveZ * cos) * maxSpeed;
+  let vx = baseVx + sepX;
+  let vz = baseVz + sepZ;
+  const total = Math.hypot(vx, vz);
+  if (total > maxSpeed && total > 1e-4) {
+    vx = (vx / total) * maxSpeed;
+    vz = (vz / total) * maxSpeed;
+  }
+
+  let mx = (vx * cos - vz * sin) / maxSpeed;
+  let mz = (-vx * sin - vz * cos) / maxSpeed;
+  const mag = Math.hypot(mx, mz);
+  if (mag > 1) {
+    mx /= mag;
+    mz /= mag;
+  }
+
+  return {
+    ...decision,
+    input: { ...input, moveX: mx, moveZ: mz },
+  };
+}
+
 /** Memoria aislada por partida. Produce las mismas intenciones que un humano;
  * no modifica actores, HP, inventario, colisiones ni resultados de combate. */
 export class NpcAiService {
@@ -216,19 +375,25 @@ export class NpcAiService {
     const speed = stats.speed * SPRINT_SPEED_MPS;
     const leader = npc.teamId ? nearest(npc, actors, (p) => !p.npcModel && p.teamId === npc.teamId && p.isAlive) : undefined;
     const weapon = getWeaponFromHand(npc.handItemId);
+
+    const finalize = (decision: Decision) => applySeparation(decision, npc, actors, leader);
+
     if (phase === "PURGE_ACTIVE" && weapon && (!leader || distance(npc, leader) <= NPC_AI.allyLeashM)) {
       const pursuit = this.pursue(npc, actors, mem, stats, now, weapon.rangeMeters, leader);
-      if (pursuit) return pursuit;
+      if (pursuit) return finalize(pursuit);
     }
     mem.target = undefined;
     if (!weapon && phase !== "PRE_PURGE") {
       const pickup = nearest(npc, loot, (p) => !!getWeaponFromHand(p.itemKey) && p.itemKey !== "BACKPACK");
-      if (pickup) return navigate(mem, npc, pickup, now, speed, PICKUP_MAX_DISTANCE / 2);
+      if (pickup) return finalize(navigate(mem, npc, pickup, now, speed, PICKUP_MAX_DISTANCE / 2));
     }
-    if (leader) return navigate(mem, npc, leader, now, speed, NPC_AI.followM);
+    if (leader) {
+      const slot = formationSlot(npc, leader, actors);
+      return finalize(navigate(mem, npc, slot.goal, now, speed, slot.stop));
+    }
     if (phase === "PRE_PURGE") {
       const home = model === "chofer" ? NPC_AI.driverExit : NPC_CATALOG[model].spawn;
-      return navigate(mem, npc, home, now, WALK_SPEED_MPS, PLAYER_RADIUS / 2);
+      return finalize(navigate(mem, npc, home, now, WALK_SPEED_MPS, PLAYER_RADIUS / 2));
     }
 
     // Los spawns del campus ofrecen destinos dentro y fuera de los edificios;
@@ -238,6 +403,6 @@ export class NpcAiService {
       mem.waitUntil = now + NPC_AI.patrolWaitMs;
     }
     const destination = now < mem.waitUntil ? npc : patrol[mem.patrolIndex];
-    return navigate(mem, npc, destination, now, WALK_SPEED_MPS * stats.speed, PLAYER_RADIUS);
+    return finalize(navigate(mem, npc, destination, now, WALK_SPEED_MPS * stats.speed, PLAYER_RADIUS));
   }
 }

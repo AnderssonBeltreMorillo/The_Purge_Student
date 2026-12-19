@@ -114,4 +114,48 @@ describe("IA de campus", () => {
     }
     expect(Math.hypot(npc.x, npc.z)).toBeLessThanOrEqual(NPC_AI.followM);
   });
+
+  it("separa NPCs que arrancan en la misma posición o siguen al mismo líder (mín. 0.9 m) y mantiene spawns separados", () => {
+    // 1) Spawns iniciales de los 13 NPCs a >= 1.5 m entre sí
+    for (let i = 0; i < NPC_MODELS.length; i += 1) {
+      for (let j = i + 1; j < NPC_MODELS.length; j += 1) {
+        const a = NPC_CATALOG[NPC_MODELS[i]].spawn;
+        const b = NPC_CATALOG[NPC_MODELS[j]].spawn;
+        expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(1.5);
+      }
+    }
+
+    // 2) Dos NPCs aliados apilados en la misma coordenada siguiendo al mismo líder
+    const ai = new NpcAiService();
+    const leader = human(plaza.x, plaza.z, "team");
+    const first = { ...bot("alex", plaza), teamId: "team" };
+    const second = { ...bot("james", plaza), teamId: "team" };
+    const actors = [leader, first, second];
+
+    for (let now = 0; now < 4000; now += MOVEMENT_TICK_MS) {
+      const d1 = ai.decide(first, actors, "PRE_PURGE", now);
+      const d2 = ai.decide(second, actors, "PRE_PURGE", now);
+      const r1 = simulateMovementTick(first, d1.input);
+      const r2 = simulateMovementTick(second, d2.input);
+      applyMovementResult(first, r1, d1.input.seq);
+      applyMovementResult(second, r2, d2.input.seq);
+    }
+
+    expect(Math.hypot(first.x - second.x, first.z - second.z)).toBeGreaterThanOrEqual(0.9);
+    expect(Math.hypot(first.x - leader.x, first.z - leader.z)).toBeGreaterThanOrEqual(0.9);
+    expect(Math.hypot(second.x - leader.x, second.z - leader.z)).toBeGreaterThanOrEqual(0.9);
+
+    // 3) Dos NPCs sin equipo apilados en la misma posición durante pausa
+    const ai2 = new NpcAiService();
+    const soloA = bot("jody", plaza);
+    const soloB = bot("megan", plaza);
+    const soloActors = [soloA, soloB];
+    for (let now = 0; now < 2500; now += MOVEMENT_TICK_MS) {
+      const dA = ai2.decide(soloA, soloActors, "PURGE_PAUSE", now);
+      const dB = ai2.decide(soloB, soloActors, "PURGE_PAUSE", now);
+      applyMovementResult(soloA, simulateMovementTick(soloA, dA.input), dA.input.seq);
+      applyMovementResult(soloB, simulateMovementTick(soloB, dB.input), dB.input.seq);
+    }
+    expect(Math.hypot(soloA.x - soloB.x, soloA.z - soloB.z)).toBeGreaterThanOrEqual(0.9);
+  });
 });

@@ -1,0 +1,386 @@
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  ALLOWED_EMAIL_DOMAIN,
+  AUTH_TOKEN_TTL_MS,
+  DISPLAY_NAME_MIN_LENGTH,
+  OTP_EXPIRY_MS,
+  OTP_LENGTH,
+  OTP_MAX_ATTEMPTS,
+  OTP_RESEND_COOLDOWN_MS,
+  extractMatricula,
+  isAllowedInstitutionalEmail,
+  normalizeEmail,
+  parseAllowedExtraEmails,
+  sanitizeDisplayName,
+  type AuthRequestCodeResponse,
+  type AuthVerifyCodeResponse,
+  type UserProfileRecord,
+} from "@purge/shared";
+import { userRepository as defaultUserRepository, type UserRepository } from "../repositories/index.js";
+import { createMailService, sendOtpEmail, type MailService } from "./MailService.js";
+
+const DEV_FALLBACK_SECRET = "dev-only-purge-student-auth-secret-do-not-use-in-prod";
+let warnedDevSecret = false;
+
+interface OtpRecord {
+  codeHash: string;
+  salt: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+export interface AuthTokenPayload {
+  readonly sub: string;
+  readonly email: string;
+  readonly matricula: string;
+  readonly jti: string;
+  readonly iat: number;
+  readonly exp: number;
+}
+
+export interface AuthenticatedSession {
+  readonly payload: AuthTokenPayload;
+  readonly profile: UserProfileRecord;
+}
+
+export type AuthActionResult<T> =
+  | { readonly ok: true; readonly status: number; readonly data: T }
+  | { readonly ok: false; readonly status: number; readonly error: string; readonly retryAfterSeconds?: number };
+
+export interface AuthServiceOptions {
+  readonly userRepository?: UserRepository;
+  readonly mailService?: MailService;
+  readonly authSecret?: string;
+  readonly allowedExtraEmails?: readonly string[];
+  readonly getEnv?: () => NodeJS.ProcessEnv;
+  readonly codeGenerator?: () => string;
+}
+
+function base64UrlEncode(input: string | Buffer): string {
+  return Buffer.from(input).toString("base64url");
+}
+
+function hmacSha256Base64Url(secret: string, data: string): string {
+  return createHmac("sha256", secret).update(data, "utf8").digest("base64url");
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+function defaultCodeGenerator(): string {
+  const min = 10 ** (OTP_LENGTH - 1);
+  const max = 10 ** OTP_LENGTH;
+  return String(randomInt(min, max));
+}
+
+export function extractBearerToken(authorizationHeader: string | undefined): string | null {
+  if (!authorizationHeader) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());
+  return match ? match[1].trim() || null : null;
+}
+
+export class AuthService {
+  private readonly users: UserRepository;
+  private readonly mail: MailService;
+  private readonly otpStore = new Map<string, OtpRecord>();
+  private readonly lastSentByEmail = new Map<string, number>();
+  private readonly revokedTokens = new Map<string, number>();
+  private readonly getEnv: () => NodeJS.ProcessEnv;
+  private readonly codeGenerator: () => string;
+  private readonly explicitSecret?: string;
+  private readonly explicitExtraEmails?: readonly string[];
+
+  constructor(options: AuthServiceOptions = {}) {
+    this.users = options.userRepository ?? defaultUserRepository;
+    this.mail = options.mailService ?? createMailService(options.getEnv ?? (() => process.env));
+    this.getEnv = options.getEnv ?? (() => process.env);
+    this.codeGenerator = options.codeGenerator ?? defaultCodeGenerator;
+    this.explicitSecret = options.authSecret;
+    this.explicitExtraEmails = options.allowedExtraEmails;
+  }
+
+  clearState(): void {
+    this.otpStore.clear();
+    this.lastSentByEmail.clear();
+    this.revokedTokens.clear();
+  }
+
+  getAllowedExtraEmails(): readonly string[] {
+    if (this.explicitExtraEmails) return this.explicitExtraEmails;
+    return parseAllowedExtraEmails(this.getEnv().ALLOWED_EXTRA_EMAILS);
+  }
+
+  private resolveSecret(): string {
+    const configured = (this.explicitSecret ?? this.getEnv().AUTH_SECRET ?? "").trim();
+    if (configured.length > 0) return configured;
+    if (this.getEnv().NODE_ENV === "production") {
+      throw new Error("AUTH_SECRET es obligatorio en producción.");
+    }
+    if (!warnedDevSecret) {
+      warnedDevSecret = true;
+      console.warn("[auth] AUTH_SECRET no definido; usando clave temporal solo para desarrollo.");
+    }
+    return DEV_FALLBACK_SECRET;
+  }
+
+  private hashOtp(email: string, salt: string, code: string): string {
+    return createHmac("sha256", this.resolveSecret())
+      .update(`otp:${email}:${salt}:${code}`, "utf8")
+      .digest("hex");
+  }
+
+  private pruneRevoked(now: number): void {
+    for (const [jti, expMs] of this.revokedTokens.entries()) {
+      if (expMs <= now) this.revokedTokens.delete(jti);
+    }
+  }
+
+  isEmailAllowed(rawEmail: string): boolean {
+    return isAllowedInstitutionalEmail(rawEmail, this.getAllowedExtraEmails());
+  }
+
+  async requestCode(rawEmail: string, now = Date.now()): Promise<AuthActionResult<AuthRequestCodeResponse>> {
+    const email = normalizeEmail(rawEmail);
+    if (!this.isEmailAllowed(email)) {
+      return {
+        ok: false,
+        status: 403,
+        error: `Solo se permiten correos institucionales @${ALLOWED_EMAIL_DOMAIN}.`,
+      };
+    }
+
+    const lastSent = this.lastSentByEmail.get(email);
+    if (lastSent !== undefined && now - lastSent < OTP_RESEND_COOLDOWN_MS) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastSent)) / 1000));
+      return {
+        ok: false,
+        status: 429,
+        error: `Espera ${retryAfterSeconds} s antes de solicitar otro código.`,
+        retryAfterSeconds,
+      };
+    }
+
+    const code = this.codeGenerator();
+    if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code)) {
+      throw new Error(`El generador OTP devolvió un código inválido de longitud ${code.length}.`);
+    }
+
+    const salt = randomBytes(16).toString("hex");
+    const codeHash = this.hashOtp(email, salt, code);
+    const expiresMinutes = Math.round(OTP_EXPIRY_MS / 60_000);
+
+    try {
+      await sendOtpEmail(this.mail, { to: email, code, expiresMinutes });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        status: 503,
+        error: `No se pudo enviar el código de verificación: ${message}`,
+      };
+    }
+
+    this.otpStore.set(email, {
+      codeHash,
+      salt,
+      expiresAt: now + OTP_EXPIRY_MS,
+      attempts: 0,
+    });
+    this.lastSentByEmail.set(email, now);
+
+    const existing = await this.users.getUserByEmail(email);
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        ok: true,
+        email,
+        matricula: extractMatricula(email),
+        expiresInSeconds: Math.round(OTP_EXPIRY_MS / 1000),
+        resendCooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+        isExistingUser: existing !== null,
+      },
+    };
+  }
+
+  async verifyCode(
+    rawEmail: string,
+    rawCode: string,
+    rawDisplayName?: string,
+    now = Date.now(),
+  ): Promise<AuthActionResult<AuthVerifyCodeResponse>> {
+    const email = normalizeEmail(rawEmail);
+    const code = rawCode.trim();
+
+    if (!this.isEmailAllowed(email)) {
+      return {
+        ok: false,
+        status: 403,
+        error: `Solo se permiten correos institucionales @${ALLOWED_EMAIL_DOMAIN}.`,
+      };
+    }
+
+    const record = this.otpStore.get(email);
+    if (!record) {
+      return {
+        ok: false,
+        status: 400,
+        error: "No hay un código activo para este correo. Solicita uno nuevo.",
+      };
+    }
+
+    if (now >= record.expiresAt) {
+      this.otpStore.delete(email);
+      return {
+        ok: false,
+        status: 400,
+        error: "El código ha expirado. Solicita uno nuevo.",
+      };
+    }
+
+    if (record.attempts >= OTP_MAX_ATTEMPTS) {
+      this.otpStore.delete(email);
+      return {
+        ok: false,
+        status: 429,
+        error: "Demasiados intentos fallidos. Solicita un nuevo código.",
+      };
+    }
+
+    if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code)) {
+      record.attempts += 1;
+      if (record.attempts >= OTP_MAX_ATTEMPTS) {
+        this.otpStore.delete(email);
+        return { ok: false, status: 429, error: "Demasiados intentos fallidos. Solicita un nuevo código." };
+      }
+      return { ok: false, status: 401, error: `Código incorrecto. Debe tener ${OTP_LENGTH} dígitos.` };
+    }
+
+    const candidateHash = this.hashOtp(email, record.salt, code);
+    if (!safeEqualStrings(candidateHash, record.codeHash)) {
+      record.attempts += 1;
+      if (record.attempts >= OTP_MAX_ATTEMPTS) {
+        this.otpStore.delete(email);
+        return {
+          ok: false,
+          status: 429,
+          error: "Demasiados intentos fallidos. Solicita un nuevo código.",
+        };
+      }
+      const remaining = OTP_MAX_ATTEMPTS - record.attempts;
+      return {
+        ok: false,
+        status: 401,
+        error: `Código incorrecto. Te quedan ${remaining} intento${remaining === 1 ? "" : "s"}.`,
+      };
+    }
+
+    const trimmedName = typeof rawDisplayName === "string" ? sanitizeDisplayName(rawDisplayName) : "";
+    if (trimmedName.length > 0 && trimmedName.length < DISPLAY_NAME_MIN_LENGTH) {
+      return {
+        ok: false,
+        status: 400,
+        error: `El nombre debe tener al menos ${DISPLAY_NAME_MIN_LENGTH} caracteres.`,
+      };
+    }
+
+    this.otpStore.delete(email);
+
+    const profile = await this.users.getOrCreateByEmail({
+      email,
+      displayName: trimmedName || undefined,
+    });
+    const token = this.issueSessionToken(profile, now);
+    const expiresAt = new Date(now + AUTH_TOKEN_TTL_MS).toISOString();
+
+    return {
+      ok: true,
+      status: 200,
+      data: { ok: true, token, expiresAt, profile },
+    };
+  }
+
+  issueSessionToken(user: { userId: string; email: string; matricula?: string }, now = Date.now()): string {
+    const email = normalizeEmail(user.email);
+    const payload: AuthTokenPayload = {
+      sub: email || user.userId,
+      email,
+      matricula: user.matricula?.trim() || extractMatricula(email),
+      jti: randomUUID(),
+      iat: Math.floor(now / 1000),
+      exp: Math.floor((now + AUTH_TOKEN_TTL_MS) / 1000),
+    };
+    const headerPart = base64UrlEncode(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+    const payloadPart = base64UrlEncode(JSON.stringify(payload));
+    const signature = hmacSha256Base64Url(this.resolveSecret(), `${headerPart}.${payloadPart}`);
+    return `${headerPart}.${payloadPart}.${signature}`;
+  }
+
+  verifyToken(token: string | undefined | null, now = Date.now()): AuthTokenPayload | null {
+    if (typeof token !== "string") return null;
+    const parts = token.trim().split(".");
+    if (parts.length !== 3 || parts.some((p) => p.length === 0)) return null;
+    const [headerPart, payloadPart, signature] = parts;
+
+    let secret: string;
+    try {
+      secret = this.resolveSecret();
+    } catch {
+      return null;
+    }
+
+    const expectedSig = hmacSha256Base64Url(secret, `${headerPart}.${payloadPart}`);
+    if (!safeEqualStrings(signature, expectedSig)) return null;
+
+    try {
+      const header = JSON.parse(Buffer.from(headerPart, "base64url").toString("utf8")) as { alg?: unknown };
+      if (header.alg !== "HS256") return null;
+      const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8")) as Partial<AuthTokenPayload>;
+      if (
+        typeof payload.sub !== "string" ||
+        typeof payload.email !== "string" ||
+        typeof payload.jti !== "string" ||
+        typeof payload.iat !== "number" ||
+        typeof payload.exp !== "number"
+      ) {
+        return null;
+      }
+      if (payload.exp * 1000 <= now) return null;
+      this.pruneRevoked(now);
+      if (this.revokedTokens.has(payload.jti)) return null;
+      return {
+        sub: payload.sub,
+        email: normalizeEmail(payload.email),
+        matricula: typeof payload.matricula === "string" ? payload.matricula : extractMatricula(payload.email),
+        jti: payload.jti,
+        iat: payload.iat,
+        exp: payload.exp,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async authenticateToken(token: string | undefined | null, now = Date.now()): Promise<AuthenticatedSession | null> {
+    const payload = this.verifyToken(token, now);
+    if (!payload) return null;
+    if (!this.isEmailAllowed(payload.email)) return null;
+    const profile = await this.users.getUserByEmail(payload.email);
+    if (!profile) return null;
+    return { payload, profile };
+  }
+
+  logout(token: string | undefined | null, now = Date.now()): void {
+    this.pruneRevoked(now);
+    const payload = this.verifyToken(token, now);
+    if (payload) {
+      this.revokedTokens.set(payload.jti, payload.exp * 1000);
+    }
+  }
+}
+
+export const authService = new AuthService();

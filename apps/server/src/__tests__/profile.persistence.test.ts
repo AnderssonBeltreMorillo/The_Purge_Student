@@ -13,13 +13,17 @@ describe("profile persistence / XP progression", () => {
     expect(computeLevelProgression(601)).toEqual({ level: 3, totalXp: 601, xpIntoCurrentLevel: 1, xpForNextLevel: 600 });
   });
 
-  it("acumula stats y deduplica uniqueToolsUsed sin duplicados", async () => {
+  it("acumula stats por correo único, extrae matrícula y deduplica uniqueToolsUsed", async () => {
     const repo = new InMemoryUserRepository();
-    const user = await repo.getOrCreateUser({ userId: "u1", username: "Ana" });
+    const user = await repo.getOrCreateByEmail({ email: "  20210853@ITLA.EDU.DO ", displayName: "Ana" });
+    expect(user.email).toBe("20210853@itla.edu.do");
+    expect(user.matricula).toBe("20210853");
+    expect(user.displayName).toBe("Ana");
 
     const afterFirst = await repo.applyMatchResult({
       userId: user.userId,
-      username: "Ana",
+      email: user.email,
+      displayName: "Ana",
       xpGained: 120,
       kills: 2,
       deaths: 1,
@@ -64,14 +68,20 @@ describe("profile persistence / XP progression", () => {
     expect(afterSecond?.stats.matchesPlayed).toBe(2);
     expect(afterSecond?.stats.wins).toBe(1);
     expect(afterSecond?.stats.totalPoints).toBe(15);
+    expect(afterSecond?.totalPoints).toBe(15);
+    expect(afterSecond?.totalKills).toBe(3);
+    expect(afterSecond?.totalDeaths).toBe(1);
+    expect(afterSecond?.matchesPlayed).toBe(2);
+    expect(afterSecond?.wins).toBe(1);
+    expect(afterSecond?.xp).toBe(220);
     expect([...(afterSecond?.stats.uniqueToolsUsed ?? [])].sort()).toEqual(["BOOK", "CHAIR", "STONE"]);
   });
 
   it("guarda match + player_stats en MATCH_END (flujo de persistencia)", async () => {
     const users = new InMemoryUserRepository();
     const matches = new InMemoryMatchRepository();
-    const u1 = await users.getOrCreateUser({ userId: "u1", username: "Ana" });
-    const u2 = await users.getOrCreateUser({ userId: "u2", username: "Beto" });
+    const u1 = await users.getOrCreateByEmail({ email: "20210001@itla.edu.do", displayName: "Ana" });
+    const u2 = await users.getOrCreateByEmail({ email: "20210002@itla.edu.do", displayName: "Beto" });
 
     const matchInput = {
       matchId: "match_test_1",
@@ -133,8 +143,8 @@ describe("profile persistence / XP progression", () => {
     expect(matches.matches[0].matchId).toBe("match_test_1");
     expect(matches.matches[0].players).toHaveLength(2);
 
-    const ana = await users.getUserById("u1");
-    const beto = await users.getUserById("u2");
+    const ana = await users.getUserByEmail("20210001@itla.edu.do");
+    const beto = await users.getUserByEmail("20210002@itla.edu.do");
     expect(ana?.totalXp).toBe(150);
     expect(ana?.stats.wins).toBe(1);
     expect(ana?.stats.matchesPlayed).toBe(1);

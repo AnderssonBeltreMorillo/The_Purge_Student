@@ -9,8 +9,12 @@ export class PlayerState extends Schema {
   @type("string") sessionId = "";
   /** Solo el servidor asigna modelos de personal del campus. Vacío = humano. */
   @type("string") npcModel: NpcModel | "" = "";
-  /** ID persistente (localStorage/Firestore). "" si no autenticado. */
+  /** ID persistente (correo normalizado en Firestore). "" en NPCs. */
   @type("string") userId = "";
+  /** Correo institucional verificado (ej. 20210853@itla.edu.do). "" en NPCs. */
+  @type("string") email = "";
+  /** Matrícula extraída del prefijo del correo. "" en NPCs. */
+  @type("string") matricula = "";
   @type("string") displayName = "";
   /** "" = sin equipo (jugador individual). */
   @type("string") teamId = "";

@@ -1,21 +1,30 @@
 import {
+  DEFAULT_LEADERBOARD_LIMIT,
+  buildLeaderboardResponse,
   computeLevelProgression,
   createDefaultPersistentUserStats,
+  extractMatricula,
+  normalizeEmail,
   sanitizeAppearance,
+  sanitizeDisplayName,
   type CharacterAppearance,
+  type LeaderboardResponse,
   type PersistentUserStats,
   type UserProfileRecord,
 } from "@purge/shared";
 import { getFirestoreDb } from "../config/firebase.js";
 
-export interface UserSessionInput {
-  readonly userId?: string;
-  readonly username: string;
+export interface EmailUserInput {
+  readonly email: string;
+  readonly displayName?: string;
 }
 
 export interface MatchResultInput {
   readonly userId: string;
-  readonly username: string;
+  readonly email?: string;
+  readonly displayName?: string;
+  /** Alias de `displayName` mantenido por compatibilidad. */
+  readonly username?: string;
   readonly xpGained: number;
   readonly kills: number;
   readonly deaths: number;
@@ -28,119 +37,198 @@ export interface MatchResultInput {
 }
 
 export interface UserRepository {
-  getOrCreateUser(input: UserSessionInput): Promise<UserProfileRecord>;
+  getOrCreateByEmail(input: EmailUserInput): Promise<UserProfileRecord>;
+  getUserByEmail(email: string): Promise<UserProfileRecord | null>;
   getUserById(userId: string): Promise<UserProfileRecord | null>;
-  updateAppearance(userId: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null>;
+  updateDisplayName(userIdOrEmail: string, displayName: string): Promise<UserProfileRecord | null>;
+  updateAppearance(userIdOrEmail: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null>;
   applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null>;
-  getTopLeaderboard(limit?: number): Promise<UserProfileRecord[]>;
+  getLeaderboard(limit?: number, currentUserIdOrEmail?: string | null): Promise<LeaderboardResponse>;
 }
 
 function nowIso(): string {
   return new Date().toISOString();
 }
 
-function safeUsername(name: string): string {
-  const trimmed = name.trim().replace(/\s+/g, " ").slice(0, 24);
-  return trimmed || "Jugador ITLA";
-}
-
-function makeUserId(): string {
-  return `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function normalizeStats(raw: Partial<PersistentUserStats> | undefined): PersistentUserStats {
+function normalizeStats(
+  raw: Partial<PersistentUserStats> | undefined,
+  flat?: Partial<{
+    totalKills: number;
+    totalDeaths: number;
+    matchesPlayed: number;
+    wins: number;
+    totalPoints: number;
+  }>,
+): PersistentUserStats {
   const base = createDefaultPersistentUserStats();
   const uniqueToolsUsed = Array.isArray(raw?.uniqueToolsUsed)
     ? [...new Set(raw.uniqueToolsUsed.filter((v): v is string => typeof v === "string" && v.length > 0))].slice(0, 200)
     : base.uniqueToolsUsed;
   return {
-    kills: Math.max(0, Math.floor(raw?.kills ?? base.kills)),
-    deaths: Math.max(0, Math.floor(raw?.deaths ?? base.deaths)),
-    matchesPlayed: Math.max(0, Math.floor(raw?.matchesPlayed ?? base.matchesPlayed)),
-    wins: Math.max(0, Math.floor(raw?.wins ?? base.wins)),
-    totalPoints: Math.max(0, Math.floor(raw?.totalPoints ?? base.totalPoints)),
+    kills: Math.max(0, Math.floor(raw?.kills ?? flat?.totalKills ?? base.kills)),
+    deaths: Math.max(0, Math.floor(raw?.deaths ?? flat?.totalDeaths ?? base.deaths)),
+    matchesPlayed: Math.max(0, Math.floor(raw?.matchesPlayed ?? flat?.matchesPlayed ?? base.matchesPlayed)),
+    wins: Math.max(0, Math.floor(raw?.wins ?? flat?.wins ?? base.wins)),
+    totalPoints: Math.max(0, Math.floor(raw?.totalPoints ?? flat?.totalPoints ?? base.totalPoints)),
     revivesDone: Math.max(0, Math.floor(raw?.revivesDone ?? base.revivesDone)),
     teamsFormedCount: Math.max(0, Math.floor(raw?.teamsFormedCount ?? base.teamsFormedCount)),
     uniqueToolsUsed,
   };
 }
 
-function toProfileRecord(doc: {
-  userId: string;
-  username: string;
-  totalXp: number;
-  appearance?: unknown;
-  stats?: Partial<PersistentUserStats>;
-}): UserProfileRecord {
-  const progression = computeLevelProgression(doc.totalXp);
-  return {
-    userId: doc.userId,
-    username: safeUsername(doc.username),
-    level: progression.level,
-    totalXp: progression.totalXp,
-    xpIntoCurrentLevel: progression.xpIntoCurrentLevel,
-    xpForNextLevel: progression.xpForNextLevel,
-    appearance: sanitizeAppearance((doc.appearance ?? null) as Partial<CharacterAppearance> | null),
-    stats: normalizeStats(doc.stats),
-  };
-}
-
 interface StoredUserDoc {
   userId: string;
-  username: string;
+  email: string;
+  matricula: string;
+  displayName: string;
+  username?: string;
+  xp: number;
   totalXp: number;
+  level: number;
+  totalPoints: number;
+  totalKills: number;
+  totalDeaths: number;
+  matchesPlayed: number;
+  wins: number;
   appearance: CharacterAppearance;
   stats: PersistentUserStats;
   createdAt: string;
   updatedAt: string;
 }
 
+function buildStoredDoc(params: {
+  email: string;
+  displayName: string;
+  xp: number;
+  appearance?: unknown;
+  stats: PersistentUserStats;
+  createdAt: string;
+  updatedAt: string;
+}): StoredUserDoc {
+  const email = normalizeEmail(params.email);
+  const matricula = extractMatricula(email);
+  const displayName = sanitizeDisplayName(params.displayName, matricula || "Estudiante ITLA");
+  const progression = computeLevelProgression(params.xp);
+  const stats = normalizeStats(params.stats);
+  return {
+    userId: email,
+    email,
+    matricula,
+    displayName,
+    username: displayName,
+    xp: progression.totalXp,
+    totalXp: progression.totalXp,
+    level: progression.level,
+    totalPoints: stats.totalPoints,
+    totalKills: stats.kills,
+    totalDeaths: stats.deaths,
+    matchesPlayed: stats.matchesPlayed,
+    wins: stats.wins,
+    appearance: sanitizeAppearance((params.appearance ?? null) as Partial<CharacterAppearance> | null),
+    stats,
+    createdAt: params.createdAt,
+    updatedAt: params.updatedAt,
+  };
+}
+
+function toProfileRecord(raw: Partial<StoredUserDoc> & { userId: string }): UserProfileRecord {
+  const email = normalizeEmail(raw.email || (raw.userId.includes("@") ? raw.userId : ""));
+  const matricula = raw.matricula?.trim() || extractMatricula(email);
+  const displayName = sanitizeDisplayName(
+    raw.displayName || raw.username || "",
+    matricula || "Estudiante ITLA",
+  );
+  const xpValue = Number(raw.xp ?? raw.totalXp ?? 0);
+  const progression = computeLevelProgression(xpValue);
+  const stats = normalizeStats(raw.stats, {
+    totalKills: typeof raw.totalKills === "number" ? raw.totalKills : undefined,
+    totalDeaths: typeof raw.totalDeaths === "number" ? raw.totalDeaths : undefined,
+    matchesPlayed: typeof raw.matchesPlayed === "number" ? raw.matchesPlayed : undefined,
+    wins: typeof raw.wins === "number" ? raw.wins : undefined,
+    totalPoints: typeof raw.totalPoints === "number" ? raw.totalPoints : undefined,
+  });
+  return {
+    userId: email || raw.userId,
+    email,
+    matricula,
+    displayName,
+    username: displayName,
+    level: progression.level,
+    xp: progression.totalXp,
+    totalXp: progression.totalXp,
+    xpIntoCurrentLevel: progression.xpIntoCurrentLevel,
+    xpForNextLevel: progression.xpForNextLevel,
+    totalPoints: stats.totalPoints,
+    totalKills: stats.kills,
+    totalDeaths: stats.deaths,
+    matchesPlayed: stats.matchesPlayed,
+    wins: stats.wins,
+    appearance: sanitizeAppearance((raw.appearance ?? null) as Partial<CharacterAppearance> | null),
+    stats,
+  };
+}
+
 export class InMemoryUserRepository implements UserRepository {
   private readonly users = new Map<string, StoredUserDoc>();
 
-  async getOrCreateUser(input: UserSessionInput): Promise<UserProfileRecord> {
-    const requestedId = input.userId?.trim();
-    const username = safeUsername(input.username);
-    if (requestedId) {
-      const existing = this.users.get(requestedId);
-      if (existing) {
-        existing.username = username;
-        existing.updatedAt = nowIso();
-        return toProfileRecord(existing);
+  clear(): void {
+    this.users.clear();
+  }
+
+  async getOrCreateByEmail(input: EmailUserInput): Promise<UserProfileRecord> {
+    const email = normalizeEmail(input.email);
+    if (!email) throw new Error("Correo requerido.");
+    const matricula = extractMatricula(email);
+    const requestedName = input.displayName ? sanitizeDisplayName(input.displayName) : "";
+    const existing = this.users.get(email);
+    const now = nowIso();
+
+    if (existing) {
+      if (requestedName) {
+        existing.displayName = requestedName;
+        existing.username = requestedName;
+        existing.updatedAt = now;
       }
-      const created: StoredUserDoc = {
-        userId: requestedId,
-        username,
-        totalXp: 0,
-        appearance: sanitizeAppearance(null),
-        stats: createDefaultPersistentUserStats(),
-        createdAt: nowIso(),
-        updatedAt: nowIso(),
-      };
-      this.users.set(created.userId, created);
-      return toProfileRecord(created);
+      return toProfileRecord(existing);
     }
 
-    const created: StoredUserDoc = {
-      userId: makeUserId(),
-      username,
-      totalXp: 0,
-      appearance: sanitizeAppearance(null),
+    const created = buildStoredDoc({
+      email,
+      displayName: requestedName || matricula,
+      xp: 0,
       stats: createDefaultPersistentUserStats(),
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
-    };
-    this.users.set(created.userId, created);
+      createdAt: now,
+      updatedAt: now,
+    });
+    this.users.set(email, created);
     return toProfileRecord(created);
   }
 
-  async getUserById(userId: string): Promise<UserProfileRecord | null> {
-    const doc = this.users.get(userId);
+  async getUserByEmail(email: string): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(email);
+    const doc = key ? this.users.get(key) : undefined;
     return doc ? toProfileRecord(doc) : null;
   }
 
-  async updateAppearance(userId: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null> {
-    const doc = this.users.get(userId);
+  async getUserById(userId: string): Promise<UserProfileRecord | null> {
+    return this.getUserByEmail(userId);
+  }
+
+  async updateDisplayName(userIdOrEmail: string, displayName: string): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(userIdOrEmail);
+    const doc = this.users.get(key);
+    if (!doc) return null;
+    const clean = sanitizeDisplayName(displayName);
+    if (!clean) return toProfileRecord(doc);
+    doc.displayName = clean;
+    doc.username = clean;
+    doc.updatedAt = nowIso();
+    return toProfileRecord(doc);
+  }
+
+  async updateAppearance(userIdOrEmail: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(userIdOrEmail);
+    const doc = this.users.get(key);
     if (!doc) return null;
     doc.appearance = sanitizeAppearance(appearance);
     doc.updatedAt = nowIso();
@@ -148,55 +236,47 @@ export class InMemoryUserRepository implements UserRepository {
   }
 
   async applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null> {
-    const existing = this.users.get(input.userId);
-    if (!existing) {
-      // create if missing (defensive)
-      const created: StoredUserDoc = {
-        userId: input.userId,
-        username: safeUsername(input.username),
-        totalXp: Math.max(0, Math.floor(input.xpGained)),
-        appearance: sanitizeAppearance(input.appearance ?? null),
-        stats: {
-          kills: Math.max(0, Math.floor(input.kills)),
-          deaths: Math.max(0, Math.floor(input.deaths)),
-          matchesPlayed: 1,
-          wins: input.won ? 1 : 0,
-          totalPoints: Math.max(0, Math.floor(input.pointsEarned)),
-          revivesDone: Math.max(0, Math.floor(input.revivesDone)),
-          teamsFormedCount: Math.max(0, Math.floor(input.teamsFormedCount)),
-          uniqueToolsUsed: [...new Set(input.uniqueToolsUsed.filter((v) => v.length > 0))],
-        },
-        createdAt: nowIso(),
-        updatedAt: nowIso(),
-      };
-      this.users.set(created.userId, created);
-      return toProfileRecord(created);
-    }
-
-    const mergedTools = new Set<string>([...existing.stats.uniqueToolsUsed, ...input.uniqueToolsUsed.filter((v) => v.length > 0)]);
-    existing.username = safeUsername(input.username || existing.username);
-    existing.totalXp += Math.max(0, Math.floor(input.xpGained));
-    if (input.appearance) existing.appearance = sanitizeAppearance(input.appearance);
-    existing.stats = {
-      kills: existing.stats.kills + Math.max(0, Math.floor(input.kills)),
-      deaths: existing.stats.deaths + Math.max(0, Math.floor(input.deaths)),
-      matchesPlayed: existing.stats.matchesPlayed + 1,
-      wins: existing.stats.wins + (input.won ? 1 : 0),
-      totalPoints: existing.stats.totalPoints + Math.max(0, Math.floor(input.pointsEarned)),
-      revivesDone: existing.stats.revivesDone + Math.max(0, Math.floor(input.revivesDone)),
-      teamsFormedCount: existing.stats.teamsFormedCount + Math.max(0, Math.floor(input.teamsFormedCount)),
+    const key = normalizeEmail(input.email || input.userId);
+    if (!key) return null;
+    const existing = this.users.get(key);
+    const now = nowIso();
+    const prevStats = existing ? normalizeStats(existing.stats) : createDefaultPersistentUserStats();
+    const mergedTools = new Set<string>([
+      ...prevStats.uniqueToolsUsed,
+      ...input.uniqueToolsUsed.filter((v) => v.length > 0),
+    ]);
+    const nextStats: PersistentUserStats = {
+      kills: prevStats.kills + Math.max(0, Math.floor(input.kills)),
+      deaths: prevStats.deaths + Math.max(0, Math.floor(input.deaths)),
+      matchesPlayed: prevStats.matchesPlayed + 1,
+      wins: prevStats.wins + (input.won ? 1 : 0),
+      totalPoints: prevStats.totalPoints + Math.max(0, Math.floor(input.pointsEarned)),
+      revivesDone: prevStats.revivesDone + Math.max(0, Math.floor(input.revivesDone)),
+      teamsFormedCount: prevStats.teamsFormedCount + Math.max(0, Math.floor(input.teamsFormedCount)),
       uniqueToolsUsed: [...mergedTools].slice(0, 200),
     };
-    existing.updatedAt = nowIso();
-    return toProfileRecord(existing);
+    const nextName = input.displayName || input.username || existing?.displayName || extractMatricula(key);
+    const next = buildStoredDoc({
+      email: key,
+      displayName: nextName,
+      xp: (existing?.xp ?? 0) + Math.max(0, Math.floor(input.xpGained)),
+      appearance: input.appearance ?? existing?.appearance,
+      stats: nextStats,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    });
+    this.users.set(key, next);
+    return toProfileRecord(next);
   }
 
-  async getTopLeaderboard(limit = 10): Promise<UserProfileRecord[]> {
-    const lim = Math.max(1, Math.min(50, Math.floor(limit)));
-    return [...this.users.values()]
-      .sort((a, b) => b.totalXp - a.totalXp || b.stats.wins - a.stats.wins || b.stats.kills - a.stats.kills)
-      .slice(0, lim)
-      .map((u) => toProfileRecord(u));
+  async getLeaderboard(
+    limit = DEFAULT_LEADERBOARD_LIMIT,
+    currentUserIdOrEmail?: string | null,
+  ): Promise<LeaderboardResponse> {
+    const profiles = [...this.users.values()]
+      .filter((doc) => doc.email.length > 0)
+      .map((doc) => toProfileRecord(doc));
+    return buildLeaderboardResponse(profiles, limit, currentUserIdOrEmail);
   }
 }
 
@@ -209,98 +289,110 @@ export class FirestoreUserRepository implements UserRepository {
     return db.collection(this.collectionName);
   }
 
-  async getOrCreateUser(input: UserSessionInput): Promise<UserProfileRecord> {
-    const username = safeUsername(input.username);
-    const requestedId = input.userId?.trim();
-    const col = this.col();
+  async getOrCreateByEmail(input: EmailUserInput): Promise<UserProfileRecord> {
+    const email = normalizeEmail(input.email);
+    if (!email) throw new Error("Correo requerido.");
+    const matricula = extractMatricula(email);
+    const requestedName = input.displayName ? sanitizeDisplayName(input.displayName) : "";
+    const ref = this.col().doc(email);
+    const snap = await ref.get();
+    const now = nowIso();
 
-    if (requestedId) {
-      const ref = col.doc(requestedId);
-      const snap = await ref.get();
-      if (snap.exists) {
-        const data = snap.data() as Partial<StoredUserDoc> | undefined;
-        await ref.set({ username, updatedAt: nowIso() }, { merge: true });
-        return toProfileRecord({
-          userId: requestedId,
-          username,
-          totalXp: Number(data?.totalXp ?? 0),
-          appearance: data?.appearance,
-          stats: data?.stats,
-        });
-      }
-      const created: StoredUserDoc = {
-        userId: requestedId,
-        username,
-        totalXp: 0,
-        appearance: sanitizeAppearance(null),
-        stats: createDefaultPersistentUserStats(),
-        createdAt: nowIso(),
-        updatedAt: nowIso(),
-      };
-      await ref.set(created);
-      return toProfileRecord(created);
+    if (snap.exists) {
+      const data = snap.data() as Partial<StoredUserDoc> | undefined;
+      const mergedName = requestedName || data?.displayName || data?.username || matricula;
+      const normalized = buildStoredDoc({
+        email,
+        displayName: mergedName,
+        xp: Number(data?.xp ?? data?.totalXp ?? 0),
+        appearance: data?.appearance,
+        stats: normalizeStats(data?.stats, {
+          totalKills: typeof data?.totalKills === "number" ? data.totalKills : undefined,
+          totalDeaths: typeof data?.totalDeaths === "number" ? data.totalDeaths : undefined,
+          matchesPlayed: typeof data?.matchesPlayed === "number" ? data.matchesPlayed : undefined,
+          wins: typeof data?.wins === "number" ? data.wins : undefined,
+          totalPoints: typeof data?.totalPoints === "number" ? data.totalPoints : undefined,
+        }),
+        createdAt: typeof data?.createdAt === "string" ? data.createdAt : now,
+        updatedAt: now,
+      });
+      await ref.set(normalized, { merge: true });
+      return toProfileRecord(normalized);
     }
 
-    const userId = makeUserId();
-    const ref = col.doc(userId);
-    const created: StoredUserDoc = {
-      userId,
-      username,
-      totalXp: 0,
-      appearance: sanitizeAppearance(null),
+    const created = buildStoredDoc({
+      email,
+      displayName: requestedName || matricula,
+      xp: 0,
       stats: createDefaultPersistentUserStats(),
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
-    };
+      createdAt: now,
+      updatedAt: now,
+    });
     await ref.set(created);
     return toProfileRecord(created);
   }
 
-  async getUserById(userId: string): Promise<UserProfileRecord | null> {
-    const snap = await this.col().doc(userId).get();
+  async getUserByEmail(email: string): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(email);
+    if (!key) return null;
+    const snap = await this.col().doc(key).get();
     if (!snap.exists) return null;
     const data = snap.data() as Partial<StoredUserDoc> | undefined;
-    return toProfileRecord({
-      userId,
-      username: String(data?.username ?? "Jugador ITLA"),
-      totalXp: Number(data?.totalXp ?? 0),
-      appearance: data?.appearance,
-      stats: data?.stats,
-    });
+    return toProfileRecord({ ...(data ?? {}), userId: snap.id });
   }
 
-  async updateAppearance(userId: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null> {
-    const ref = this.col().doc(userId);
+  async getUserById(userId: string): Promise<UserProfileRecord | null> {
+    return this.getUserByEmail(userId);
+  }
+
+  async updateDisplayName(userIdOrEmail: string, displayName: string): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(userIdOrEmail);
+    const ref = this.col().doc(key);
+    const snap = await ref.get();
+    if (!snap.exists) return null;
+    const data = snap.data() as Partial<StoredUserDoc> | undefined;
+    const clean = sanitizeDisplayName(displayName);
+    if (!clean) return toProfileRecord({ ...(data ?? {}), userId: snap.id });
+    await ref.set({ displayName: clean, username: clean, updatedAt: nowIso() }, { merge: true });
+    return toProfileRecord({ ...(data ?? {}), userId: snap.id, displayName: clean, username: clean });
+  }
+
+  async updateAppearance(userIdOrEmail: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(userIdOrEmail);
+    const ref = this.col().doc(key);
     const snap = await ref.get();
     if (!snap.exists) return null;
     const clean = sanitizeAppearance(appearance);
     await ref.set({ appearance: clean, updatedAt: nowIso() }, { merge: true });
     const data = snap.data() as Partial<StoredUserDoc> | undefined;
-    return toProfileRecord({
-      userId,
-      username: String(data?.username ?? "Jugador ITLA"),
-      totalXp: Number(data?.totalXp ?? 0),
-      appearance: clean,
-      stats: data?.stats,
-    });
+    return toProfileRecord({ ...(data ?? {}), userId: snap.id, appearance: clean });
   }
 
   async applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null> {
-    const ref = this.col().doc(input.userId);
+    const key = normalizeEmail(input.email || input.userId);
+    if (!key) return null;
     const db = getFirestoreDb();
     if (!db) throw new Error("Firestore no configurado");
+    const ref = this.col().doc(key);
 
     const result = await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const base = snap.exists ? (snap.data() as Partial<StoredUserDoc>) : null;
-      const prevStats = normalizeStats(base?.stats);
+      const prevStats = normalizeStats(base?.stats, {
+        totalKills: typeof base?.totalKills === "number" ? base.totalKills : undefined,
+        totalDeaths: typeof base?.totalDeaths === "number" ? base.totalDeaths : undefined,
+        matchesPlayed: typeof base?.matchesPlayed === "number" ? base.matchesPlayed : undefined,
+        wins: typeof base?.wins === "number" ? base.wins : undefined,
+        totalPoints: typeof base?.totalPoints === "number" ? base.totalPoints : undefined,
+      });
       const prevTools = new Set<string>(prevStats.uniqueToolsUsed);
       for (const t of input.uniqueToolsUsed) if (t) prevTools.add(t);
-      const next: StoredUserDoc = {
-        userId: input.userId,
-        username: safeUsername(input.username || base?.username || "Jugador ITLA"),
-        totalXp: Math.max(0, Math.floor(Number(base?.totalXp ?? 0))) + Math.max(0, Math.floor(input.xpGained)),
-        appearance: sanitizeAppearance(input.appearance ?? (base?.appearance as Partial<CharacterAppearance> | null) ?? null),
+      const now = nowIso();
+      const next = buildStoredDoc({
+        email: key,
+        displayName: input.displayName || input.username || base?.displayName || base?.username || extractMatricula(key),
+        xp: Math.max(0, Math.floor(Number(base?.xp ?? base?.totalXp ?? 0))) + Math.max(0, Math.floor(input.xpGained)),
+        appearance: input.appearance ?? base?.appearance,
         stats: {
           kills: prevStats.kills + Math.max(0, Math.floor(input.kills)),
           deaths: prevStats.deaths + Math.max(0, Math.floor(input.deaths)),
@@ -311,9 +403,9 @@ export class FirestoreUserRepository implements UserRepository {
           teamsFormedCount: prevStats.teamsFormedCount + Math.max(0, Math.floor(input.teamsFormedCount)),
           uniqueToolsUsed: [...prevTools].slice(0, 200),
         },
-        createdAt: typeof base?.createdAt === "string" ? base.createdAt : nowIso(),
-        updatedAt: nowIso(),
-      };
+        createdAt: typeof base?.createdAt === "string" ? base.createdAt : now,
+        updatedAt: now,
+      });
       tx.set(ref, next, { merge: true });
       return next;
     });
@@ -321,19 +413,19 @@ export class FirestoreUserRepository implements UserRepository {
     return toProfileRecord(result);
   }
 
-  async getTopLeaderboard(limit = 10): Promise<UserProfileRecord[]> {
-    const lim = Math.max(1, Math.min(50, Math.floor(limit)));
-    const snap = await this.col().orderBy("totalXp", "desc").limit(lim).get();
-    return snap.docs.map((doc) => {
+  async getLeaderboard(
+    limit = DEFAULT_LEADERBOARD_LIMIT,
+    currentUserIdOrEmail?: string | null,
+  ): Promise<LeaderboardResponse> {
+    const snap = await this.col().get();
+    const profiles: UserProfileRecord[] = [];
+    for (const doc of snap.docs) {
       const data = doc.data() as Partial<StoredUserDoc>;
-      return toProfileRecord({
-        userId: doc.id,
-        username: String(data.username ?? "Jugador ITLA"),
-        totalXp: Number(data.totalXp ?? 0),
-        appearance: data.appearance,
-        stats: data.stats,
-      });
-    });
+      const email = normalizeEmail(typeof data.email === "string" ? data.email : "");
+      if (!email) continue;
+      profiles.push(toProfileRecord({ ...data, userId: doc.id, email }));
+    }
+    return buildLeaderboardResponse(profiles, limit, currentUserIdOrEmail);
   }
 }
 

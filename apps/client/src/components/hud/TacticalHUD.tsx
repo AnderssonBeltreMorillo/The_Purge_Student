@@ -1,7 +1,8 @@
 import { memo } from "react";
-import { CAMPUS_BUILDINGS, ITEMS, MAP_BOUNDS, ZONE_INFIRMARY_ED2 } from "@purge/shared";
+import { CAMPUS_BUILDINGS, DEFAULT_LEADERBOARD_LIMIT, ITEMS, MAP_BOUNDS, ZONE_INFIRMARY_ED2, buildRankedSlice } from "@purge/shared";
 import type { PlayerSnapshot, TeamSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
+import { CURRENT_ROW_CLASS } from "../LeaderboardTable";
 
 const { min, max } = MAP_BOUNDS;
 const infirmaryX = (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2;
@@ -98,25 +99,45 @@ export function Scoreboard({ players, teams, sessionId }: {
   teams: readonly TeamSnapshot[];
   sessionId: string | null;
 }) {
-  const bySide = [...players].sort((a, b) => a.teamId.localeCompare(b.teamId) || b.kills - a.kills);
+  const rows = players.map((p) => ({
+    player: p,
+    points: p.pointsEarned,
+    kills: p.kills,
+    deaths: p.deaths,
+    xp: p.xpGained || p.totalXp,
+  }));
+  const slice = buildRankedSlice(rows, DEFAULT_LEADERBOARD_LIMIT, (r) => r.player.sessionId === sessionId);
+
+  const renderRow = (rank: number, p: PlayerSnapshot, isCurrent: boolean, pinned = false) => {
+    const side = teams.find((t) => t.id === p.teamId);
+    return (
+      <tr key={`${pinned ? "pinned-" : ""}${p.sessionId}`} className={isCurrent ? CURRENT_ROW_CLASS : ""}>
+        <td className="font-mono text-amber-200">#{rank}</td>
+        <td title={p.displayName}>{p.displayName}{isCurrent ? " (tú)" : ""}</td>
+        <td className="font-mono text-slate-300">{p.npcModel ? "NPC" : (p.matricula || "—")}</td>
+        <td>{side?.name ?? "Solo"}</td>
+        <td>{p.kills}</td>
+        <td>{p.pointsEarned}</td>
+        <td className={p.isAlive ? "text-emerald-300" : "text-rose-300"}>{p.isAlive ? "Vivo" : "Muerto"}</td>
+      </tr>
+    );
+  };
+
   return (
     <table className="scoreboard">
       <thead>
-        <tr><th>Jugador</th><th>Bando</th><th>Bajas</th><th>Pts</th><th>Estado</th></tr>
+        <tr><th>#</th><th>Usuario</th><th>Matrícula</th><th>Bando</th><th>Kills</th><th>Puntos</th><th>Estado</th></tr>
       </thead>
       <tbody>
-        {bySide.map((p) => {
-          const side = teams.find((t) => t.id === p.teamId);
-          return (
-            <tr key={p.sessionId} className={sessionId === p.sessionId ? "text-sky-300" : ""}>
-              <td title={p.displayName}>{p.displayName}</td>
-              <td>{side?.name ?? "Solo"}</td>
-              <td>{p.kills}</td>
-              <td>{side?.points ?? p.pointsEarned}</td>
-              <td className={p.isAlive ? "text-emerald-300" : "text-rose-300"}>{p.isAlive ? "Vivo" : "Muerto"}</td>
+        {slice.top.map((r) => renderRow(r.rank, r.item.player, r.isCurrent))}
+        {slice.pinned && (
+          <>
+            <tr aria-label="Posiciones intermedias">
+              <td colSpan={7} className="py-1 text-center font-mono tracking-[0.4em] text-slate-400">···</td>
             </tr>
-          );
-        })}
+            {renderRow(slice.pinned.rank, slice.pinned.item.player, true, true)}
+          </>
+        )}
       </tbody>
     </table>
   );

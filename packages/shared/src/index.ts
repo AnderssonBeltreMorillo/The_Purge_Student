@@ -1,6 +1,7 @@
 /**
  * `@purge/shared` — única fuente de verdad de The Purge Student ITLA.
  */
+export * from "./constants/auth.js";
 export * from "./constants/balance.js";
 export * from "./constants/items.catalog.js";
 export * from "./constants/map.js";

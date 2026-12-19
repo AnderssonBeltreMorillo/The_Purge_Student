@@ -1,5 +1,18 @@
-import { DEFAULT_CHARACTER_APPEARANCE, INITIAL_GAME_PHASE, PROJECTILE_FLIGHT_MS, XP_PER_LEVEL_BASE,
-  type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload, type GamePhase, type UserProfileRecord } from "@purge/shared";
+import {
+  DEFAULT_LEADERBOARD_LIMIT,
+  INITIAL_GAME_PHASE,
+  PROJECTILE_FLIGHT_MS,
+  type AuthMeResponse,
+  type AuthRequestCodeResponse,
+  type AuthVerifyCodeResponse,
+  type CombatFeedbackPayload,
+  type GamePhase,
+  type KillFeedPayload,
+  type LeaderboardEntry,
+  type LeaderboardResponse,
+  type ProjectilePayload,
+  type UserProfileRecord,
+} from "@purge/shared";
 import { create } from "zustand";
 import {
   purgeRoomClient,
@@ -30,6 +43,19 @@ function spectatorTargets(players: readonly PlayerSnapshot[], id: string | null)
 const emptyEvents = {
   feedback: null, killFeed: [], projectiles: [], spectateId: null, nearbyPickup: null,
 };
+
+interface RequestCodeOutcome {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly resendCooldownSeconds?: number;
+  readonly retryAfterSeconds?: number;
+  readonly isExistingUser?: boolean;
+}
+
+interface VerifyCodeOutcome {
+  readonly ok: boolean;
+  readonly error?: string;
+}
 
 interface GameStore {
   readonly hostSessionId: string;
@@ -63,17 +89,23 @@ interface GameStore {
   readonly nearbyPickup: NearbyPickupPrompt | null;
   readonly touchMode: boolean;
   readonly pointerLocked: boolean;
-  // Fase 5A
-  readonly userId: string;
-  readonly username: string;
+  // Autenticación OTP (@itla.edu.do) y ranking
+  readonly authToken: string;
+  readonly authReady: boolean;
+  readonly authLoading: boolean;
   readonly profile: UserProfileRecord | null;
-  readonly leaderboard: readonly UserProfileRecord[];
+  readonly leaderboard: readonly LeaderboardEntry[];
+  readonly leaderboardTotal: number;
+  readonly currentUserRank: number | null;
+  readonly currentUserEntry: LeaderboardEntry | null;
+  readonly isCurrentUserPinned: boolean;
   readonly leaderboardLoading: boolean;
-  readonly profileLoading: boolean;
   readonly hasJoinedBus: boolean;
-  readonly setUsername: (name: string) => void;
-  readonly bootstrapProfile: () => Promise<void>;
-  readonly refreshLeaderboard: () => Promise<void>;
+  readonly restoreSession: () => Promise<void>;
+  readonly requestOtpCode: (email: string) => Promise<RequestCodeOutcome>;
+  readonly verifyOtpCode: (email: string, code: string, displayName?: string) => Promise<VerifyCodeOutcome>;
+  readonly logout: () => Promise<void>;
+  readonly refreshLeaderboard: (limit?: number) => Promise<void>;
   readonly connect: () => Promise<void>;
   readonly disconnect: () => Promise<void>;
   readonly setAudioEnabled: (enabled: boolean) => void;
@@ -87,8 +119,8 @@ interface GameStore {
 let notificationTimer: ReturnType<typeof setTimeout> | null = null;
 let errorTimer: ReturnType<typeof setTimeout> | null = null;
 
-const USER_ID_KEY = "purge_user_id";
-const USERNAME_KEY = "purge_username";
+const AUTH_TOKEN_KEY = "purge_auth_token";
+const LEGACY_KEYS = ["purge_user_id", "purge_username"];
 
 function httpBaseFromWs(wsUrl: string): string {
   if (wsUrl.startsWith("wss://")) return `https://${wsUrl.slice("wss://".length)}`;
@@ -96,27 +128,36 @@ function httpBaseFromWs(wsUrl: string): string {
   return wsUrl;
 }
 
-function loadStoredIdentity(): { userId: string; username: string } {
+function loadStoredToken(): string {
   try {
-    return {
-      userId: localStorage.getItem(USER_ID_KEY) ?? "",
-      username: localStorage.getItem(USERNAME_KEY) ?? "",
-    };
+    for (const key of LEGACY_KEYS) localStorage.removeItem(key);
+    return localStorage.getItem(AUTH_TOKEN_KEY)?.trim() ?? "";
   } catch {
-    return { userId: "", username: "" };
+    return "";
   }
 }
 
-function saveIdentity(userId: string, username: string): void {
+function saveStoredToken(token: string): void {
   try {
-    localStorage.setItem(USER_ID_KEY, userId);
-    localStorage.setItem(USERNAME_KEY, username);
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
   } catch {
-    // ignore
+    // ignore storage quota errors
   }
 }
 
-const stored = loadStoredIdentity();
+async function parseErrorMessage(res: Response, fallback: string): Promise<{ message: string; retryAfterSeconds?: number }> {
+  try {
+    const body = (await res.json()) as { error?: unknown; retryAfterSeconds?: unknown };
+    const message = typeof body.error === "string" && body.error.trim() ? body.error : fallback;
+    const retryAfterSeconds = typeof body.retryAfterSeconds === "number" ? body.retryAfterSeconds : undefined;
+    return { message, retryAfterSeconds };
+  } catch {
+    return { message: fallback };
+  }
+}
+
+const initialToken = loadStoredToken();
 
 export const useGameStore = create<GameStore>((set, get) => ({
   ...emptyEvents,
@@ -150,58 +191,177 @@ export const useGameStore = create<GameStore>((set, get) => ({
   audioVolume: 0.6,
   touchMode: navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches,
   pointerLocked: false,
-  userId: stored.userId,
-  username: stored.username,
+  authToken: initialToken,
+  authReady: initialToken.length === 0,
+  authLoading: false,
   profile: null,
   leaderboard: [],
+  leaderboardTotal: 0,
+  currentUserRank: null,
+  currentUserEntry: null,
+  isCurrentUserPinned: false,
   leaderboardLoading: false,
-  profileLoading: false,
   hasJoinedBus: false,
 
-  setUsername: (name) => set({ username: name.slice(0, 24) }),
-
-  bootstrapProfile: async () => {
-    const { username, userId } = get();
-    const name = username.trim() || "Jugador ITLA";
-    set({ profileLoading: true });
+  restoreSession: async () => {
+    const token = get().authToken || loadStoredToken();
+    if (!token) {
+      set({ authToken: "", profile: null, authReady: true, authLoading: false });
+      return;
+    }
+    set({ authLoading: true });
     try {
       const base = httpBaseFromWs(get().serverUrl);
-      const res = await fetch(`${base}/api/users/session`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: userId || undefined, username: name }),
+      const res = await fetch(`${base}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` },
       });
+      if (res.status === 401 || res.status === 403) {
+        saveStoredToken("");
+        set({ authToken: "", profile: null, authReady: true, authLoading: false });
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { profile: UserProfileRecord };
-      const profile = data.profile;
-      saveIdentity(profile.userId, profile.username);
-      set({ profile, userId: profile.userId, username: profile.username, profileLoading: false });
+      const data = (await res.json()) as AuthMeResponse;
+      set({ authToken: token, profile: data.profile, authReady: true, authLoading: false, error: null });
     } catch (error) {
-      // Fallback local-only profile so UI still works offline/without DB.
-      const fallback: UserProfileRecord = {
-        userId: userId || "",
-        username: name,
-        level: 1,
-        totalXp: 0,
-        xpIntoCurrentLevel: 0,
-        xpForNextLevel: XP_PER_LEVEL_BASE,
-        appearance: { ...DEFAULT_CHARACTER_APPEARANCE },
-        stats: { kills: 0, deaths: 0, matchesPlayed: 0, wins: 0, totalPoints: 0, revivesDone: 0, teamsFormedCount: 0, uniqueToolsUsed: [] },
-      };
-      set({ profile: fallback, profileLoading: false, error: error instanceof Error ? `Perfil local: ${error.message}` : null });
-      if (errorTimer) clearTimeout(errorTimer);
-      errorTimer = setTimeout(() => set({ error: null }), 3000);
+      set({
+        profile: null,
+        authReady: true,
+        authLoading: false,
+        error: error instanceof Error ? `No se pudo verificar la sesión: ${error.message}` : "No se pudo verificar la sesión.",
+      });
     }
   },
 
-  refreshLeaderboard: async () => {
+  requestOtpCode: async (email) => {
+    set({ authLoading: true, error: null });
+    try {
+      const base = httpBaseFromWs(get().serverUrl);
+      const res = await fetch(`${base}/api/auth/request-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      if (!res.ok) {
+        const parsed = await parseErrorMessage(res, "No se pudo enviar el código.");
+        set({ authLoading: false, error: parsed.message });
+        return { ok: false, error: parsed.message, retryAfterSeconds: parsed.retryAfterSeconds };
+      }
+      const data = (await res.json()) as AuthRequestCodeResponse;
+      set({ authLoading: false, error: null });
+      return {
+        ok: true,
+        resendCooldownSeconds: data.resendCooldownSeconds,
+        isExistingUser: data.isExistingUser,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? `Error de conexión: ${error.message}` : "Error de conexión.";
+      set({ authLoading: false, error: message });
+      return { ok: false, error: message };
+    }
+  },
+
+  verifyOtpCode: async (email, code, displayName) => {
+    set({ authLoading: true, error: null });
+    try {
+      const base = httpBaseFromWs(get().serverUrl);
+      const res = await fetch(`${base}/api/auth/verify-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code, displayName: displayName?.trim() || undefined }),
+      });
+      if (!res.ok) {
+        const parsed = await parseErrorMessage(res, "No se pudo verificar el código.");
+        set({ authLoading: false, error: parsed.message });
+        return { ok: false, error: parsed.message };
+      }
+      const data = (await res.json()) as AuthVerifyCodeResponse;
+      saveStoredToken(data.token);
+      set({
+        authToken: data.token,
+        profile: data.profile,
+        authReady: true,
+        authLoading: false,
+        error: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? `Error de conexión: ${error.message}` : "Error de conexión.";
+      set({ authLoading: false, error: message });
+      return { ok: false, error: message };
+    }
+  },
+
+  logout: async () => {
+    const token = get().authToken;
+    saveStoredToken("");
+    if (token) {
+      const base = httpBaseFromWs(get().serverUrl);
+      await fetch(`${base}/api/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    await purgeRoomClient.disconnect();
+    set({
+      ...emptyEvents,
+      modalOpen: false,
+      pingMs: null,
+      clockOffsetMs: 0,
+      hostSessionId: "",
+      status: "DISCONNECTED",
+      playersCount: 0,
+      phase: INITIAL_GAME_PHASE,
+      phaseEndsAt: 0,
+      players: [],
+      worldItems: [],
+      corpses: [],
+      teams: [],
+      mergeProposals: [],
+      purgeCycleCount: 0,
+      winnerType: "",
+      winnerId: "",
+      winnerName: "",
+      sessionId: null,
+      hasJoinedBus: false,
+      authToken: "",
+      profile: null,
+      authReady: true,
+      authLoading: false,
+      leaderboard: [],
+      leaderboardTotal: 0,
+      currentUserRank: null,
+      currentUserEntry: null,
+      isCurrentUserPinned: false,
+      error: null,
+      notification: null,
+    });
+  },
+
+  refreshLeaderboard: async (limit = DEFAULT_LEADERBOARD_LIMIT) => {
+    const token = get().authToken;
+    if (!token) return;
     set({ leaderboardLoading: true });
     try {
       const base = httpBaseFromWs(get().serverUrl);
-      const res = await fetch(`${base}/api/leaderboard?limit=10`);
+      const res = await fetch(`${base}/api/leaderboard?limit=${Math.max(1, Math.floor(limit))}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        saveStoredToken("");
+        set({ authToken: "", profile: null, leaderboardLoading: false });
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { entries: UserProfileRecord[] };
-      set({ leaderboard: data.entries ?? [], leaderboardLoading: false });
+      const data = (await res.json()) as LeaderboardResponse;
+      set({
+        leaderboard: data.entries ?? [],
+        leaderboardTotal: data.totalPlayers ?? 0,
+        currentUserRank: data.currentUserRank ?? null,
+        currentUserEntry: data.currentUserEntry ?? null,
+        isCurrentUserPinned: data.isCurrentUserPinned === true,
+        leaderboardLoading: false,
+      });
     } catch {
       set({ leaderboardLoading: false });
     }
@@ -211,8 +371,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const currentStatus = get().status;
     if (currentStatus === "CONNECTING" || currentStatus === "CONNECTED") return;
 
-    const { username, userId, profile } = get();
-    const name = username.trim() || "Jugador ITLA";
+    const { authToken, profile } = get();
+    if (!authToken || !profile) {
+      set({ error: "Debes iniciar sesión con tu correo institucional @itla.edu.do." });
+      return;
+    }
 
     set({ status: "CONNECTING", error: null, notification: null });
 
@@ -238,9 +401,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
           : { ...snapshot, spectateId };
       }),
       onError: (message) => {
+        const isAuthError = /sesión inválida|expirada|autenticación requerida|iniciar sesión|401/i.test(message);
+        if (isAuthError) {
+          saveStoredToken("");
+          set({ authToken: "", profile: null, hasJoinedBus: false, error: message, notification: null });
+          return;
+        }
         set({ error: message, notification: null });
         if (errorTimer) clearTimeout(errorTimer);
-        errorTimer = setTimeout(() => set({ error: null }), 3500);
+        errorTimer = setTimeout(() => set({ error: null }), 4000);
       },
       onNotification: (message) => {
         set({ notification: message, error: null });
@@ -248,17 +417,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
         notificationTimer = setTimeout(() => set({ notification: null }), 3500);
       },
     }, {
-      userId: userId || undefined,
-      username: name,
-      modelId: profile?.appearance.modelId,
-      outfitId: profile?.appearance.outfitId,
-      clothingColor: profile?.appearance.clothingColor,
+      token: authToken,
+      displayName: profile.displayName,
+      modelId: profile.appearance.modelId,
+      outfitId: profile.appearance.outfitId,
+      clothingColor: profile.appearance.clothingColor,
     });
 
-    // If connected, mark joined and refresh profile for latest stats/level
     if (useGameStore.getState().status === "CONNECTED") {
       set({ hasJoinedBus: true });
-      void get().bootstrapProfile();
     }
   },
 
@@ -282,6 +449,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       sessionId: null,
       hasJoinedBus: false,
     });
+    if (get().authToken) {
+      void get().restoreSession().then(() => get().refreshLeaderboard());
+    }
   },
 
   setAudioEnabled: (enabled) => set({ audioEnabled: enabled }),

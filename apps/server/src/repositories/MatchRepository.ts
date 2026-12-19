@@ -3,6 +3,8 @@ import { getFirestoreDb } from "../config/firebase.js";
 
 export interface MatchPlayerStatsInput {
   readonly userId: string;
+  readonly email?: string;
+  readonly matricula?: string;
   readonly sessionId: string;
   readonly username: string;
   readonly teamId: string;
@@ -63,6 +65,8 @@ export class FirestoreMatchRepository implements MatchRepository {
       const pRef = ref.collection("player_stats").doc(p.userId || p.sessionId);
       batch.set(pRef, {
         userId: p.userId,
+        email: p.email ?? "",
+        matricula: p.matricula ?? "",
         sessionId: p.sessionId,
         username: p.username,
         teamId: p.teamId,

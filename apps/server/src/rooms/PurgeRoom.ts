@@ -1,4 +1,4 @@
-import { Room, type Client } from "@colyseus/core";
+import { Room, ServerError, type AuthContext, type Client } from "@colyseus/core";
 import {
   getItemDefinition, isItemId, CLIENT_MESSAGES, SERVER_MESSAGES, BUS_SEAT_COUNT, BUS_SEATS_BY_ID, BASE_HEALTH,
   BUS_TRANSIT_DURATION_MS, INPUT_TIMEOUT_MS, ATTACK_ANIMATION_MS, REVIVE_POINTS_COST,
@@ -9,6 +9,7 @@ import {
   ROOM_NAME,
   computeLevelProgression,
   sanitizeAppearance,
+  sanitizeDisplayName,
   NPC_CATALOG,
   NPC_MODELS,
   isNpcRecruited,
@@ -20,6 +21,7 @@ import {
   type PlayerInputPayload,
   type SelectSeatPayload,
   type ToggleReadyPayload,
+  type UserProfileRecord,
 } from "@purge/shared";
 import { MOVEMENT_TICK_MS, MOVEMENT_TICK_S, WALK_SPEED_MPS, getAudioZoneForPosition, isInsideInfirmary } from "@purge/shared";
 import { ArraySchema } from "@colyseus/schema";
@@ -62,6 +64,7 @@ import { countAliveSides, getAliveWinner, getNextPhase, getPhaseDurationMs } fro
 import { calculateMatchXp } from "../services/XpService.js";
 import { PRE_PURGE_MS } from "@purge/shared";
 import { NpcAiService } from "../services/NpcAiService.js";
+import { authService, type AuthenticatedSession } from "../services/AuthService.js";
 import { matchRepository, userRepository } from "../repositories/index.js";
 
 /**
@@ -203,27 +206,83 @@ export class PurgeRoom extends Room<GameState> {
     this.listen(CLIENT_MESSAGES.RESET_MATCH_REQUEST, () => this.resetMatchToLobby());
   }
 
-  override async onJoin(client: Client, options?: Record<string, unknown>): Promise<void> {
-    if (this.state.phase !== "LOBBY_BUS") throw new Error("El bus ya partió.");
-    const requestedName = typeof options?.username === "string" ? options.username : "";
-    const requestedUserId = typeof options?.userId === "string" ? options.userId : undefined;
-    const player = new PlayerState(client.sessionId, this.buildDisplayName(client, requestedName));
-    if (options && (options.modelId !== undefined || options.outfitId !== undefined || options.clothingColor !== undefined)) {
-      const initial = sanitizeAppearance(options as Partial<CharacterAppearance>);
-      player.modelId = initial.modelId;
-      player.outfitId = initial.outfitId;
-      player.clothingColor = initial.clothingColor;
+  override async onAuth(
+    _client: Client,
+    options?: Record<string, unknown>,
+    context?: AuthContext,
+  ): Promise<AuthenticatedSession> {
+    const rawToken =
+      typeof options?.token === "string" && options.token.trim().length > 0
+        ? options.token.trim()
+        : typeof context?.token === "string"
+          ? context.token.trim()
+          : "";
+    if (!rawToken) {
+      throw new ServerError(401, "Debes iniciar sesión con tu correo institucional @itla.edu.do.");
     }
+    const session = await authService.authenticateToken(rawToken);
+    if (!session) {
+      throw new ServerError(401, "Sesión inválida o expirada. Inicia sesión nuevamente.");
+    }
+    return session;
+  }
+
+  override async onJoin(client: Client, options?: Record<string, unknown>, auth?: unknown): Promise<void> {
+    if (this.state.phase !== "LOBBY_BUS") throw new ServerError(409, "El bus ya partió.");
+
+    let profile = (auth as AuthenticatedSession | undefined)?.profile as UserProfileRecord | undefined;
+    if (!profile) {
+      const rawToken = typeof options?.token === "string" ? options.token.trim() : "";
+      const verified = rawToken ? await authService.authenticateToken(rawToken) : null;
+      profile = verified?.profile;
+    }
+    if (!profile || !profile.email) {
+      throw new ServerError(401, "Autenticación requerida. No se permite acceso como invitado.");
+    }
+
+    const duplicate = [...this.state.players.values()].some(
+      (p) => !p.npcModel && p.email === profile.email && p.sessionId !== client.sessionId,
+    );
+    if (duplicate) {
+      throw new ServerError(409, "Esta cuenta institucional ya está conectada en la sala.");
+    }
+
+    const requestedDisplayName = typeof options?.displayName === "string" ? sanitizeDisplayName(options.displayName) : "";
+    let activeProfile = profile;
+    if (requestedDisplayName.length >= 2 && requestedDisplayName !== profile.displayName) {
+      const updated = await userRepository.updateDisplayName(profile.email, requestedDisplayName);
+      if (updated) activeProfile = updated;
+    }
+
+    const player = new PlayerState(client.sessionId, activeProfile.displayName);
+    player.userId = activeProfile.userId;
+    player.email = activeProfile.email;
+    player.matricula = activeProfile.matricula;
+    player.displayName = activeProfile.displayName;
+    player.level = activeProfile.level;
+    player.totalXp = activeProfile.totalXp;
+    player.xpIntoCurrentLevel = activeProfile.xpIntoCurrentLevel;
+    player.xpForNextLevel = activeProfile.xpForNextLevel;
+
+    const mergedAppearance = sanitizeAppearance({
+      ...activeProfile.appearance,
+      ...(options?.modelId !== undefined ? { modelId: options.modelId as CharacterAppearance["modelId"] } : {}),
+      ...(options?.outfitId !== undefined ? { outfitId: options.outfitId as CharacterAppearance["outfitId"] } : {}),
+      ...(options?.clothingColor !== undefined ? { clothingColor: options.clothingColor as CharacterAppearance["clothingColor"] } : {}),
+    });
+    player.modelId = mergedAppearance.modelId;
+    player.outfitId = mergedAppearance.outfitId;
+    player.clothingColor = mergedAppearance.clothingColor;
+    player.bodyType = mergedAppearance.bodyType;
+    player.hairstyleId = mergedAppearance.hairstyleId;
+    player.skinColor = mergedAppearance.skinColor;
+    player.beardId = mergedAppearance.beardId;
+
     this.state.players.set(client.sessionId, player);
     this.latestInputs.set(client.sessionId, sanitizeInput(null));
     this.syncPlayersCount();
 
     this.reassignSeats();
-
-    void this.hydratePlayerProfile(client.sessionId, requestedUserId, requestedName).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(`[${ROOM_NAME}] No se pudo cargar perfil de ${client.sessionId}: ${message}`);
-    });
   }
 
   override onLeave(client: Client): void {
@@ -1289,37 +1348,6 @@ export class PurgeRoom extends Room<GameState> {
     }
   }
 
-  private buildDisplayName(client: Client, preferredName?: string): string {
-    const clean = (preferredName ?? "").trim().replace(/\s+/g, " ").slice(0, 24);
-    if (clean) return clean;
-    const shortId = client.sessionId.slice(0, 4).toUpperCase();
-    return `Jugador ${shortId}`;
-  }
-
-  private async hydratePlayerProfile(sessionId: string, requestedUserId: string | undefined, requestedName: string): Promise<void> {
-    const player = this.state.players.get(sessionId);
-    if (!player) return;
-    const profile = await userRepository.getOrCreateUser({
-      userId: requestedUserId,
-      username: requestedName || player.displayName,
-    });
-    const current = this.state.players.get(sessionId);
-    if (!current) return;
-    current.userId = profile.userId;
-    current.displayName = profile.username;
-    current.modelId = profile.appearance.modelId;
-    current.outfitId = profile.appearance.outfitId;
-    current.clothingColor = profile.appearance.clothingColor;
-    current.bodyType = profile.appearance.bodyType;
-    current.hairstyleId = profile.appearance.hairstyleId;
-    current.skinColor = profile.appearance.skinColor;
-    current.beardId = profile.appearance.beardId;
-    current.level = profile.level;
-    current.totalXp = profile.totalXp;
-    current.xpIntoCurrentLevel = profile.xpIntoCurrentLevel;
-    current.xpForNextLevel = profile.xpForNextLevel;
-  }
-
   private async persistMatchEnd(): Promise<void> {
     const endedAt = Date.now();
     const matchId = this.matchId || `match_${endedAt.toString(36)}`;
@@ -1332,6 +1360,8 @@ export class PurgeRoom extends Room<GameState> {
       const won = (winnerType === "TEAM" && p.teamId !== "" && p.teamId === winnerId) || (winnerType === "SOLO" && p.sessionId === winnerId);
       return {
         userId: p.userId,
+        email: p.email,
+        matricula: p.matricula,
         sessionId: p.sessionId,
         username: p.displayName,
         teamId: p.teamId,
@@ -1362,6 +1392,8 @@ export class PurgeRoom extends Room<GameState> {
       const src = players.find((pp) => pp.sessionId === p.sessionId);
       await userRepository.applyMatchResult({
         userId: p.userId,
+        email: p.email,
+        displayName: p.username,
         username: p.username,
         xpGained: p.xpGained,
         kills: p.kills,

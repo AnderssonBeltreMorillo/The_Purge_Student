@@ -9,6 +9,7 @@ export function Settings() {
   const setVolume = useGameStore((s) => s.setAudioVolume);
   const setTouchMode = useGameStore((s) => s.setTouchMode);
   const disconnect = useGameStore((s) => s.disconnect);
+  const logout = useGameStore((s) => s.logout);
 
   return (
     <div className="space-y-4 text-sm text-slate-200">
@@ -36,7 +37,10 @@ export function Settings() {
         </>}
         <p>Radar: flecha amarilla para tu posición, puntos verdes para aliados y cruz para la Enfermería.</p>
       </div>
-      <button className="hud-btn danger w-full" onClick={() => void disconnect()}>Salir de la sala</button>
+      <div className="flex gap-2">
+        <button className="hud-btn flex-1" onClick={() => void disconnect()}>Salir de la sala</button>
+        <button className="hud-btn danger flex-1" onClick={() => void logout()}>Cerrar sesión</button>
+      </div>
     </div>
   );
 }

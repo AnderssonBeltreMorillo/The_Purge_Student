@@ -2,12 +2,13 @@ import "dotenv/config";
 import { createServer } from "node:http";
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { ROOM_NAME } from "@purge/shared";
+import { DEFAULT_LEADERBOARD_LIMIT, ROOM_NAME } from "@purge/shared";
 import cors from "cors";
 import express from "express";
 import { initFirebase } from "./config/firebase.js";
 import { PurgeRoom } from "./rooms/PurgeRoom.js";
 import { userRepository } from "./repositories/index.js";
+import { authService, extractBearerToken } from "./services/AuthService.js";
 
 const DEFAULT_PORT = 2567;
 const rawPort = process.env.PORT ?? String(DEFAULT_PORT);
@@ -15,6 +16,10 @@ const port = Number.parseInt(rawPort, 10);
 
 if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
   throw new Error(`PORT inválido: "${rawPort}". Debe ser un entero entre 1 y 65535.`);
+}
+
+if (process.env.NODE_ENV === "production" && !process.env.AUTH_SECRET?.trim()) {
+  throw new Error("AUTH_SECRET es obligatorio cuando NODE_ENV=production.");
 }
 
 /** Orígenes permitidos para CORS: `CORS_ORIGIN` (preferido) o `CLIENT_ORIGIN` (compat), lista separada por comas. */
@@ -28,6 +33,7 @@ app.use(
   cors({
     origin: corsOrigins.length > 0 ? corsOrigins : true,
     credentials: true,
+    allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
 app.use(express.json());
@@ -45,25 +51,70 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.post("/api/users/session", async (req, res) => {
+app.post("/api/auth/request-code", async (req, res) => {
   try {
-    const body = (req.body ?? {}) as { userId?: unknown; username?: unknown };
-    const username = typeof body.username === "string" ? body.username : "";
-    const userId = typeof body.userId === "string" ? body.userId : undefined;
-    if (!username.trim() && !userId) {
-      res.status(400).json({ error: "username requerido" });
+    const body = (req.body ?? {}) as { email?: unknown };
+    const email = typeof body.email === "string" ? body.email : "";
+    const result = await authService.requestCode(email);
+    if (!result.ok) {
+      if (result.retryAfterSeconds) res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      res.status(result.status).json({ error: result.error, retryAfterSeconds: result.retryAfterSeconds });
       return;
     }
-    const profile = await userRepository.getOrCreateUser({ userId, username: username || "Jugador ITLA" });
-    res.json({ profile });
+    res.status(result.status).json(result.data);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     res.status(500).json({ error: message });
   }
 });
 
+app.post("/api/auth/verify-code", async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as { email?: unknown; code?: unknown; displayName?: unknown };
+    const email = typeof body.email === "string" ? body.email : "";
+    const code = typeof body.code === "string" ? body.code : "";
+    const displayName = typeof body.displayName === "string" ? body.displayName : undefined;
+    const result = await authService.verifyCode(email, code, displayName);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(result.status).json(result.data);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get("/api/auth/me", async (req, res) => {
+  try {
+    const token = extractBearerToken(req.headers.authorization);
+    const session = await authService.authenticateToken(token);
+    if (!session) {
+      res.status(401).json({ error: "No autenticado." });
+      return;
+    }
+    res.json({ profile: session.profile });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  const token = extractBearerToken(req.headers.authorization);
+  authService.logout(token);
+  res.json({ ok: true });
+});
+
 app.get("/api/users/:userId", async (req, res) => {
   try {
+    const token = extractBearerToken(req.headers.authorization);
+    const session = await authService.authenticateToken(token);
+    if (!session) {
+      res.status(401).json({ error: "No autenticado." });
+      return;
+    }
     const profile = await userRepository.getUserById(req.params.userId);
     if (!profile) {
       res.status(404).json({ error: "Usuario no encontrado" });
@@ -78,9 +129,16 @@ app.get("/api/users/:userId", async (req, res) => {
 
 app.get("/api/leaderboard", async (req, res) => {
   try {
-    const limitRaw = typeof req.query.limit === "string" ? Number(req.query.limit) : 10;
-    const entries = await userRepository.getTopLeaderboard(Number.isFinite(limitRaw) ? limitRaw : 10);
-    res.json({ entries });
+    const token = extractBearerToken(req.headers.authorization);
+    const session = await authService.authenticateToken(token);
+    if (!session) {
+      res.status(401).json({ error: "Debes iniciar sesión para consultar el ranking." });
+      return;
+    }
+    const limitRaw = typeof req.query.limit === "string" ? Number(req.query.limit) : DEFAULT_LEADERBOARD_LIMIT;
+    const limit = Number.isFinite(limitRaw) ? limitRaw : DEFAULT_LEADERBOARD_LIMIT;
+    const leaderboard = await userRepository.getLeaderboard(limit, session.profile.email);
+    res.json(leaderboard);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     res.status(500).json({ error: message });

@@ -16,6 +16,25 @@ services:
       - key: PORT
         value: 10000
       # Secretos: se configuran manualmente en el dashboard de Render.
+      - key: AUTH_SECRET
+        sync: false
+      - key: ALLOWED_EXTRA_EMAILS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      # Respaldo SMTP opcional (si no se usa Brevo HTTP).
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_SECURE
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
       - key: FIREBASE_PROJECT_ID
         sync: false
       - key: FIREBASE_CLIENT_EMAIL

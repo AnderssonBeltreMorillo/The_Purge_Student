@@ -39,6 +39,8 @@ export interface PlayerSnapshot {
   readonly npcModel: NpcModel | "";
   readonly sessionId: string;
   readonly userId: string;
+  readonly email: string;
+  readonly matricula: string;
   readonly displayName: string;
   readonly teamId: string;
   readonly seatId: string;
@@ -160,8 +162,8 @@ export interface PurgeRoomHandlers {
 }
 
 export interface JoinOptions {
-  readonly userId?: string;
-  readonly username?: string;
+  readonly token: string;
+  readonly displayName?: string;
   readonly modelId?: PlayableModelId;
   readonly outfitId?: string;
   readonly clothingColor?: string;
@@ -171,6 +173,8 @@ interface PlayerStateLike {
   npcModel?: string;
   sessionId?: string;
   userId?: string;
+  email?: string;
+  matricula?: string;
   displayName?: string;
   teamId?: string;
   seatId?: string;
@@ -277,6 +281,8 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     npcModel: isNpcModel(p.npcModel) ? p.npcModel : "",
     sessionId: typeof p.sessionId === "string" && p.sessionId ? p.sessionId : key,
     userId: typeof p.userId === "string" ? p.userId : "",
+    email: typeof p.email === "string" ? p.email : "",
+    matricula: typeof p.matricula === "string" ? p.matricula : "",
     displayName: typeof p.displayName === "string" ? p.displayName : "Jugador",
     teamId: typeof p.teamId === "string" ? p.teamId : "",
     seatId: typeof p.seatId === "string" ? p.seatId : "",
@@ -429,8 +435,13 @@ export class ColyseusRoomClient {
     return this.room;
   }
 
-  async connect(handlers: PurgeRoomHandlers, options: JoinOptions = {}): Promise<void> {
+  async connect(handlers: PurgeRoomHandlers, options: JoinOptions): Promise<void> {
     if (this.room) return;
+    if (!options.token || !options.token.trim()) {
+      handlers.onStatus("DISCONNECTED");
+      handlers.onError("Debes iniciar sesión con tu correo institucional @itla.edu.do.");
+      return;
+    }
     handlers.onStatus("CONNECTING");
     try {
       const client = new Client(this.url);

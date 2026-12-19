@@ -1,12 +1,18 @@
 // Desde la raíz del repositorio: node scripts/blender/verify_mixamo.mjs
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { AnimationMixer, PropertyBinding, Texture } from "../../apps/client/node_modules/three/build/three.module.js";
+import { existsSync } from "node:fs";
+import { AnimationMixer, Box3, PropertyBinding, Texture } from "../../apps/client/node_modules/three/build/three.module.js";
 import { GLTFLoader } from "../../apps/client/node_modules/three/examples/jsm/loaders/GLTFLoader.js";
 
 const models = new URL("../../apps/client/public/models/", import.meta.url);
 const previews = new URL("../../assets-src/previews/", import.meta.url);
-const characters = ["alex", "james", "jody", "leonard", "louise", "megan", "roth", "rector_jimmy"];
+const heights = {
+  francisco_genao: 1.75, werner_olmos: 1.75, virginia_mercedes_rymer: 1.68,
+  rector_jimmy: 1.67, rosy_navarro: 1.67, chofer: 1.75,
+};
+const characters = ["alex", "james", "jody", "leonard", "louise", "megan", "roth", ...Object.keys(heights)];
+const cacheOnly = process.argv.includes("--animations-only");
 const names = [
   "Idle", "Walking", "Running", "Sitting_Idle", "Jump", "Melee_Attack", "Melee_Attack_2",
   "Jump_Attack", "Hit_Reaction", "Throw", "Pick_Up", "Dying",
@@ -62,10 +68,11 @@ async function load(file) {
     assert.ok(size.every((n) => n > 0 && n <= 1024), file + ": " + size.join("×"));
     return size;
   });
-  process.stdout.write(`${file}: ${data.length} bytes (${(data.length / 1_000_000).toFixed(6)} MB), ${sizes.length} texturas\n`);
   if (file.startsWith("characters/")) {
     assert.ok(sizes.length, file + ": sin texturas");
-    assert.ok(data.length <= 3_000_000, file + ": excede el objetivo de 3 MB");
+    assert.ok(data.length < 3_000_000, file + ": debe pesar menos de 3 MB");
+    assert.ok(json.materials.some((m) => m.pbrMetallicRoughness?.baseColorTexture),
+      file + ": la textura de color no está vinculada a un material");
   }
 
   // Node no contiene el decodificador de imágenes de un navegador. Solo se
@@ -78,41 +85,70 @@ async function load(file) {
       return new Texture({ width, height });
     },
   }));
-  return loader.parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), "");
+  const gltf = await loader.parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), "");
+  return { ...gltf, bytes: data.length, textures: sizes.length };
 }
 
-const { animations, scene: animationRig } = await load("animations.glb");
+const { animations, scene: animationRig, bytes: clipBytes } = await load("animations.glb");
 assert.deepEqual(animations.map((a) => a.name).sort(), [...names].sort(), "Clips compartidos");
+// El paquete sin skin contiene nodos Object3D, no Bone. Verificar el árbol
+// desde Hips antes de decidir si se puede reutilizar la caché.
+const rig = animationRig.getObjectByName("Rig");
+const hips = rig?.getObjectByName("Hips");
+assert.ok(hips && hips.parent === rig, "Raíz de animaciones no válida");
+const joints = new Map();
+hips.traverse((node) => {
+  assert.ok(node.name && !joints.has(node.name) && !/^mixamorig/i.test(node.name), "Joint: " + node.name);
+  assert.ok(node.matrix.elements.every(Number.isFinite), node.name + ": transformación no válida");
+  joints.set(node.name, node);
+});
+assert.equal(joints.size, 65, "El paquete no contiene el rig de 65 huesos");
 for (const clip of animations) {
-  assert.ok(clip.duration > 0 && clip.tracks.length && clip.validate(), clip.name);
+  assert.ok(Number.isFinite(clip.duration) && clip.duration > 0 && clip.tracks.length && clip.validate(), clip.name);
+  const tracks = new Set();
+  for (const track of clip.tracks) {
+    const { nodeName, propertyName } = PropertyBinding.parseTrackName(track.name);
+    const joint = joints.get(nodeName);
+    assert.ok(joint && propertyName in joint && !tracks.has(track.name), clip.name + ": " + track.name);
+    assert.ok(track.times.every(Number.isFinite) && track.values.every(Number.isFinite), clip.name + ": datos no finitos");
+    tracks.add(track.name);
+  }
+  assert.ok(tracks.has("Hips.position") && tracks.has("Hips.quaternion"), clip.name + ": falta movimiento raíz");
 }
 
-let reference;
-for (const name of characters) {
-  const { scene, animations: embedded } = await load("characters/" + name + ".glb");
+async function verifyCharacter(name) {
+  const { scene, animations: embedded, bytes, textures } = await load("characters/" + name + ".glb");
   assert.equal(embedded.length, 0, name + ": clips duplicados");
-  assert.ok(scene.getObjectByName("Rig").matrix.equals(animationRig.getObjectByName("Rig").matrix));
-  if (name === "rector_jimmy") {
-    assert.ok(scene.getObjectByName("Head_Geo"));
-    assert.ok(!scene.getObjectByName("Hat_Geo") && !scene.getObjectByName("Cigar_Geo"));
-  }
-  const bones = new Map();
+  assert.ok(scene.getObjectByName("Rig")?.matrix.equals(rig.matrix), name + ": escala interna del rig");
+  const bones = new Set();
   const skins = [];
   scene.traverse((node) => {
     if (node.isSkinnedMesh) skins.push(node);
     if (!node.isBone) return;
     assert.ok(node.name && !bones.has(node.name), name + ": hueso anónimo o repetido");
     assert.ok(!/^mixamorig/i.test(node.name), name + ": prefijo Mixamo en " + node.name);
-    const joint = animationRig.getObjectByName(node.name);
+    const joint = joints.get(node.name);
     assert.ok(joint && joint.matrix.equals(node.matrix), name + ": pose de reposo diferente en " + node.name);
     assert.equal(node.parent.name, joint.parent.name, name + ": jerarquía diferente en " + node.name);
-    bones.set(node.name, node.parent?.isBone ? node.parent.name : null);
+    bones.add(node.name);
   });
   assert.ok(skins.length && bones.size, name + ": faltan skin o huesos");
+  for (const mesh of skins) {
+    assert.equal(mesh.skeleton.bones.length, joints.size, name + ": skin incompleto");
+    assert.ok(mesh.skeleton.bones.every((bone) => bones.has(bone.name)), name + ": joint desconocido");
+  }
   assert.equal(bones.size, 65, name + ": número de huesos inesperado");
   assert.ok(bones.has("Hips") && bones.has("Spine"), name + ": faltan Hips o Spine");
-  reference ??= bones;
-  assert.deepEqual(bones, reference, name + ": jerarquía de huesos diferente");
+  // Usar vértices deformados en espacio mundial, no el AABB del accesor
+  // POSITION: el contenedor raíz escala el personaje sin cambiar los huesos.
+  scene.updateMatrixWorld(true);
+  const bounds = new Box3().setFromObject(scene, true);
+  const height = bounds.max.y - bounds.min.y;
+  assert.ok(Number.isFinite(height) && height > 0, name + ": altura inválida");
+  if (heights[name]) {
+    assert.ok(Math.abs(height - heights[name]) <= 0.002, `${name}: mide ${height} m, se esperaban ${heights[name]} m`);
+    assert.ok(Math.abs(bounds.min.y) <= 0.002, `${name}: base fuera del suelo (${bounds.min.y} m)`);
+  }
   const mixer = new AnimationMixer(scene);
   for (const clip of animations) {
     for (const track of clip.tracks) {
@@ -130,10 +166,22 @@ for (const name of characters) {
     action.stop();
   }
   mixer.uncacheRoot(scene);
+  return { modelo: name, bytes, MB: (bytes / 1_000_000).toFixed(6), altura_m: height.toFixed(4),
+    huesos: bones.size, texturas: textures, clips: `${animations.length}/${names.length}` };
 }
 
-for (const name of ["rector_jimmy", "leonard", "roth"]) {
-  const file = name + ".png";
-  assert.deepEqual(pngSize(await readFile(new URL(file, previews))), [768, 768], file);
+process.stdout.write(`animations.glb: ${clipBytes} bytes, ${animations.length} clips, ${joints.size} huesos.\n`);
+if (cacheOnly) {
+  if (existsSync(new URL("characters/alex.glb", models))) await verifyCharacter("alex");
+  process.stdout.write("PASS: caché de animaciones compatible.\n");
+} else {
+  const rows = [];
+  for (const name of characters) rows.push(await verifyCharacter(name));
+  console.table(rows);
+  const renders = ["leonard", "roth", ...Object.keys(heights)];
+  for (const name of renders) {
+    const file = name + ".png";
+    assert.deepEqual(pngSize(await readFile(new URL(file, previews))), [768, 768], file);
+  }
+  process.stdout.write(`PASS: ${joints.size} huesos comunes, ${characters.length} × ${animations.length} clips en Three.js, ${renders.length} PNG de 768×768.\n`);
 }
-process.stdout.write(`PASS: ${reference.size} huesos comunes, ${characters.length} × ${animations.length} clips en Three.js, 3 PNG de 768×768.\n`);

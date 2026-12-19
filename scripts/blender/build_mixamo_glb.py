@@ -1,15 +1,19 @@
 """Build the web models with Blender 5.3.1 (no third-party add-ons).
 
 blender --background --factory-startup --python-exit-code 1 --python scripts/blender/build_mixamo_glb.py
+Append -- --updated-only to build just the six characters with a target height.
 node scripts/blender/verify_mixamo.mjs
 
-Only files under assets-src/mixamo are read. Staging is temporary and the
+The existing animation package is verified with Node before reuse. The
 finished files replace their public counterparts only after a complete run.
 """
+import argparse
 import json
 import math
 import shutil
 import struct
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -22,7 +26,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "assets-src/mixamo"
 PUBLIC = ROOT / "apps/client/public/models"
 PREVIEWS = ROOT / "assets-src/previews"
-CHARACTERS = ("Alex", "James", "Jody", "Leonard", "Louise", "Megan", "Roth", "The_Boss")
+HEIGHTS = {
+    "Francisco_Genao": 1.75, "Werner_Olmos": 1.75, "Virginia_Mercedes_Rymer": 1.68,
+    "Rector_Jimmy": 1.67, "Rosy_Navarro": 1.67, "Chofer": 1.75,
+}
+CHARACTERS = ("Alex", "James", "Jody", "Leonard", "Louise", "Megan", "Roth", *HEIGHTS)
 CLIPS = ("Idle", "Walking", "Running", "Sitting_Idle", "Jump", "Melee_Attack",
          "Melee_Attack_2", "Jump_Attack", "Hit_Reaction", "Throw", "Pick_Up", "Dying")
 UNIFORMS = {"Leonard": "Sweater", "Roth": "Shirt"}
@@ -54,9 +62,7 @@ def basename(name):
     return name.rsplit(":", 1)[-1]
 
 
-def inspect(path):
-    clear()
-    rig, meshes = load_fbx(path, path.parent.name == "animations")
+def inspect(path, rig, meshes):
     prefixes = sorted({b.name.removesuffix(basename(b.name)) for b in rig.data.bones})
     log(f"\n[FBX] {path.name}: {len(rig.data.bones)} bones; prefixes={prefixes}")
     log("  meshes:", [(o.name, len(o.data.vertices)) for o in meshes])
@@ -64,8 +70,60 @@ def inspect(path):
     images = {n.image for m in bpy.data.materials if m.node_tree
               for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image}
     log("  textures:", sorted(f"{im.name} {im.size[0]}x{im.size[1]}" for im in images))
-    if any(not all(im.size) for im in images):
-        raise RuntimeError(f"{path}: missing texture")
+
+
+def base_image(mat):
+    if not mat or not mat.node_tree:
+        return None
+    for shader in mat.node_tree.nodes:
+        if shader.type == "BSDF_PRINCIPLED":
+            for link in shader.inputs["Base Color"].links:
+                image = getattr(link.from_node, "image", None)
+                if image and all(image.size):
+                    return image
+    return None
+
+
+def restore_textures(path, objects):
+    """Recover the base-color material, never substitute an unrigged raw mesh."""
+    missing = [o for o in objects if not o.data.materials or
+               any(base_image(m) is None for m in o.data.materials) or not o.data.uv_layers]
+    if not missing:
+        return
+    backup = SOURCE / "raw" / path.name
+    if not backup.is_file():
+        raise FileNotFoundError(f"Missing albedo or UVs on {path.name}; no {backup}")
+    before = set(bpy.data.objects)
+    bpy.ops.wm.fbx_import(filepath=str(backup), use_anim=False)
+    added = set(bpy.data.objects) - before
+    sources = [o for o in added if o.type == "MESH"]
+    for obj in missing:
+        matches = [o for o in sources if o.name.removesuffix(".001") == obj.name]
+        if len(objects) == len(sources) == 1:
+            matches = sources
+        if len(matches) != 1:
+            raise ValueError(f"{backup}: ambiguous backup for {obj.name}")
+        raw = matches[0].data
+        mesh = obj.data
+        if not mesh.uv_layers:
+            if (not raw.uv_layers or len(mesh.vertices) != len(raw.vertices) or
+                    [l.vertex_index for l in mesh.loops] != [l.vertex_index for l in raw.loops]):
+                raise ValueError(f"{obj.name}: cannot safely transfer raw UV layout")
+            layer = mesh.uv_layers.new(name="UVMap")
+            for target, source in zip(layer.uv, raw.uv_layers.active.uv):
+                target.vector = source.vector
+        if not mesh.materials and len(raw.materials) == 1:
+            mesh.materials.append(raw.materials[0])
+        if not mesh.materials or len(mesh.materials) != len(raw.materials):
+            raise ValueError(f"{obj.name}: incompatible raw material slots")
+        for i, mat in enumerate(mesh.materials):
+            if base_image(mat) is None:
+                mesh.materials[i] = raw.materials[i]
+            if base_image(mesh.materials[i]) is None:
+                raise ValueError(f"{backup}: missing albedo in backup")
+        log("[recovered]", obj.name, backup)
+    for obj in added:
+        bpy.data.objects.remove(obj, do_unlink=True)
 
 
 def normalize(rig):
@@ -114,7 +172,9 @@ def animations(path):
     clear()
     reference = None
     for i, name in enumerate(CLIPS):
-        rig, meshes = load_fbx(SOURCE / "animations" / (name + ".fbx"), True)
+        source = SOURCE / "animations" / (name + ".fbx")
+        rig, meshes = load_fbx(source, True)
+        inspect(source, rig, meshes)
         for o in meshes:
             bpy.data.objects.remove(o, do_unlink=True)
         layout = normalize(rig)
@@ -228,15 +288,38 @@ def fit_to_rig(points, src, dst):
 
 
 def transplant(name, old, objects, layout):
-    src = anchors(old)
+    # Tripo FBXs have a horizontal A-pose as bind pose. Mixamo's first
+    # evaluated frame supplies both the upright T-pose and matching joints.
+    posed = name in HEIGHTS and name != "Chofer"
+    if posed:
+        bpy.context.scene.frame_set(1)
+        graph = bpy.context.evaluated_depsgraph_get()
+        src = {basename(b.name): np.array(old.matrix_world @ b.head) for b in old.pose.bones}
+        if src["Head"][2] <= src["Hips"][2] or abs(src["LeftHand"][2] - src["LeftArm"][2]) > .05:
+            raise ValueError(f"{name}: expected an upright T-pose at frame 1")
+        evaluated = {o: bpy.data.meshes.new_from_object(
+            o.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph) for o in objects}
+        for obj, mesh in evaluated.items():
+            obj.data = mesh
+            obj.animation_data_clear()
+        # Fit in the canonical rig's units before the final world-space scaling.
+        base = np.vstack([geometry_points(o) for o in objects])
+        span = np.ptp(base[:, 2])
+    else:
+        src = anchors(old)
     rig, _ = load_fbx(SOURCE / "animations/Idle.fbx")
     old.name = "SourceRig"
     if normalize(rig) != layout:
         raise ValueError("Rig differs from animation bind pose")
     dst = anchors(rig)
+    if posed:
+        scale = dst["HeadTop_End"][2] / span
+        src = {joint: point * scale for joint, point in src.items()}
     for o in objects:
         remap_groups(o, layout)
         points = geometry_points(o)
+        if posed:
+            points *= scale
         if name == "Roth" and o.name.endswith("_Shirt"):
             # Extend both rolled sleeves to the actual wrist anchor.
             for side, sign in (("Left", 1), ("Right", -1)):
@@ -246,11 +329,13 @@ def transplant(name, old, objects, layout):
                 t = np.clip((u - elbow) / (u.max() - elbow), 0, 1)
                 points[:, 0] += sign * t * (wrist - .008 - u.max())
         points = fit_to_rig(points, src, dst)
-        inv = np.array(o.matrix_world.inverted())
+        inv = np.array(rig.matrix_world.inverted())
         local = points @ inv[:3, :3].T + inv[:3, 3]
         o.data.vertices.foreach_set("co", local.astype(np.float32).ravel())
         o.data.update()
         o.parent = rig
+        o.matrix_parent_inverse = Matrix.Identity(4)
+        o.matrix_basis = Matrix.Identity(4)
         for mod in o.modifiers:
             if mod.type == "ARMATURE":
                 mod.object = rig
@@ -306,7 +391,7 @@ def diffuse(image, folder, opaque_limit, alpha_limit):
     # The FBX embeds byte PNGs. Blender 5.3 exposes those bytes in their
     # original sRGB transfer function; applying another gamma washes faces out.
     width, height = image.size
-    limit = alpha_limit if image.depth == 32 else opaque_limit
+    limit = opaque_limit
     ratio = min(1, limit / max(width, height))
     w, h = round(width * ratio), round(height * ratio)
     image.scale(w, h)
@@ -315,6 +400,8 @@ def diffuse(image, folder, opaque_limit, alpha_limit):
     pixels = pixels.reshape(h, w, 4)[::-1]
     colors = pixels[:, :, :3]
     transparent = np.min(pixels[:, :, 3]) < .998
+    if transparent and max(w, h) > alpha_limit:
+        return diffuse(image, folder, alpha_limit, alpha_limit)
     if transparent:
         colors = np.dstack((colors, pixels[:, :, 3]))
     path = folder / (Path(image.name).stem + (".png" if transparent else ".jpg"))
@@ -441,7 +528,7 @@ def dress(name, rig, objects, folder, limits):
     fabrics = {}
     if name in UNIFORMS:
         fabrics = {UNIFORMS[name]: WHITE, "Collar": WHITE, "Pants": "1A1C20"}
-    elif name == "The_Boss":
+    elif name == "Chofer":
         fabrics = {"Jacket_Geo": "A9C4E4", "Pants_Geo": "2B2F36"}
     cache = {}
     for obj in objects:
@@ -456,8 +543,9 @@ def dress(name, rig, objects, folder, limits):
                 paint_front(obj, rig, folder, rector=True)
             continue
         for i, mat in enumerate(list(mesh.materials)):
-            shader = mat.node_tree.nodes.get("Principled BSDF")
-            source = shader.inputs["Base Color"].links[0].from_node.image
+            source = base_image(mat)
+            if source is None:
+                raise ValueError(f"{obj.name}: missing color texture")
             if source not in cache:
                 image = diffuse(source, folder, *limits)
                 cache[source] = material(source.name.split(".")[0], image=image)
@@ -477,11 +565,50 @@ def remove_accessories(objects):
     log("  [preserved]", head.name, len(head.data.vertices), "vertices")
 
 
-def compact(path):
+def set_height(doc, data, height):
+    """Normalize Y-up mesh coordinates and the skin without changing clip targets.
+
+    With P' = M P, the inverse bind must become B' = B M^-1. Wrapping
+    just the skeleton in M keeps skinned meshes at the glTF scene root.
+    """
+    def floats(index, width):
+        accessor = doc["accessors"][index]
+        view = doc["bufferViews"][accessor["bufferView"]]
+        if accessor["componentType"] != 5126 or view.get("byteStride", width * 4) != width * 4:
+            raise ValueError("Expected packed float data from Blender")
+        offset = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        return np.frombuffer(data, "<f4", count=accessor["count"] * width, offset=offset).reshape(-1, width)
+
+    ids = {p["attributes"]["POSITION"] for m in doc["meshes"] for p in m["primitives"]}
+    positions = {i: floats(i, 3) for i in ids}
+    bottom = min(float(p[:, 1].min()) for p in positions.values())
+    top = max(float(p[:, 1].max()) for p in positions.values())
+    scale = height / (top - bottom)
+    for index, p in positions.items():
+        p[:, 1] -= bottom
+        p *= scale
+        doc["accessors"][index].update(min=p.min(axis=0).tolist(), max=p.max(axis=0).tolist())
+    inverse = np.diag([1 / scale, 1 / scale, 1 / scale, 1])
+    inverse[1, 3] = bottom
+    for index in {skin["inverseBindMatrices"] for skin in doc["skins"]}:
+        # glTF serializes matrices in column-major order.
+        matrices = floats(index, 16).reshape(-1, 4, 4)
+        matrices[:] = inverse.T @ matrices
+    roots = doc["scenes"][doc["scene"]]["nodes"]
+    rig, = [i for i in roots if doc["nodes"][i]["name"] == "Rig"]
+    roots[roots.index(rig)] = len(doc["nodes"])
+    doc["nodes"].append({"name": "Character", "children": [rig], "scale": [scale] * 3,
+                         "translation": [0, -bottom * scale, 0]})
+
+
+def compact(path, height):
     """Store skin weights as normalized bytes (core glTF, no decoder).
     Rebuild aligned views; rounding residual goes to the largest influence.
     """
     doc, data = read_glb(path)
+    if height is not None:
+        data = bytearray(data)
+        set_height(doc, data, height)
     # Skin deformation comes from the world transforms of the joints,
     # not the mesh parent. Export skinned surfaces at scene level.
     for node in doc["nodes"]:
@@ -530,10 +657,13 @@ def compact(path):
 
 def character(name, layout, path, folder):
     # Retry on a fresh import only for characters exceeding the mobile budget.
-    for opaque, alpha, ratio in ((1024, 512, 1), (1024, 384, .82), (768, 320, .65)):
+    for opaque, alpha, ratio in ((1024, 512, 1), (512, 384, 1), (512, 320, .75), (512, 320, .55)):
         clear()
-        original, objects = load_fbx(SOURCE / "characters" / (name + ".fbx"))
-        if name == "The_Boss":
+        source = SOURCE / "characters" / (name + ".fbx")
+        original, objects = load_fbx(source, name in HEIGHTS and name != "Chofer")
+        inspect(source, original, objects)
+        restore_textures(source, objects)
+        if name == "Chofer":
             remove_accessories(objects)
         rig = transplant(name, original, objects, layout)
         dress(name, rig, objects, folder, (opaque, alpha))
@@ -547,9 +677,9 @@ def character(name, layout, path, folder):
                 with bpy.context.temp_override(object=o, active_object=o):
                     bpy.ops.object.modifier_apply(modifier=modifier.name)
         export(path)
-        compact(path)
+        compact(path, HEIGHTS.get(name))
         log("[GLB]", path.name, path.stat().st_size, "bytes")
-        if path.stat().st_size <= TARGET:
+        if path.stat().st_size < TARGET:
             return
     raise RuntimeError(f"Over budget: {name}")
 
@@ -609,22 +739,33 @@ def main():
     log("Blender", bpy.app.version_string, "Mixamo -> glTF 2.0")
     if bpy.app.version < (5, 3, 0):
         raise RuntimeError("Requires Blender 5.3+")
-    for group, names in (("characters", CHARACTERS), ("animations", CLIPS)):
-        for name in names:
-            inspect(SOURCE / group / (name + ".fbx"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--updated-only", action="store_true", help="Build just the six height-mapped FBXs")
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    selected = tuple(HEIGHTS) if args.updated_only else CHARACTERS
     with TemporaryDirectory(prefix="itla-mixamo-") as work:
         work = Path(work)
-        actions = work / "animations.glb"
-        layout = animations(actions)
-        outputs = {actions: PUBLIC / actions.name}
-        for name in CHARACTERS:
-            slug = "rector_jimmy" if name == "The_Boss" else name.lower()
+        outputs = {}
+        cached = PUBLIC / "animations.glb"
+        verifier = Path(__file__).with_name("verify_mixamo.mjs")
+        if cached.is_file() and subprocess.run(
+                ["node", str(verifier), "--animations-only"], cwd=ROOT).returncode == 0:
+            log("[reuse]", cached)
+            clear()
+            rig, _ = load_fbx(SOURCE / "animations/Idle.fbx")
+            layout = normalize(rig)
+        else:
+            actions = work / cached.name
+            layout = animations(actions)
+            outputs[actions] = cached
+        for name in selected:
+            slug = name.lower()
             folder = work / slug
             folder.mkdir()
             path = folder / (slug + ".glb")
             character(name, layout, path, folder)
             outputs[path] = PUBLIC / "characters" / path.name
-            if name in UNIFORMS or name == "The_Boss":
+            if name in UNIFORMS or name in HEIGHTS:
                 png = folder / (slug + ".png")
                 render(path, png)
                 outputs[png] = PREVIEWS / png.name

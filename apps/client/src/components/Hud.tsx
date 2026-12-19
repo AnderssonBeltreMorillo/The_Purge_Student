@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
-  REVIVE_COST_POINTS, getCampusLocationLabel, sanitizeAppearance,
-  type CharacterAppearance, type GamePhase,
+  HEAD_TO_HEAD_RANGE_M,
+  REVIVE_COST_POINTS,
+  campusSegmentFraction,
+  getCampusLocationLabel,
+  normalizeEmail,
+  sanitizeAppearance,
+  type CharacterAppearance,
+  type GamePhase,
 } from "@purge/shared";
 import { useAudioEvents } from "../audio/useAudioEvents";
 import { setTouchMode } from "../input/movementInput";
@@ -34,6 +40,7 @@ function clock(ms: number): string {
 export function Hud(): React.JSX.Element {
   const status = useGameStore((s) => s.status);
   const phase = useGameStore((s) => s.phase);
+  const ranked = useGameStore((s) => s.ranked);
   const players = useGameStore((s) => s.players);
   const teams = useGameStore((s) => s.teams);
   const proposals = useGameStore((s) => s.mergeProposals);
@@ -42,11 +49,12 @@ export function Hud(): React.JSX.Element {
   const winnerType = useGameStore((s) => s.winnerType);
   const winnerName = useGameStore((s) => s.winnerName);
   const winnerId = useGameStore((s) => s.winnerId);
-  const error = useGameStore((s) => s.error);
-  const notification = useGameStore((s) => s.notification);
+  const toasts = useGameStore((s) => s.toasts);
+  const headToHead = useGameStore((s) => s.headToHead);
   const announcement = useGameStore((s) => s.announcement);
   const dismissAnnouncement = useGameStore((s) => s.dismissAnnouncement);
   const adminPanelOpen = useGameStore((s) => s.adminPanelOpen);
+  const toggleAdminPanel = useGameStore((s) => s.toggleAdminPanel);
   const isAdmin = useGameStore((s) => s.isAdmin);
   const touch = useGameStore((s) => s.touchMode);
   const setTouch = useGameStore((s) => s.setTouchMode);
@@ -62,14 +70,15 @@ export function Hud(): React.JSX.Element {
   const team = teams.find((t) => t.id === me?.teamId);
   const focus = players.find((p) => p.sessionId === watching) ?? me;
   const leader = team?.memberSessionIds.find((id) => players.some((p) => p.sessionId === id && p.isAlive && !p.npcModel));
-  const voting = proposals.find((p) => sessionId && p.pendingVoterIds.includes(sessionId));
+  const npcRecruitVote = proposals.find((p) => p.kind === "NPC_RECRUIT" && sessionId && p.pendingVoterIds.includes(sessionId));
+  const mergeVote = proposals.find((p) => p.kind !== "NPC_RECRUIT" && sessionId && p.pendingVoterIds.includes(sessionId));
   const canInvite = (!team || leader === sessionId) && !proposals.some((p) => sessionId && p.acceptedIds.includes(sessionId));
   const lobby = phase === "LOBBY_BUS";
   const transit = phase === "BUS_TRANSIT";
   const ended = phase === "MATCH_END";
   const campus = !lobby && !transit && !ended;
   const connected = status === "CONNECTED";
-  const modal = Boolean(panel || voting || ended || !connected || adminPanelOpen);
+  const modal = Boolean(panel || mergeVote || ended || !connected || adminPanelOpen);
   const now = Date.now() + offset;
   const close = useCallback(() => setPanel(null), []);
   const revive = useCallback(() => setPanel("revive"), []);
@@ -91,12 +100,26 @@ export function Hud(): React.JSX.Element {
   }, [modal]);
 
   useEffect(() => {
-    if (ended || transit || voting || !connected || (panel === "revive" && (!me?.isAlive || !me.inInfirmary))) close();
-  }, [ended, transit, voting, connected, panel, me?.isAlive, me?.inInfirmary, close]);
+    if (ended || transit || mergeVote || !connected || (panel === "revive" && (!me?.isAlive || !me.inInfirmary))) close();
+  }, [ended, transit, mergeVote, connected, panel, me?.isAlive, me?.inInfirmary, close]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || ended || voting || !connected || adminPanelOpen) return;
+      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || ended || !connected || adminPanelOpen) return;
+      const activeVote = npcRecruitVote ?? mergeVote;
+      if (activeVote) {
+        if (e.code === "KeyY") {
+          e.preventDefault();
+          room.sendTeamMergeVote(activeVote.id, true);
+          return;
+        }
+        if (e.code === "KeyN") {
+          e.preventDefault();
+          room.sendTeamMergeVote(activeVote.id, false);
+          return;
+        }
+      }
+      if (mergeVote) return;
       if (e.code === "Escape") close();
       if (e.code === "Tab" && !transit && (!panel || panel === "score")) {
         e.preventDefault();
@@ -106,7 +129,52 @@ export function Hud(): React.JSX.Element {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ended, voting, connected, adminPanelOpen, transit, panel, campus, me?.isAlive, cycle, close]);
+  }, [ended, npcRecruitVote, mergeVote, connected, adminPanelOpen, transit, panel, campus, me?.isAlive, cycle, close]);
+
+  // Rival humano cercano o en línea de visión (<= 18 m) para el cuadro "<Rival> vs Tú".
+  const nearbyRival = useMemo(() => {
+    if (!campus || !me || !me.isAlive) return null;
+    let best: { player: (typeof players)[number]; dist: number; los: boolean } | null = null;
+    for (const p of players) {
+      if (p.npcModel || !p.isAlive || p.sessionId === me.sessionId) continue;
+      if (me.teamId && p.teamId === me.teamId) continue;
+      const dist = Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z);
+      if (dist > HEAD_TO_HEAD_RANGE_M) continue;
+      const los = campusSegmentFraction(me, p) === 1;
+      if (!best || (los && !best.los) || (los === best.los && dist < best.dist)) {
+        best = { player: p, dist, los };
+      }
+    }
+    return best?.player ?? null;
+  }, [campus, me, players]);
+
+  const rivalSummary = useMemo(() => {
+    if (!nearbyRival) return null;
+    const key = normalizeEmail(nearbyRival.email);
+    const rec = (key ? headToHead[key] : undefined) ?? { wins: 0, losses: 0 };
+    const myWins = rec.wins;
+    const rivalWins = rec.losses;
+    const name = nearbyRival.displayName;
+    if (rivalWins > myWins) {
+      return {
+        title: `${name} vs Tú`,
+        tone: "danger" as const,
+        line: `${name} es superior a ti — te ha ganado ${rivalWins} veces (tú: ${myWins})`,
+      };
+    }
+    if (myWins > rivalWins) {
+      return {
+        title: `${name} vs Tú`,
+        tone: "ahead" as const,
+        line: `Eres superior a ${name} — le has ganado ${myWins} veces (él/ella: ${rivalWins})`,
+      };
+    }
+    return {
+      title: `${name} vs Tú`,
+      tone: "tied" as const,
+      line: `Empate con ${name} (${rivalWins} - ${myWins})`,
+    };
+  }, [nearbyRival, headToHead]);
 
   const score = <Scoreboard players={players} teams={teams} sessionId={sessionId} />;
   return (
@@ -140,6 +208,19 @@ export function Hud(): React.JSX.Element {
             </svg>
           </button>
           <span className="ping" role="status">{connected ? ping === null ? "En línea" : `${Math.round(ping)} ms` : "Sin red"}</span>
+          {isAdmin && (
+            <button
+              type="button"
+              title="Panel Director de Juego (F9)"
+              className="hud-btn admin-pill"
+              onClick={() => {
+                if (document.pointerLockElement) document.exitPointerLock();
+                toggleAdminPanel();
+              }}
+            >
+              Admin
+            </button>
+          )}
         </div>
         {lobby && <h1 className="lobby-title">The Purge Student <span>ITLA</span></h1>}
         {!lobby && <button className={`phase-clock hud-card ${phase === "PURGE_ACTIVE" ? "live" : ""}`}
@@ -148,9 +229,14 @@ export function Hud(): React.JSX.Element {
           <b>{clock(phaseEndsAt - now)}</b>
           {campus && <small>{team?.name ?? "Solo"} · {team?.points ?? me?.pointsEarned ?? 0} pts</small>}
         </button>}
+        {campus && !ranked && (
+          <div className="practice-banner" role="status">
+            Modo Práctica · No suma puntos, kills ni victorias al ranking
+          </div>
+        )}
       </>}
 
-      {lobby && me && <BusHUD me={me} players={players} edit={() => setPanel("editor")} roster={() => setPanel("roster")} />}
+      {lobby && me && <BusHUD me={me} players={players} edit={() => setPanel("editor")} roster={() => setPanel("roster")} now={now} />}
 
       {campus && me && focus && <>
         <Radar focus={focus} players={players} />
@@ -163,6 +249,12 @@ export function Hud(): React.JSX.Element {
           <span className="location">{getCampusLocationLabel(focus.x, focus.y, focus.z)}</span>
           {focus.immunityUntil > now && <p className="text-sky-300">Inmune · {((focus.immunityUntil - now) / 1000).toFixed(1)} s</p>}
         </section>
+        {rivalSummary && (
+          <section className={`rivalry-card hud-card ${rivalSummary.tone}`} aria-live="polite">
+            <p className="hud-kicker">{rivalSummary.title}</p>
+            <p className="mt-1 text-xs font-semibold leading-snug">{rivalSummary.line}</p>
+          </section>
+        )}
         <CombatEvents />
         {me.isAlive ? !modal && <>
           {touch && <MobileTouchControls healing={me.animState === "heal" || me.healingUntil > now} />}
@@ -180,9 +272,39 @@ export function Hud(): React.JSX.Element {
         </section>}
       </>}
 
-      {(error || notification) && !modal && <div role="status" className={`hud-notice ${error ? "error" : ""}`}>{error || notification}</div>}
+      {connected && !ended && npcRecruitVote && (() => {
+        const requesterName = players.find((p) => p.sessionId === npcRecruitVote.requesterSessionId)?.displayName ?? "Compañero";
+        const npcName = players.find((p) => p.sessionId === npcRecruitVote.targetSessionId)?.displayName ?? "NPC";
+        const secs = Math.max(0, Math.ceil((npcRecruitVote.expiresAt - now) / 1000));
+        return (
+          <section className="npc-vote-card hud-card" role="dialog" aria-label="Aprobación de reclutamiento NPC">
+            <p className="hud-kicker">Reclutamiento NPC · {secs} s</p>
+            <p className="mt-1 text-sm font-bold text-white">
+              {requesterName} quiere reclutar a <span className="text-emerald-300">{npcName}</span>
+            </p>
+            <div className="mt-2.5 flex gap-2">
+              <button className="hud-btn confirm flex-1" onClick={() => room.sendTeamMergeVote(npcRecruitVote.id, true)}>
+                {!touch && <kbd>Y</kbd>}Aceptar
+              </button>
+              <button className="hud-btn danger flex-1" onClick={() => room.sendTeamMergeVote(npcRecruitVote.id, false)}>
+                {!touch && <kbd>N</kbd>}Rechazar
+              </button>
+            </div>
+          </section>
+        );
+      })()}
 
-      {connected && !ended && !voting && panel && panel !== "editor" && (
+      {toasts.length > 0 && !modal && (
+        <div className="hud-toast-stack" role="status" aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className={`hud-notice-item ${toast.kind === "error" ? "error" : ""}`}>
+              {toast.message}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {connected && !ended && !mergeVote && panel && panel !== "editor" && (
         <div className="hud-overlay" onClick={close}>
           <section className="hud-card hud-dialog" role="dialog" aria-modal="true" aria-label={panelTitles[panel]} onClick={(e) => e.stopPropagation()}>
             <header>
@@ -205,17 +327,21 @@ export function Hud(): React.JSX.Element {
         </div>
       )}
 
-      {lobby && me && panel === "editor" && !voting &&
+      {lobby && me && panel === "editor" && !mergeVote &&
         <CharacterEditorModal initial={sanitizeAppearance(me as Partial<CharacterAppearance>, { allowExclusive: isAdmin })} onClose={close} />}
 
-      {connected && !ended && voting && <div className="hud-overlay">
+      {connected && !ended && mergeVote && <div className="hud-overlay">
         <section className="hud-card hud-dialog" role="dialog" aria-modal="true" aria-label="Solicitud de equipo">
-          <p className="hud-kicker">Solicitud de equipo · {clock(voting.expiresAt - now)}</p>
-          <h2 className="mt-2 break-words">{players.find((p) => p.sessionId === voting.requesterSessionId)?.displayName} quiere formar equipo</h2>
+          <p className="hud-kicker">Solicitud de equipo · {clock(mergeVote.expiresAt - now)}</p>
+          <h2 className="mt-2 break-words">{players.find((p) => p.sessionId === mergeVote.requesterSessionId)?.displayName} quiere formar equipo</h2>
           <p className="my-4 text-sm text-slate-300">Si rechazas o no respondes, pasarás a jugar en solitario.</p>
           <div className="flex gap-2">
-            <button className="hud-btn confirm flex-1" onClick={() => room.sendTeamMergeVote(voting.id, true)}>Aceptar</button>
-            <button className="hud-btn danger flex-1" onClick={() => room.sendTeamMergeVote(voting.id, false)}>Rechazar</button>
+            <button className="hud-btn confirm flex-1" onClick={() => room.sendTeamMergeVote(mergeVote.id, true)}>
+              {!touch && <kbd>Y</kbd>}Aceptar
+            </button>
+            <button className="hud-btn danger flex-1" onClick={() => room.sendTeamMergeVote(mergeVote.id, false)}>
+              {!touch && <kbd>N</kbd>}Rechazar
+            </button>
           </div>
         </section>
       </div>}

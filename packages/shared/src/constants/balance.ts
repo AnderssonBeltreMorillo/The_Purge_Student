@@ -46,16 +46,38 @@ export const MERGE_IMMUNITY_MS = 5_000;
 /** Proporción de mochilas disponibles respecto al total de jugadores (40 %). */
 export const BACKPACK_RATIO = 0.4;
 
-/** Cantidad mínima de mochilas disponibles. */
+/** Cantidad mínima de mochilas disponibles en partidas escaladas. */
 export const BACKPACK_MIN_COUNT = 1;
 
 /**
- * Mochilas disponibles: `max(1, floor(totalPlayers * 0.40))`.
+ * Mochilas base (regla histórica 40 %): `max(1, floor(totalPlayers * 0.40))`.
  */
 export function getBackpackCount(totalPlayers: number): number {
   const safeTotal = Number.isFinite(totalPlayers) ? Math.max(0, Math.floor(totalPlayers)) : 0;
   return Math.max(BACKPACK_MIN_COUNT, Math.floor(safeTotal * BACKPACK_RATIO));
 }
+
+/** Cantidad mínima de mochilas al iniciar partida (Bloque 1): `max(2, ceil(humanPlayers / 2))`. */
+export const MATCH_BACKPACK_MIN_COUNT = 2;
+
+export function getMatchBackpackCount(humanPlayers: number): number {
+  const safeHumans = Number.isFinite(humanPlayers) ? Math.max(0, Math.floor(humanPlayers)) : 0;
+  return Math.max(MATCH_BACKPACK_MIN_COUNT, Math.ceil(safeHumans / 2));
+}
+
+/** Rango obligatorio de botiquines generados en el campus al iniciar partida (6 a 8). */
+export const MEDKIT_SPAWN_MIN_COUNT = 6;
+export const MEDKIT_SPAWN_MAX_COUNT = 8;
+
+/** Distancia máxima (m) para mostrar el cuadro de enfrentamiento `<Rival> vs Tú`. */
+export const HEAD_TO_HEAD_RANGE_M = 18;
+
+/** Cuenta regresiva automática en el bus (10 s) y espera máxima tras el primer Listo (25 s). */
+export const BUS_AUTO_START_COUNTDOWN_MS = 10_000;
+export const BUS_FIRST_READY_WAIT_MS = 25_000;
+
+/** Ventana de reconexión temporal (en segundos) si un jugador pierde conexión en partida. */
+export const PLAYER_RECONNECT_TIMEOUT_S = 30;
 
 /** Slots de mano (sin mochila y con mochila). */
 export const HAND_SLOTS = 1;

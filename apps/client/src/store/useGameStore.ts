@@ -11,6 +11,7 @@ import {
   type CombatFeedbackPayload,
   type GameGlobalState,
   type GamePhase,
+  type HeadToHeadRecord,
   type KillFeedPayload,
   type LeaderboardEntry,
   type LeaderboardResponse,
@@ -34,6 +35,13 @@ export interface NearbyPickupPrompt {
   readonly label: string;
   readonly isBackpack: boolean;
   readonly distance: number;
+}
+
+export interface HudToast {
+  readonly id: string;
+  readonly kind: "error" | "info";
+  readonly message: string;
+  readonly updatedAt: number;
 }
 
 function spectatorTargets(players: readonly PlayerSnapshot[], id: string | null): PlayerSnapshot[] {
@@ -73,6 +81,7 @@ interface GameStore {
   readonly projectiles: readonly ProjectilePayload[];
   readonly status: ConnectionStatus;
   readonly phase: GamePhase;
+  readonly ranked: boolean;
   readonly playersCount: number;
   readonly phaseEndsAt: number;
   readonly players: readonly PlayerSnapshot[];
@@ -87,6 +96,10 @@ interface GameStore {
   readonly sessionId: string | null;
   readonly error: string | null;
   readonly notification: string | null;
+  readonly toasts: readonly HudToast[];
+  readonly headToHead: Readonly<Record<string, HeadToHeadRecord>>;
+  readonly pushToast: (kind: "error" | "info", message: string, durationMs?: number) => void;
+  readonly clearToasts: () => void;
   readonly serverUrl: string;
   readonly audioEnabled: boolean;
   readonly audioVolume: number;
@@ -133,6 +146,16 @@ interface GameStore {
 let notificationTimer: ReturnType<typeof setTimeout> | null = null;
 let errorTimer: ReturnType<typeof setTimeout> | null = null;
 let announcementTimer: ReturnType<typeof setTimeout> | null = null;
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function toastKey(kind: "error" | "info", message: string): string {
+  return `${kind}:${message.trim().toLowerCase()}`;
+}
+
+function clearAllToastTimers(): void {
+  for (const t of toastTimers.values()) clearTimeout(t);
+  toastTimers.clear();
+}
 
 const AUTH_TOKEN_KEY = "purge_auth_token";
 const LEGACY_KEYS = ["purge_user_id", "purge_username"];
@@ -187,6 +210,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   }),
   status: "DISCONNECTED",
   phase: INITIAL_GAME_PHASE,
+  ranked: false,
   playersCount: 0,
   phaseEndsAt: 0,
   players: [],
@@ -201,6 +225,43 @@ export const useGameStore = create<GameStore>((set, get) => ({
   sessionId: null,
   error: null,
   notification: null,
+  toasts: [],
+  headToHead: {},
+  pushToast: (kind, rawMessage, durationMs) => {
+    const message = rawMessage.trim();
+    if (!message) return;
+    const id = toastKey(kind, message);
+    const now = Date.now();
+    const prevTimer = toastTimers.get(id);
+    if (prevTimer) clearTimeout(prevTimer);
+    set((s) => {
+      const existingIndex = s.toasts.findIndex((t) => t.id === id);
+      const nextToast: HudToast = { id, kind, message, updatedAt: now };
+      const nextList = existingIndex >= 0
+        ? s.toasts.map((t, idx) => (idx === existingIndex ? nextToast : t))
+        : [...s.toasts.slice(-2), nextToast];
+      return {
+        toasts: nextList,
+        ...(kind === "error" ? { error: message } : { notification: message }),
+      };
+    });
+    const ttl = durationMs ?? (kind === "error" ? 4500 : 3500);
+    toastTimers.set(id, setTimeout(() => {
+      toastTimers.delete(id);
+      set((s) => {
+        const remaining = s.toasts.filter((t) => t.id !== id);
+        return {
+          toasts: remaining,
+          ...(kind === "error" && s.error === message ? { error: null } : {}),
+          ...(kind === "info" && s.notification === message ? { notification: null } : {}),
+        };
+      });
+    }, ttl));
+  },
+  clearToasts: () => {
+    clearAllToastTimers();
+    set({ toasts: [], error: null, notification: null });
+  },
   serverUrl: purgeRoomClient.url,
   audioEnabled: false,
   audioVolume: 0.6,
@@ -371,6 +432,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }).catch(() => {});
     }
     await purgeRoomClient.disconnect();
+    clearAllToastTimers();
     set({
       ...emptyEvents,
       modalOpen: false,
@@ -380,6 +442,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       status: "DISCONNECTED",
       playersCount: 0,
       phase: INITIAL_GAME_PHASE,
+      ranked: false,
       phaseEndsAt: 0,
       players: [],
       worldItems: [],
@@ -398,6 +461,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       hasExclusiveSkins: false,
       adminPanelOpen: false,
       announcement: null,
+      headToHead: {},
+      toasts: [],
       authReady: true,
       authLoading: false,
       leaderboard: [],
@@ -480,18 +545,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
         const isAuthError = /sesión inválida|expirada|autenticación requerida|iniciar sesión|suspendida|401/i.test(message);
         if (isAuthError) {
           saveStoredToken("");
-          set({ authToken: "", profile: null, isAdmin: false, hasExclusiveSkins: false, adminPanelOpen: false, hasJoinedBus: false, error: message, notification: null });
+          clearAllToastTimers();
+          set({ authToken: "", profile: null, isAdmin: false, hasExclusiveSkins: false, adminPanelOpen: false, hasJoinedBus: false, error: message, notification: null, toasts: [] });
           return;
         }
         if (/mantenimiento|503/i.test(message)) {
           void get().refreshGameState();
         }
-        set({ error: message, notification: null });
+        get().pushToast("error", message, 4500);
         if (errorTimer) clearTimeout(errorTimer);
         errorTimer = setTimeout(() => set({ error: null }), 4500);
       },
       onNotification: (message) => {
-        set({ notification: message, error: null });
+        get().pushToast("info", message, 3500);
         if (notificationTimer) clearTimeout(notificationTimer);
         notificationTimer = setTimeout(() => set({ notification: null }), 3500);
       },
@@ -499,6 +565,31 @@ export const useGameStore = create<GameStore>((set, get) => ({
         set({ announcement: payload });
         if (announcementTimer) clearTimeout(announcementTimer);
         announcementTimer = setTimeout(() => set({ announcement: null }), ADMIN_ANNOUNCEMENT_DURATION_MS);
+      },
+      onHeadToHead: (payload) => {
+        set((s) => ({
+          headToHead: payload.replace
+            ? { ...payload.records }
+            : { ...s.headToHead, ...payload.records },
+        }));
+      },
+      onKicked: (reason) => {
+        const msg = reason.includes("expulsado") ? reason : `Fuiste expulsado de la sala: ${reason}`;
+        clearAllToastTimers();
+        set({
+          ...emptyEvents,
+          hasJoinedBus: false,
+          modalOpen: false,
+          status: "DISCONNECTED",
+          phase: INITIAL_GAME_PHASE,
+          ranked: false,
+          sessionId: null,
+          players: [],
+          pingMs: null,
+          error: msg,
+          notification: null,
+          toasts: [],
+        });
       },
     }, {
       token: authToken,
@@ -515,11 +606,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   disconnect: async () => {
     await purgeRoomClient.disconnect();
+    clearAllToastTimers();
     set({
       ...emptyEvents, modalOpen: false, pingMs: null, clockOffsetMs: 0, hostSessionId: "",
       status: "DISCONNECTED",
       playersCount: 0,
       phase: INITIAL_GAME_PHASE,
+      ranked: false,
       phaseEndsAt: 0,
       players: [],
       worldItems: [],
@@ -532,6 +625,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       winnerName: "",
       sessionId: null,
       hasJoinedBus: false,
+      headToHead: {},
+      toasts: [],
     });
     if (get().authToken) {
       void get().restoreSession().then(() => get().refreshLeaderboard());

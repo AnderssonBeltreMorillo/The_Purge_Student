@@ -27,6 +27,8 @@ function findRecentAttackerItem(players: readonly PlayerSnapshot[], victim: Play
 
 export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): void {
   const phase = useGameStore((s) => s.phase);
+  const phaseEndsAt = useGameStore((s) => s.phaseEndsAt);
+  const clockOffsetMs = useGameStore((s) => s.clockOffsetMs);
   const feedback = useGameStore((s) => s.feedback);
   const enabled = useGameStore((s) => s.audioEnabled);
   const previousPhase = useRef(phase);
@@ -34,29 +36,63 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
   const previousAttackAt = useRef(focus?.lastAttackAt ?? 0);
   const previousHandItem = useRef(focus?.handItemId ?? "");
   const lastHitCueAt = useRef(0);
+  const lastCountdownKey = useRef("");
 
   useEffect(() => {
     window.addEventListener("pointerdown", audio.resumeOnGesture);
     window.addEventListener("keydown", audio.resumeOnGesture);
+    window.addEventListener("click", audio.resumeOnGesture);
     window.addEventListener("touchstart", audio.resumeOnGesture, { passive: true });
     return () => {
       window.removeEventListener("pointerdown", audio.resumeOnGesture);
       window.removeEventListener("keydown", audio.resumeOnGesture);
+      window.removeEventListener("click", audio.resumeOnGesture);
       window.removeEventListener("touchstart", audio.resumeOnGesture);
     };
   }, []);
 
-  // Timbre escolar al iniciar la Purga (Pre-Purga -> Purga y Pausa -> Purga) y tono de cese en pausa.
+  // Señales claras de transición de ronda y purga:
+  // - Inicio de nueva ronda / nueva purga: sirena corta + timbre escolar al pasar a Purga Activa.
+  // - Fin de la purga / fin de ronda: bocina grave descendente (`purge-end`).
   useEffect(() => {
-    if (phase !== previousPhase.current) {
-      if (phase === "PURGE_ACTIVE" && (previousPhase.current === "PRE_PURGE" || previousPhase.current === "PURGE_PAUSE")) {
+    const prev = previousPhase.current;
+    if (phase !== prev) {
+      if (phase === "PURGE_ACTIVE" && (prev === "PRE_PURGE" || prev === "PURGE_PAUSE")) {
         audio.play("school-bell");
-      } else if (phase === "PURGE_PAUSE") {
-        audio.play("cease");
+        audio.play("round-start");
+      } else if (phase === "PRE_PURGE" && (prev === "BUS_TRANSIT" || prev === "LOBBY_BUS" || prev === "MATCH_END")) {
+        audio.play("round-start");
+      } else if (phase === "PURGE_PAUSE" && prev === "PURGE_ACTIVE") {
+        audio.play("purge-end");
+      } else if (phase === "MATCH_END" && (prev === "PRE_PURGE" || prev === "PURGE_ACTIVE" || prev === "PURGE_PAUSE")) {
+        audio.play("purge-end");
       }
       previousPhase.current = phase;
+      lastCountdownKey.current = "";
     }
   }, [phase]);
+
+  // Pitido corto en los últimos 3 segundos (3, 2, 1) de cualquier cuenta regresiva activa.
+  useEffect(() => {
+    if (!enabled || !phaseEndsAt || phase === "MATCH_END") {
+      lastCountdownKey.current = "";
+      return;
+    }
+    const check = () => {
+      const remainingMs = phaseEndsAt - (Date.now() + clockOffsetMs);
+      const secs = Math.ceil(remainingMs / 1000);
+      if (secs >= 1 && secs <= 3) {
+        const key = `${phase}:${phaseEndsAt}:${secs}`;
+        if (lastCountdownKey.current !== key) {
+          lastCountdownKey.current = key;
+          audio.play(secs === 1 ? "countdown-final" : "countdown-beep");
+        }
+      }
+    };
+    check();
+    const id = window.setInterval(check, 120);
+    return () => window.clearInterval(id);
+  }, [enabled, phase, phaseEndsAt, clockOffsetMs]);
 
   // Feedback de impacto, daño, curación y recogida diferenciado por arma (solo al cambiar `feedback`).
   useEffect(() => {

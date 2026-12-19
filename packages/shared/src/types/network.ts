@@ -72,6 +72,17 @@ export const CLIENT_MESSAGES = {
 
 export type ClientMessageType = (typeof CLIENT_MESSAGES)[keyof typeof CLIENT_MESSAGES];
 
+/** Códigos de cierre WebSocket autoritativos (evitan reconexión automática en expulsión/ban/mantenimiento). */
+export const ROOM_CLOSE_CODES = {
+  KICKED: 4001,
+  BANNED: 4002,
+  MAINTENANCE: 4003,
+} as const;
+
+export type RoomCloseCode = (typeof ROOM_CLOSE_CODES)[keyof typeof ROOM_CLOSE_CODES];
+
+export type MergeProposalKind = "MERGE" | "NPC_RECRUIT";
+
 /** Mensajes enviados por el servidor al cliente (estado autoritativo/eventos). */
 export const SERVER_MESSAGES = {
   PHASE_CHANGED: "phase_changed",
@@ -85,6 +96,7 @@ export const SERVER_MESSAGES = {
   KILL_FEED: "kill_feed",
   PROJECTILE: "projectile",
   ADMIN_ANNOUNCEMENT: "admin_announcement",
+  HEAD_TO_HEAD_SYNC: "head_to_head_sync",
   NOTIFICATION: "notification",
   ERROR: "error",
 } as const;

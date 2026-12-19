@@ -1,12 +1,15 @@
 import {
   BACKPACK_BANDAGE_SLOTS,
   BACKPACK_UTENSIL_SLOTS,
+  CAMPUS_BUILDINGS,
   ITEMS,
+  MEDKIT_SPAWN_MAX_COUNT,
+  MEDKIT_SPAWN_MIN_COUNT,
   PICKUP_MAX_DISTANCE,
   SPAWN_BACKPACK_POINTS,
   SPAWN_LOOT_POINTS,
-  getBackpackCount,
   getItemDefinition,
+  getMatchBackpackCount,
   isItemId,
   LOOT_PER_PLAYER,
   LOOT_MIN_Y,
@@ -107,9 +110,69 @@ function avoidPreviousFixedItems(
   }
 }
 
+function getSpawnZoneKey(p: Vec3): string {
+  const building = CAMPUS_BUILDINGS.find(
+    (b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ,
+  );
+  if (building) return building.id;
+  if (p.z < -8) return "EXTERIOR_N";
+  if (p.z > 14) return "EXTERIOR_S";
+  return p.x < 0 ? "EXTERIOR_W" : "EXTERIOR_E";
+}
+
 /**
- * Al menos una vuelta del catálogo. Baraja con Fisher-Yates, equilibra interior/exterior
- * y rota respecto a `previousMatchSpawns` (priorizando puntos no usados o permutando sin puntos fijos).
+ * Selecciona puntos distribuidos por round-robin entre edificios y zonas distintas,
+ * priorizando primero TODOS los puntos no usados en la partida previa y excluyendo coordenadas ya reservadas.
+ */
+function selectSpreadPoints(
+  pool: readonly Vec3[],
+  count: number,
+  previousKeys: ReadonlySet<string>,
+  rng: () => number,
+  excludeKeys?: ReadonlySet<string>,
+): Vec3[] {
+  const freshBuckets = new Map<string, Vec3[]>();
+  const usedBuckets = new Map<string, Vec3[]>();
+  const seen = new Set<string>(excludeKeys ?? []);
+  for (const p of pool) {
+    const key = spawnPointKey(p);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const zone = getSpawnZoneKey(p);
+    const target = previousKeys.has(key) ? usedBuckets : freshBuckets;
+    const list = target.get(zone) ?? [];
+    list.push(p);
+    target.set(zone, list);
+  }
+
+  const picked: Vec3[] = [];
+  const drainRoundRobin = (buckets: Map<string, Vec3[]>) => {
+    const queues = shuffleFisherYates([...buckets.values()], rng).map((list) => shuffleFisherYates(list, rng));
+    let cursor = 0;
+    while (picked.length < count) {
+      let progressed = false;
+      for (let i = 0; i < queues.length && picked.length < count; i += 1) {
+        const q = queues[(cursor + i) % queues.length];
+        if (q.length > 0) {
+          picked.push(q.shift()!);
+          progressed = true;
+        }
+      }
+      if (!progressed) break;
+      cursor += 1;
+    }
+  };
+
+  drainRoundRobin(freshBuckets);
+  if (picked.length < count) drainRoundRobin(usedBuckets);
+  return picked;
+}
+
+/**
+ * Genera el loot inicial de la partida escalado por jugadores humanos:
+ * - Mochilas: mínimo `Math.max(2, Math.ceil(humanPlayers / 2))` repartidas por edificios/zonas.
+ * - Botiquines: entre 6 y 8 distribuidos en edificios y zonas distintas (nunca todos en el mismo punto).
+ * - Utensilios/armas: al menos una copia de cada utensilio, rotando respecto a `previousMatchSpawns`.
  */
 export function generateWorldLoot(
   totalPlayers: number,
@@ -118,54 +181,78 @@ export function generateWorldLoot(
   const rng = typeof options === "function" ? options : (options.rng ?? Math.random);
   const previousMatchSpawns = typeof options === "function" ? undefined : options.previousMatchSpawns;
   const previousBackpackKeys = new Set<string>();
+  const previousMedkitKeys = new Set<string>();
   const previousLootKeys = new Set<string>();
   if (previousMatchSpawns) {
     for (const [key, itemKey] of previousMatchSpawns.entries()) {
       if (itemKey === "BACKPACK") previousBackpackKeys.add(key);
+      else if (itemKey === "MEDKIT") previousMedkitKeys.add(key);
       else previousLootKeys.add(key);
     }
   }
 
   const items: WorldItemLike[] = [];
-  const distribute = (count: number, points: readonly Vec3[], catalog: readonly string[], avoidFixed: boolean) => {
-    const assigned = Array.from({ length: count }, (_, i) => catalog[i % catalog.length]);
-    if (avoidFixed) avoidPreviousFixedItems(assigned, points, previousMatchSpawns);
-    for (let i = 0; i < count; i += 1) {
-      const p = points[i % points.length];
-      const repeat = Math.floor(i / points.length);
-      const itemKey = assigned[i];
-      const pos = repeat === 0
-        ? { x: p.x, y: Math.max(p.y, LOOT_MIN_Y), z: p.z }
-        : dropPosition(p, PLAYER_RADIUS * 2 * repeat, 0);
-      items.push({
-        id: `world_${itemKey}_${i + 1}`,
-        itemKey,
-        ...pos,
-        isBackpack: itemKey === "BACKPACK",
-      });
-    }
+  const usedCoordKeys = new Set<string>();
+  const placeItem = (itemKey: string, point: Vec3, seq: number, repeat = 0) => {
+    const pos = repeat === 0
+      ? { x: point.x, y: Math.max(point.y, LOOT_MIN_Y), z: point.z }
+      : dropPosition(point, PLAYER_RADIUS * 2 * repeat, 0);
+    usedCoordKeys.add(spawnPointKey(pos));
+    items.push({
+      id: `world_${itemKey}_${seq}`,
+      itemKey,
+      ...pos,
+      isBackpack: itemKey === "BACKPACK",
+    });
   };
 
-  const loot = shuffleFisherYates(
-    ITEMS.filter((item) => item.id !== "BACKPACK").map((item) => item.id),
-    rng,
-  );
   const population = Number.isFinite(totalPlayers) ? Math.max(0, Math.floor(totalPlayers)) : 0;
 
-  const backpackCount = getBackpackCount(population);
-  const backpackPoints = prioritizeRotatedSpawns(SPAWN_BACKPACK_POINTS, previousBackpackKeys, rng);
-  if (backpackCount === 1 && backpackPoints.length > 1 && previousBackpackKeys.has(spawnPointKey(backpackPoints[0]))) {
-    [backpackPoints[0], backpackPoints[1]] = [backpackPoints[1], backpackPoints[0]];
+  // 1) Mochilas: Math.max(2, Math.ceil(humanPlayers / 2)) en edificios/zonas distintas.
+  const backpackCount = getMatchBackpackCount(population);
+  const backpackPool = backpackCount <= SPAWN_BACKPACK_POINTS.length
+    ? SPAWN_BACKPACK_POINTS
+    : [...SPAWN_BACKPACK_POINTS, ...SPAWN_LOOT_POINTS];
+  const backpackPoints = selectSpreadPoints(backpackPool, backpackCount, previousBackpackKeys, rng);
+  for (let i = 0; i < backpackCount; i += 1) {
+    const p = backpackPoints[i % backpackPoints.length];
+    const repeat = Math.floor(i / backpackPoints.length);
+    placeItem("BACKPACK", p, i + 1, repeat);
   }
-  distribute(backpackCount, backpackPoints, ["BACKPACK"], false);
 
-  const interiorPoints = SPAWN_LOOT_POINTS.filter((p) => isInsideMainBuilding(p));
-  const exteriorPoints = SPAWN_LOOT_POINTS.filter((p) => !isInsideMainBuilding(p));
+  // 2) Botiquines: entre 6 y 8 distribuidos en edificios y zonas distintas del campus.
+  const medkitSpan = MEDKIT_SPAWN_MAX_COUNT - MEDKIT_SPAWN_MIN_COUNT + 1;
+  const medkitCount = MEDKIT_SPAWN_MIN_COUNT + Math.min(medkitSpan - 1, Math.floor(rng() * medkitSpan));
+  const medkitPoints = selectSpreadPoints(SPAWN_LOOT_POINTS, medkitCount, previousMedkitKeys, rng, usedCoordKeys);
+  for (let i = 0; i < medkitCount; i += 1) {
+    const p = medkitPoints[i % medkitPoints.length];
+    const repeat = Math.floor(i / medkitPoints.length);
+    placeItem("MEDKIT", p, i + 1, repeat);
+  }
+
+  // 3) Armas/utensilios: catálogo completo barajado y equilibrado entre interior y exterior.
+  const weapons = shuffleFisherYates(
+    ITEMS.filter((item) => item.id !== "BACKPACK" && item.id !== "MEDKIT").map((item) => item.id),
+    rng,
+  );
+  const remainingLootPoints = SPAWN_LOOT_POINTS.filter((p) => !usedCoordKeys.has(spawnPointKey(p)));
+  const weaponPool = remainingLootPoints.length > 0 ? remainingLootPoints : SPAWN_LOOT_POINTS;
+  const interiorPoints = weaponPool.filter((p) => isInsideMainBuilding(p));
+  const exteriorPoints = weaponPool.filter((p) => !isInsideMainBuilding(p));
   const balancedLootPoints = interleaveBalanced(
     prioritizeRotatedSpawns(interiorPoints, previousLootKeys, rng),
     prioritizeRotatedSpawns(exteriorPoints, previousLootKeys, rng),
   );
-  distribute(Math.max(loot.length, population * LOOT_PER_PLAYER), balancedLootPoints, loot, true);
+
+  const weaponCount = Math.max(weapons.length, population * LOOT_PER_PLAYER);
+  const assignedWeapons = Array.from({ length: weaponCount }, (_, i) => weapons[i % weapons.length]);
+  avoidPreviousFixedItems(assignedWeapons, balancedLootPoints, previousMatchSpawns);
+  for (let i = 0; i < weaponCount; i += 1) {
+    const p = balancedLootPoints[i % balancedLootPoints.length];
+    const repeat = Math.floor(i / balancedLootPoints.length);
+    placeItem(assignedWeapons[i], p, i + 1, repeat);
+  }
+
   return items;
 }
 

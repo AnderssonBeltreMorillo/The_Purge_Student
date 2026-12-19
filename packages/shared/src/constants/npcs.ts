@@ -50,29 +50,86 @@ const driver: NpcStats = {
   reactionMs: 380, detectionM: 13, speed: 0.68, evade: 0.35,
 };
 
-function entry(displayName: string, x: number, z: number, weapon: ItemId, hostile: NpcStats = normal) {
-  return { displayName, spawn: { x, y: 0, z } satisfies Vec3, weapon, hostile, allied: normal } as const;
+/** Identificadores de variante visual aplicada en cliente sobre un modelo GLB base. */
+export type NpcVisualVariant =
+  | "chofer_polo_navy"
+  | "chofer_sport_black"
+  | "chofer_shirt_gray"
+  | "chofer_sweater_green"
+  | "chofer_shirt_wine"
+  | "rosy_alt"
+  | "genao_bald";
+
+export interface NpcCatalogEntry {
+  readonly displayName: string;
+  readonly spawn: Vec3;
+  readonly weapon: ItemId;
+  readonly hostile: NpcStats;
+  readonly allied: NpcStats;
+  /** Nombre del archivo `.glb` base en `/models/characters/`. */
+  readonly baseModel: string;
+  /** Variante visual específica (solo para los 7 NPCs variantes). */
+  readonly variant?: NpcVisualVariant;
 }
 
-/** El identificador es también el nombre del GLB, sin extensión. Un docente por modelo. */
+function entry(
+  displayName: string,
+  x: number,
+  z: number,
+  weapon: ItemId,
+  hostile: NpcStats = normal,
+  baseModel?: string,
+  variant?: NpcVisualVariant,
+): NpcCatalogEntry {
+  return {
+    displayName,
+    spawn: { x, y: 0, z } satisfies Vec3,
+    weapon,
+    hostile,
+    allied: normal,
+    baseModel: baseModel ?? "",
+    ...(variant ? { variant } : {}),
+  };
+}
+
+/** Catálogo completo de 20 NPCs del campus (13 base + 7 variantes). */
 export const NPC_CATALOG = {
-  rosy_navarro: entry("Rosy Navarro", 16, -19, "BROOM", rosy),
-  rector_jimmy: entry("Rector Jimmy Rosario", -30, -14, "MOP", rector),
-  francisco_genao: entry("Francisco Genao", 20, 16, "BROOM", coordinator),
-  werner_olmos: entry("Werner Olmos", 24, 29, "MOP", coordinator),
-  virginia_mercedes_rymer: entry("Virginia Mercedes Rymer", -21, 22, "BROOM", coordinator),
-  chofer: entry("Chofer", -43, 48, "KEYBOARD", driver),
-  alex: entry("Docente Alex", 13, 25, "KEYBOARD"),
-  james: entry("Docente James", -34, 21, "ETHERNET_CABLE"),
-  jody: entry("Docente Jody", -39, -23, "PHOTO_CAMERA"),
-  leonard: entry("Docente Leonard", 11, -25, "KEYBOARD"),
-  louise: entry("Docente Louise", 49, 6, "PHOTO_CAMERA"),
-  megan: entry("Docente Megan", 43, 26, "ETHERNET_CABLE"),
-  roth: entry("Docente Roth", -8, -3, "KEYBOARD"),
-} as const;
+  rosy_navarro: entry("Rosy Navarro", 16, -19, "BROOM", rosy, "rosy_navarro"),
+  rector_jimmy: entry("Rector Jimmy Rosario", -30, -14, "MOP", rector, "rector_jimmy"),
+  francisco_genao: entry("Francisco Genao", 20, 16, "BROOM", coordinator, "francisco_genao"),
+  werner_olmos: entry("Werner Olmos", 24, 29, "MOP", coordinator, "werner_olmos"),
+  virginia_mercedes_rymer: entry("Virginia Mercedes Rymer", -21, 22, "BROOM", coordinator, "virginia_mercedes_rymer"),
+  chofer: entry("Chofer", -43, 48, "KEYBOARD", driver, "chofer"),
+  // 5 choferes adicionales con atuendos distintos reemplazando la camisa habitual
+  chofer_ruta_2: entry("Ramón Peguero", -8, 2, "KEYBOARD", driver, "chofer", "chofer_polo_navy"),
+  chofer_ruta_3: entry("Dionisio Vargas", 0, 3, "KEYBOARD", driver, "chofer", "chofer_sport_black"),
+  chofer_ruta_4: entry("Kelvin Santana", 8, 2, "KEYBOARD", driver, "chofer", "chofer_shirt_gray"),
+  chofer_ruta_5: entry("Eusebio Mejía", 0, -2, "KEYBOARD", driver, "chofer", "chofer_sweater_green"),
+  chofer_ruta_6: entry("Héctor Polanco", 6, -2, "KEYBOARD", driver, "chofer", "chofer_shirt_wine"),
+  // Variantes de Rosy Navarro y Francisco Genao
+  variante_rosy: entry("Camila Almonte", 24, 24, "BROOM", coordinator, "rosy_navarro", "rosy_alt"),
+  variante_genao: entry("Roberto Alcántara", 35, 24, "BROOM", coordinator, "francisco_genao", "genao_bald"),
+  // 7 docentes genéricos
+  alex: entry("Docente Alex", 13, 25, "KEYBOARD", normal, "alex"),
+  james: entry("Docente James", -34, 21, "ETHERNET_CABLE", normal, "james"),
+  jody: entry("Docente Jody", -39, -23, "PHOTO_CAMERA", normal, "jody"),
+  leonard: entry("Docente Leonard", 11, -25, "KEYBOARD", normal, "leonard"),
+  louise: entry("Docente Louise", 49, 6, "PHOTO_CAMERA", normal, "louise"),
+  megan: entry("Docente Megan", 43, 26, "ETHERNET_CABLE", normal, "megan"),
+  roth: entry("Docente Roth", -8, -3, "KEYBOARD", normal, "roth"),
+} as const satisfies Record<string, NpcCatalogEntry>;
 
 export type NpcModel = keyof typeof NPC_CATALOG;
 export const NPC_MODELS = Object.freeze(Object.keys(NPC_CATALOG) as NpcModel[]);
+export const NEW_NPC_MODELS = Object.freeze([
+  "chofer_ruta_2",
+  "chofer_ruta_3",
+  "chofer_ruta_4",
+  "chofer_ruta_5",
+  "chofer_ruta_6",
+  "variante_rosy",
+  "variante_genao",
+] as const satisfies readonly NpcModel[]);
 export const NAMED_NPC_MODELS = Object.freeze([
   "rosy_navarro",
   "rector_jimmy",
@@ -80,13 +137,16 @@ export const NAMED_NPC_MODELS = Object.freeze([
   "werner_olmos",
   "virginia_mercedes_rymer",
   "chofer",
+  ...NEW_NPC_MODELS,
 ] as const);
 export type NamedNpcModel = (typeof NAMED_NPC_MODELS)[number];
 export const isNamedNpcModel = (value: unknown): value is NamedNpcModel =>
   typeof value === "string" && (NAMED_NPC_MODELS as readonly string[]).includes(value);
 export const NPC_ANIMATIONS_URL = "/models/animations.glb";
-export const npcModelUrl = (model: NpcModel): string => `/models/characters/${model}.glb`;
+export const npcModelUrl = (model: NpcModel): string => `/models/characters/${NPC_CATALOG[model].baseModel || model}.glb`;
 export const characterModelUrl = npcModelUrl;
+export const getNpcVisualVariant = (model: string): NpcVisualVariant | undefined =>
+  isNpcModel(model) ? (NPC_CATALOG[model] as NpcCatalogEntry).variant : undefined;
 export const isNpcModel = (value: unknown): value is NpcModel =>
   typeof value === "string" && Object.hasOwn(NPC_CATALOG, value);
 

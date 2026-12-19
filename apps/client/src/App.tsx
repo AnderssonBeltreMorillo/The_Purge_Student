@@ -67,7 +67,7 @@ function AudioBridge(): null {
 function PhaseCleanup(): null {
   const phase = useGameStore((s) => s.phase);
   useEffect(() => {
-    useGameStore.setState({ error: null, notification: null });
+    useGameStore.getState().clearToasts();
   }, [phase]);
   return null;
 }

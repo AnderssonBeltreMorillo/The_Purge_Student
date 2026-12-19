@@ -12,10 +12,16 @@ import { ItemModel } from "./ItemModel";
 import { MixamoAvatar, type MixamoAnimState } from "./MixamoAvatar";
 import { NpcAvatar } from "./NpcAvatar";
 
-function npcStatus(player: PlayerSnapshot, phase: string): "Aliado" | "Hostil" | "Reclutable" | "Chofer" | "Caído" {
+function npcStatus(
+  player: PlayerSnapshot,
+  phase: string,
+  myTeamId: string,
+): "Aliado" | "Rival" | "Hostil" | "Reclutable" | "Chofer" | "Caído" {
   if (!player.isAlive) return "Caído";
-  if (player.npcModel === "chofer" && !player.teamId) return "Chofer";
-  if (isNpcRecruited(player.teamId)) return "Aliado";
+  if (isNpcRecruited(player.teamId)) {
+    return myTeamId && player.teamId === myTeamId ? "Aliado" : "Rival";
+  }
+  if (player.npcModel.startsWith("chofer") && !player.teamId) return "Chofer";
   if (phase === "PRE_PURGE") return "Reclutable";
   return "Hostil";
 }
@@ -23,18 +29,20 @@ function npcStatus(player: PlayerSnapshot, phase: string): "Aliado" | "Hostil" |
 function Avatar({
   player,
   local = false,
+  myTeamId = "",
   firstPersonRef,
   stateRef,
 }: {
   player: PlayerSnapshot;
   local?: boolean;
+  myTeamId?: string;
   firstPersonRef?: RefObject<boolean>;
   stateRef?: RefObject<MixamoAnimState | null>;
 }) {
   const phase = useGameStore((s) => s.phase);
   if (player.npcModel) {
     return <NpcAvatar model={player.npcModel as NpcModel} name={player.displayName}
-      status={npcStatus(player, phase)} state={player.animState} hp={player.hp} maxHp={player.maxHp}
+      status={npcStatus(player, phase, myTeamId)} state={player.animState} hp={player.hp} maxHp={player.maxHp}
       grounded={player.grounded} item={player.handItemId} attackAt={player.lastAttackAt} />;
   }
   return <MixamoAvatar
@@ -56,7 +64,7 @@ function Avatar({
   />;
 }
 
-function RemoteAvatar({ player }: { player: PlayerSnapshot }) {
+function RemoteAvatar({ player, myTeamId }: { player: PlayerSnapshot; myTeamId: string }) {
   const group = useRef<Group>(null);
   const health = useRef<Group>(null);
   const target = useMemo(() => new Vector3(), []);
@@ -75,7 +83,7 @@ function RemoteAvatar({ player }: { player: PlayerSnapshot }) {
   });
   return (
     <group ref={group}>
-      <Avatar player={player} />
+      <Avatar player={player} myTeamId={myTeamId} />
       <group ref={health} position={[0, 2.16, 0]}>
         <mesh><planeGeometry args={[0.82, 0.064]} /><meshBasicMaterial color="#102340" /></mesh>
         <mesh position={[(pct - 1) * 0.4, 0, 0.005]} scale-x={pct}>
@@ -185,9 +193,10 @@ export function CharacterController(): React.JSX.Element {
       if (!playing || modal || event.pointerType === "touch") return;
       if (document.pointerLockElement !== canvas) {
         if (event.button === 0) {
-          void canvas.requestPointerLock?.()?.catch(() => useGameStore.setState({
-            notification: "No se pudo capturar el cursor. Haz clic de nuevo o usa las flechas.",
-          }));
+          void canvas.requestPointerLock?.()?.catch(() => useGameStore.getState().pushToast(
+            "info",
+            "No se pudo capturar el cursor. Haz clic de nuevo o usa las flechas.",
+          ));
         }
         return;
       }
@@ -317,10 +326,11 @@ export function CharacterController(): React.JSX.Element {
     }
   });
 
+  const myTeamId = me?.teamId ?? "";
   return <group name="PLAYERS">
     {players.filter((p) => p.isAlive).map((p) => p.sessionId === sessionId
-      ? <group key={p.sessionId} ref={local}><Avatar player={p} local firstPersonRef={firstPersonRef} stateRef={localAnimStateRef} /></group>
-      : <RemoteAvatar key={p.sessionId} player={p} />)}
+      ? <group key={p.sessionId} ref={local}><Avatar player={p} local myTeamId={myTeamId} firstPersonRef={firstPersonRef} stateRef={localAnimStateRef} /></group>
+      : <RemoteAvatar key={p.sessionId} player={p} myTeamId={myTeamId} />)}
     {shots.map((shot) => <Projectile key={shot.worldItemId} shot={shot} />)}
   </group>;
 }

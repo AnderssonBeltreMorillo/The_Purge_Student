@@ -17,6 +17,7 @@ export function LoginScreen(): React.JSX.Element {
   const authLoading = useGameStore((s) => s.authLoading);
   const profile = useGameStore((s) => s.profile);
   const isAdmin = useGameStore((s) => s.isAdmin);
+  const toggleAdminPanel = useGameStore((s) => s.toggleAdminPanel);
   const gameEnabled = useGameStore((s) => s.gameEnabled);
   const maintenanceMessage = useGameStore((s) => s.maintenanceMessage);
   const requestOtpCode = useGameStore((s) => s.requestOtpCode);
@@ -255,6 +256,16 @@ export function LoginScreen(): React.JSX.Element {
                 {profile.matricula} · <span className="text-slate-400">{profile.email}</span>
               </p>
             </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={toggleAdminPanel}
+                title="Panel Director de Juego (F9)"
+                className="shrink-0 rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/30"
+              >
+                Admin
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void logout()}

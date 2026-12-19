@@ -5,7 +5,7 @@ import type { AnimState, NpcModel } from "@purge/shared";
 import { MixamoAvatar } from "./MixamoAvatar";
 
 const colors = {
-  Aliado: "#55f0be", Hostil: "#ff8d78", Reclutable: "#ffda74",
+  Aliado: "#55f0be", Rival: "#ff5c39", Hostil: "#ff8d78", Reclutable: "#ffda74",
   Chofer: "#7bdcff", "Caído": "#c1c8d6",
 } as const;
 type Status = keyof typeof colors;
@@ -25,27 +25,27 @@ interface Props {
 function makePlate({ name, status, hp, maxHp }: Props) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
-  const font = "bold 42px Arial, sans-serif";
+  const font = "bold 30px Arial, sans-serif";
   ctx.font = font;
-  canvas.width = Math.max(290, Math.ceil(ctx.measureText(name).width) + 56);
-  canvas.height = hp === undefined ? 100 : 116;
+  canvas.width = Math.max(196, Math.ceil(ctx.measureText(name).width) + 32);
+  canvas.height = hp === undefined ? 68 : 80;
   const w = canvas.width, accent = colors[status];
-  ctx.fillStyle = "#08192aed";
+  ctx.fillStyle = "#08192ae6";
   ctx.beginPath();
-  ctx.roundRect(0, 0, w, canvas.height, 21);
+  ctx.roundRect(0, 0, w, canvas.height, 14);
   ctx.fill();
   ctx.textAlign = "center";
   ctx.fillStyle = "#ffffff";
   ctx.font = font;
-  ctx.fillText(name, w / 2, 47);
+  ctx.fillText(name, w / 2, 32);
   ctx.fillStyle = accent;
-  ctx.font = "bold 28px Arial, sans-serif";
-  ctx.fillText(status === "Chofer" ? "NPC - CHOFER" : "NPC - " + status.toUpperCase(), w / 2, 83);
+  ctx.font = "bold 20px Arial, sans-serif";
+  ctx.fillText(status === "Chofer" ? "NPC - CHOFER" : "NPC - " + status.toUpperCase(), w / 2, 56);
   if (hp !== undefined && maxHp) {
     ctx.fillStyle = "#3b5063";
-    ctx.fillRect(22, 96, w - 44, 8);
+    ctx.fillRect(16, 66, w - 32, 6);
     ctx.fillStyle = accent;
-    ctx.fillRect(22, 96, (w - 44) * hp / maxHp, 8);
+    ctx.fillRect(16, 66, (w - 32) * hp / maxHp, 6);
   }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -64,12 +64,12 @@ function Nameplate({ props, head }: { props: Props; head: React.RefObject<Object
     if (head.current) {
       head.current.getWorldPosition(point);
       label.position.copy(label.parent.worldToLocal(point));
-      label.position.y += status === "Caído" ? 0.23 : 0.38;
+      label.position.y += status === "Caído" ? 0.18 : 0.30;
     } else {
-      label.position.set(0, props.state === "seated" ? 1.5 : 1.95, 0);
+      label.position.set(0, props.state === "seated" ? 1.45 : 1.9, 0);
     }
     const distance = camera.position.distanceTo(label.getWorldPosition(point));
-    const h = Math.min(0.84, Math.max(0.22, distance * 0.05));
+    const h = Math.min(0.56, Math.max(0.15, distance * 0.033));
     label.scale.set(h * texture.image.width / texture.image.height, h, 1);
   });
   return (

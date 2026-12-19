@@ -31,6 +31,7 @@ interface TeamRow extends RankableMetrics {
 export function MatchSummaryModal({ players, teams, sessionId, winnerType, winnerId, winnerName }: Props): React.JSX.Element {
   const me = players.find((p) => p.sessionId === sessionId) ?? null;
   const host = useGameStore((s) => s.hostSessionId);
+  const ranked = useGameStore((s) => s.ranked);
   const disconnect = useGameStore((s) => s.disconnect);
   const [view, setView] = useState<"individual" | "teams">("individual");
   const myXpPct = me && me.xpForNextLevel > 0 ? Math.max(0, Math.min(100, (me.xpIntoCurrentLevel / me.xpForNextLevel) * 100)) : 0;
@@ -160,10 +161,17 @@ export function MatchSummaryModal({ players, teams, sessionId, winnerType, winne
   return (
     <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
       <div role="dialog" aria-label="Fin de partida" aria-modal="true" className="max-h-[92dvh] w-full max-w-5xl overflow-auto rounded-2xl border border-amber-400/40 bg-slate-950/95 p-5 shadow-2xl">
-        <p className="text-xs font-bold uppercase tracking-[0.25em] text-amber-300">Fin de partida</p>
+        <p className="text-xs font-bold uppercase tracking-[0.25em] text-amber-300">
+          Fin de partida{!ranked ? " · Modo Práctica" : ""}
+        </p>
         <h2 className="mt-1 text-2xl font-black text-white">
           Ganador: {winnerType === "TEAM" ? winnerName : winnerType === "SOLO" ? winnerName : "Sin ganador"}
         </h2>
+        {!ranked && (
+          <p className="mt-2 rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-xs text-amber-100">
+            Modo Práctica: esta partida no suma puntos, kills, victorias ni XP al ranking global.
+          </p>
+        )}
 
         {me && (
           <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/70 px-4 py-3">

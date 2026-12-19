@@ -215,6 +215,76 @@
 .lock-hint { top: 58%; }
 .hud-notice { top: 18%; max-width: 40vw; border-color: #ffd870aa; }
 .hud-notice.error { color: #ffd9d9; border-color: #ff788f; }
+.hud-btn.admin-pill {
+  background: #422706f0;
+  color: #fde68a;
+  border-color: #f59e0b99;
+  padding: 5px 11px;
+  min-height: 32px;
+}
+.practice-banner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(var(--pad) + 92px);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #3d2305eb;
+  border: 1px solid #f59e0bb8;
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  max-width: calc(100% - 2 * var(--pad));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rivalry-card {
+  position: absolute;
+  top: calc(var(--pad) + 150px);
+  left: var(--pad);
+  width: clamp(190px, 25vw, 300px);
+  padding: 9px 12px;
+  border-left: 3px solid #38bdf8;
+}
+.rivalry-card.danger { border-left-color: #ff6b7a; }
+.rivalry-card.ahead { border-left-color: #34d399; }
+.rivalry-card.tied { border-left-color: #fbbf24; }
+.npc-vote-card {
+  position: absolute;
+  top: calc(var(--pad) + 124px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(350px, 90vw);
+  padding: 12px 15px;
+  border-top: 3px solid #34d399;
+  pointer-events: auto;
+  z-index: 25;
+}
+.hud-toast-stack {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 20%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(42vw, 440px);
+  z-index: 20;
+}
+.hud-notice-item {
+  background: var(--glass);
+  border: 1px solid #ffd870aa;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px #02071b33;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+.hud-notice-item.error { color: #ffd9d9; border-color: #ff788f; }
 .spectating { bottom: var(--edge); padding: 16px 28px; }
 .spectating p { overflow-wrap: anywhere; }
 .hud-overlay {

@@ -1,8 +1,10 @@
 import {
   INITIAL_GAME_PHASE, BASE_HEALTH, XP_PER_LEVEL_BASE, PING_INTERVAL_MS,
   DEFAULT_CHARACTER_APPEARANCE,
-  CLIENT_MESSAGES, SERVER_MESSAGES, type AdminAnnouncementPayload, type AttackIntentPayload, type AnimState, type AttackStyle,
-  type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload,
+  CLIENT_MESSAGES, ROOM_CLOSE_CODES, SERVER_MESSAGES,
+  type AdminAnnouncementPayload, type AttackIntentPayload, type AnimState, type AttackStyle,
+  type CombatFeedbackPayload, type HeadToHeadSyncPayload, type KillFeedPayload,
+  type MergeProposalKind, type ProjectilePayload,
   type PongPayload, type SwapHandWithSlotPayload,
   ROOM_NAME,
   isGamePhase,
@@ -127,6 +129,8 @@ export interface TeamSnapshot {
 
 export interface MergeProposalSnapshot {
   readonly id: string;
+  readonly kind: MergeProposalKind;
+  readonly targetSessionId: string;
   readonly requesterSessionId: string;
   readonly pendingVoterIds: readonly string[];
   readonly acceptedIds: readonly string[];
@@ -137,6 +141,7 @@ export interface MergeProposalSnapshot {
 export interface PurgeRoomSnapshot {
   readonly hostSessionId: string;
   readonly phase: GamePhase;
+  readonly ranked: boolean;
   readonly playersCount: number;
   readonly phaseEndsAt: number;
   readonly players: readonly PlayerSnapshot[];
@@ -161,6 +166,8 @@ export interface PurgeRoomHandlers {
   readonly onError: (message: string) => void;
   readonly onNotification?: (message: string) => void;
   readonly onAnnouncement?: (payload: AdminAnnouncementPayload) => void;
+  readonly onHeadToHead?: (payload: HeadToHeadSyncPayload) => void;
+  readonly onKicked?: (reason: string) => void;
 }
 
 export interface JoinOptions {
@@ -251,10 +258,11 @@ interface CorpseLike {
 }
 
 interface TeamLike { id?: string; teamNumber?: number; name?: string; points?: number; memberSessionIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; }
-interface MergeProposalLike { id?: string; requesterSessionId?: string; pendingVoterIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; acceptedIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; rejectedIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; expiresAt?: number; }
+interface MergeProposalLike { id?: string; kind?: string; targetSessionId?: string; requesterSessionId?: string; pendingVoterIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; acceptedIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; rejectedIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; expiresAt?: number; }
 interface PurgeRoomStateLike {
   hostSessionId?: string;
   phase?: GamePhase;
+  ranked?: boolean;
   playersCount?: number;
   phaseEndsAt?: number;
   players?: { forEach?: (cb: (p: PlayerStateLike, key: string) => void) => void };
@@ -397,6 +405,8 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
     mp.forEach((pr: MergeProposalLike, key: string) => {
       mergeProposals.push({
         id: typeof pr.id === "string" && pr.id ? pr.id : key,
+        kind: pr.kind === "NPC_RECRUIT" ? "NPC_RECRUIT" : "MERGE",
+        targetSessionId: typeof pr.targetSessionId === "string" ? pr.targetSessionId : "",
         requesterSessionId: typeof pr.requesterSessionId === "string" ? pr.requesterSessionId : "",
         pendingVoterIds: toStringArray(pr.pendingVoterIds),
         acceptedIds: toStringArray(pr.acceptedIds),
@@ -408,6 +418,7 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
   return {
     hostSessionId: state?.hostSessionId ?? "",
     phase: isGamePhase(state?.phase) ? state.phase : INITIAL_GAME_PHASE,
+    ranked: state?.ranked === true,
     playersCount: typeof state?.playersCount === "number" ? state.playersCount : players.length,
     phaseEndsAt: typeof state?.phaseEndsAt === "number" ? state.phaseEndsAt : 0,
     players,
@@ -426,6 +437,10 @@ export class ColyseusRoomClient {
   readonly url: string;
   private room: Room<PurgeRoomStateLike> | null = null;
   private leavingIntentionally = false;
+  private reconnectionToken: string | null = null;
+  private lastPhase: GamePhase = INITIAL_GAME_PHASE;
+  private kickedByServer = false;
+  private reconnecting = false;
 
   constructor(url: string = SERVER_URL) {
     this.url = url;
@@ -439,8 +454,136 @@ export class ColyseusRoomClient {
     return this.room;
   }
 
+  private attachRoom(room: Room<PurgeRoomStateLike>, handlers: PurgeRoomHandlers): void {
+    this.room = room;
+    this.leavingIntentionally = false;
+    this.kickedByServer = false;
+    this.reconnectionToken = typeof room.reconnectionToken === "string" ? room.reconnectionToken : null;
+    handlers.onSessionId(room.sessionId);
+
+    const emitState = (state: PurgeRoomStateLike | undefined): void => {
+      const snap = toSnapshot(state);
+      this.lastPhase = snap.phase;
+      handlers.onState(snap);
+    };
+
+    room.onStateChange((state) => emitState(state));
+    emitState(room.state);
+    handlers.onStatus("CONNECTED");
+
+    room.onMessage(SERVER_MESSAGES.COMBAT_FEEDBACK, handlers.onFeedback);
+    room.onMessage(SERVER_MESSAGES.KILL_FEED, handlers.onFeed);
+    room.onMessage(SERVER_MESSAGES.PROJECTILE, handlers.onProjectile);
+    room.onMessage(SERVER_MESSAGES.PONG, ({ sentAt, serverAt }: PongPayload) => {
+      const receivedAt = Date.now();
+      handlers.onPing(receivedAt - sentAt, serverAt - Math.round((sentAt + receivedAt) / 2));
+    });
+    const ping = () => this.send(CLIENT_MESSAGES.PING, Date.now());
+    ping();
+    const timer = window.setInterval(ping, PING_INTERVAL_MS);
+
+    room.onMessage(SERVER_MESSAGES.ERROR, (payload: { code?: string; message?: string }) => {
+      if (payload?.code === "KICKED" || payload?.code === "BANNED" || payload?.code === "MAINTENANCE") {
+        this.kickedByServer = true;
+        this.reconnectionToken = null;
+      }
+      if (payload && typeof payload.message === "string") {
+        handlers.onError(payload.message);
+      }
+    });
+    room.onMessage(SERVER_MESSAGES.NOTIFICATION, (payload: { message?: string }) => {
+      if (payload && typeof payload.message === "string") {
+        handlers.onNotification?.(payload.message);
+      }
+    });
+    room.onMessage(SERVER_MESSAGES.ADMIN_ANNOUNCEMENT, (payload: AdminAnnouncementPayload) => {
+      if (payload && typeof payload.message === "string") {
+        handlers.onAnnouncement?.(payload);
+      }
+    });
+    room.onMessage(SERVER_MESSAGES.HEAD_TO_HEAD_SYNC, (payload: HeadToHeadSyncPayload) => {
+      if (payload && payload.records) {
+        handlers.onHeadToHead?.(payload);
+      }
+    });
+
+    room.onError((code, message) => {
+      handlers.onError(`Error de sala (${code}): ${message ?? "desconocido"}`);
+    });
+
+    room.onLeave((code) => {
+      window.clearInterval(timer);
+      if (this.room && this.room !== room) return;
+      this.room = null;
+      if (this.leavingIntentionally) return;
+
+      const isKickClose = code === ROOM_CLOSE_CODES.KICKED;
+      const isNoReconnectClose =
+        isKickClose ||
+        code === ROOM_CLOSE_CODES.BANNED ||
+        code === ROOM_CLOSE_CODES.MAINTENANCE ||
+        code === 1000 ||
+        this.kickedByServer;
+
+      if (isKickClose) {
+        this.reconnectionToken = null;
+        handlers.onKicked?.("Fuiste expulsado de la sala");
+        handlers.onStatus("DISCONNECTED");
+        return;
+      }
+
+      if (isNoReconnectClose) {
+        this.reconnectionToken = null;
+        handlers.onStatus("DISCONNECTED");
+        return;
+      }
+
+      const inGameplay =
+        this.lastPhase === "PRE_PURGE" ||
+        this.lastPhase === "PURGE_ACTIVE" ||
+        this.lastPhase === "PURGE_PAUSE";
+
+      if (inGameplay && this.reconnectionToken && !this.reconnecting) {
+        void this.attemptTemporaryReconnect(this.reconnectionToken, handlers);
+        return;
+      }
+
+      this.reconnectionToken = null;
+      handlers.onStatus("DISCONNECTED");
+    });
+  }
+
+  private async attemptTemporaryReconnect(token: string, handlers: PurgeRoomHandlers): Promise<void> {
+    this.reconnecting = true;
+    handlers.onStatus("CONNECTING");
+    handlers.onNotification?.("Conexión perdida · Reconectando a tu partida...");
+    const delays = [1200, 2500, 4000, 5000, 6000];
+    try {
+      const client = new Client(this.url);
+      for (const waitMs of delays) {
+        if (this.leavingIntentionally || this.kickedByServer) return;
+        await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+        if (this.leavingIntentionally || this.kickedByServer) return;
+        try {
+          const resumed = await client.reconnect<PurgeRoomStateLike>(token);
+          this.reconnecting = false;
+          this.attachRoom(resumed, handlers);
+          handlers.onNotification?.("Reconectado a tu partida.");
+          return;
+        } catch {
+          // Seguir intentando dentro de la ventana de 30 s.
+        }
+      }
+    } finally {
+      this.reconnecting = false;
+    }
+    this.reconnectionToken = null;
+    handlers.onStatus("DISCONNECTED");
+    handlers.onError("Se perdió la conexión con la partida.");
+  }
+
   async connect(handlers: PurgeRoomHandlers, options: JoinOptions): Promise<void> {
-    if (this.room) return;
+    if (this.room || this.reconnecting) return;
     if (!options.token || !options.token.trim()) {
       handlers.onStatus("DISCONNECTED");
       handlers.onError("Debes iniciar sesión con tu correo institucional @itla.edu.do.");
@@ -450,59 +593,10 @@ export class ColyseusRoomClient {
     try {
       const client = new Client(this.url);
       const room = await client.joinOrCreate<PurgeRoomStateLike>(ROOM_NAME, options);
-      this.room = room;
-      this.leavingIntentionally = false;
-      handlers.onSessionId(room.sessionId);
-
-      const emitState = (state: PurgeRoomStateLike | undefined): void => {
-        handlers.onState(toSnapshot(state));
-      };
-
-      room.onStateChange((state) => emitState(state));
-      emitState(room.state);
-      handlers.onStatus("CONNECTED");
-
-      room.onMessage(SERVER_MESSAGES.COMBAT_FEEDBACK, handlers.onFeedback);
-      room.onMessage(SERVER_MESSAGES.KILL_FEED, handlers.onFeed);
-      room.onMessage(SERVER_MESSAGES.PROJECTILE, handlers.onProjectile);
-      room.onMessage(SERVER_MESSAGES.PONG, ({ sentAt, serverAt }: PongPayload) => {
-        const receivedAt = Date.now();
-        handlers.onPing(receivedAt - sentAt, serverAt - Math.round((sentAt + receivedAt) / 2));
-      });
-      const ping = () => this.send(CLIENT_MESSAGES.PING, Date.now());
-      ping();
-      const timer = window.setInterval(ping, PING_INTERVAL_MS);
-
-      room.onMessage(SERVER_MESSAGES.ERROR, (payload: { message?: string }) => {
-        if (payload && typeof payload.message === "string") {
-          handlers.onError(payload.message);
-        }
-      });
-      room.onMessage(SERVER_MESSAGES.NOTIFICATION, (payload: { message?: string }) => {
-        if (payload && typeof payload.message === "string") {
-          handlers.onNotification?.(payload.message);
-        }
-      });
-      room.onMessage(SERVER_MESSAGES.ADMIN_ANNOUNCEMENT, (payload: AdminAnnouncementPayload) => {
-        if (payload && typeof payload.message === "string") {
-          handlers.onAnnouncement?.(payload);
-        }
-      });
-
-      room.onError((code, message) => {
-        handlers.onError(`Error de sala (${code}): ${message ?? "desconocido"}`);
-      });
-
-      room.onLeave(() => {
-        window.clearInterval(timer);
-        if (this.room && this.room !== room) return;
-        this.room = null;
-        if (!this.leavingIntentionally) {
-          handlers.onStatus("DISCONNECTED");
-        }
-      });
+      this.attachRoom(room, handlers);
     } catch (error) {
       this.room = null;
+      this.reconnectionToken = null;
       handlers.onStatus("DISCONNECTED");
       handlers.onError(error instanceof Error ? error.message : String(error));
     }
@@ -510,6 +604,7 @@ export class ColyseusRoomClient {
 
   async disconnect(): Promise<void> {
     this.leavingIntentionally = true;
+    this.reconnectionToken = null;
     const room = this.room;
     this.room = null;
     if (room) {

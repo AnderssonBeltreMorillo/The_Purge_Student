@@ -34,6 +34,8 @@ export class GameState extends Schema {
   @type({ map: TeamState }) teams = new MapSchema<TeamState>();
   @type({ map: MergeProposalState }) mergeProposals = new MapSchema<MergeProposalState>();
   @type("number") purgeCycleCount = 0;
+  /** True solo en partidas competitivas con >= 2 estudiantes humanos en bandos rivales. */
+  @type("boolean") ranked = false;
   @type("string") winnerType: "" | "SOLO" | "TEAM" = "";
   @type("string") winnerId = "";
   @type("string") winnerName = "";

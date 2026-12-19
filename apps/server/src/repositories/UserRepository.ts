@@ -9,6 +9,7 @@ import {
   sanitizeDisplayName,
   type BannedAccountSummary,
   type CharacterAppearance,
+  type HeadToHeadRecord,
   type LeaderboardResponse,
   type PersistentUserStats,
   type UserProfileRecord,
@@ -55,6 +56,11 @@ export interface UserRepository {
   getBannedUsers(): Promise<BannedAccountSummary[]>;
   applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null>;
   getLeaderboard(limit?: number, currentUserIdOrEmail?: string | null): Promise<LeaderboardResponse>;
+  recordHeadToHeadKill(
+    killerEmail: string,
+    victimEmail: string,
+  ): Promise<{ readonly killer: HeadToHeadRecord; readonly victim: HeadToHeadRecord } | null>;
+  getHeadToHead(email: string): Promise<Record<string, HeadToHeadRecord>>;
 }
 
 function nowIso(): string {
@@ -217,9 +223,11 @@ function toBannedSummary(raw: Partial<StoredUserDoc> & { userId: string }): Bann
 
 export class InMemoryUserRepository implements UserRepository {
   private readonly users = new Map<string, StoredUserDoc>();
+  private readonly headToHead = new Map<string, Map<string, HeadToHeadRecord>>();
 
   clear(): void {
     this.users.clear();
+    this.headToHead.clear();
   }
 
   async getOrCreateByEmail(input: EmailUserInput): Promise<UserProfileRecord> {
@@ -369,6 +377,56 @@ export class InMemoryUserRepository implements UserRepository {
       .filter((doc) => doc.email.length > 0)
       .map((doc) => toProfileRecord(doc));
     return buildLeaderboardResponse(profiles, limit, currentUserIdOrEmail);
+  }
+
+  async recordHeadToHeadKill(
+    killerEmail: string,
+    victimEmail: string,
+  ): Promise<{ readonly killer: HeadToHeadRecord; readonly victim: HeadToHeadRecord } | null> {
+    const killerKey = normalizeEmail(killerEmail);
+    const victimKey = normalizeEmail(victimEmail);
+    if (!killerKey || !victimKey || killerKey === victimKey) return null;
+    const updatedAt = nowIso();
+
+    let killerMap = this.headToHead.get(killerKey);
+    if (!killerMap) {
+      killerMap = new Map();
+      this.headToHead.set(killerKey, killerMap);
+    }
+    const prevKiller = killerMap.get(victimKey) ?? { wins: 0, losses: 0 };
+    const nextKiller: HeadToHeadRecord = {
+      wins: prevKiller.wins + 1,
+      losses: prevKiller.losses,
+      updatedAt,
+    };
+    killerMap.set(victimKey, nextKiller);
+
+    let victimMap = this.headToHead.get(victimKey);
+    if (!victimMap) {
+      victimMap = new Map();
+      this.headToHead.set(victimKey, victimMap);
+    }
+    const prevVictim = victimMap.get(killerKey) ?? { wins: 0, losses: 0 };
+    const nextVictim: HeadToHeadRecord = {
+      wins: prevVictim.wins,
+      losses: prevVictim.losses + 1,
+      updatedAt,
+    };
+    victimMap.set(killerKey, nextVictim);
+
+    return { killer: nextKiller, victim: nextVictim };
+  }
+
+  async getHeadToHead(email: string): Promise<Record<string, HeadToHeadRecord>> {
+    const key = normalizeEmail(email);
+    if (!key) return {};
+    const map = this.headToHead.get(key);
+    if (!map) return {};
+    const out: Record<string, HeadToHeadRecord> = {};
+    for (const [rival, rec] of map.entries()) {
+      out[rival] = { wins: rec.wins, losses: rec.losses, ...(rec.updatedAt ? { updatedAt: rec.updatedAt } : {}) };
+    }
+    return out;
   }
 }
 
@@ -578,6 +636,58 @@ export class FirestoreUserRepository implements UserRepository {
       profiles.push(toProfileRecord({ ...data, userId: doc.id, email }));
     }
     return buildLeaderboardResponse(profiles, limit, currentUserIdOrEmail);
+  }
+
+  async recordHeadToHeadKill(
+    killerEmail: string,
+    victimEmail: string,
+  ): Promise<{ readonly killer: HeadToHeadRecord; readonly victim: HeadToHeadRecord } | null> {
+    const killerKey = normalizeEmail(killerEmail);
+    const victimKey = normalizeEmail(victimEmail);
+    if (!killerKey || !victimKey || killerKey === victimKey) return null;
+    const db = getFirestoreDb();
+    if (!db) throw new Error("Firestore no configurado");
+
+    const killerRef = this.col().doc(killerKey).collection("head_to_head").doc(victimKey);
+    const victimRef = this.col().doc(victimKey).collection("head_to_head").doc(killerKey);
+    const updatedAt = nowIso();
+
+    return db.runTransaction(async (tx) => {
+      const [kSnap, vSnap] = await Promise.all([tx.get(killerRef), tx.get(victimRef)]);
+      const kData = kSnap.exists ? (kSnap.data() as Partial<HeadToHeadRecord>) : {};
+      const vData = vSnap.exists ? (vSnap.data() as Partial<HeadToHeadRecord>) : {};
+      const killer: HeadToHeadRecord = {
+        wins: Math.max(0, Math.floor(Number(kData.wins ?? 0))) + 1,
+        losses: Math.max(0, Math.floor(Number(kData.losses ?? 0))),
+        updatedAt,
+      };
+      const victim: HeadToHeadRecord = {
+        wins: Math.max(0, Math.floor(Number(vData.wins ?? 0))),
+        losses: Math.max(0, Math.floor(Number(vData.losses ?? 0))) + 1,
+        updatedAt,
+      };
+      tx.set(killerRef, killer, { merge: true });
+      tx.set(victimRef, victim, { merge: true });
+      return { killer, victim };
+    });
+  }
+
+  async getHeadToHead(email: string): Promise<Record<string, HeadToHeadRecord>> {
+    const key = normalizeEmail(email);
+    if (!key) return {};
+    const snap = await this.col().doc(key).collection("head_to_head").get();
+    const out: Record<string, HeadToHeadRecord> = {};
+    for (const doc of snap.docs) {
+      const data = doc.data() as Partial<HeadToHeadRecord>;
+      const rival = normalizeEmail(doc.id);
+      if (!rival) continue;
+      out[rival] = {
+        wins: Math.max(0, Math.floor(Number(data.wins ?? 0))),
+        losses: Math.max(0, Math.floor(Number(data.losses ?? 0))),
+        ...(typeof data.updatedAt === "string" && data.updatedAt ? { updatedAt: data.updatedAt } : {}),
+      };
+    }
+    return out;
   }
 }
 

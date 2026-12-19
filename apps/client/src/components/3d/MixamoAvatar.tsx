@@ -45,6 +45,7 @@ import {
   OWNER_MAGIC_ATTACK_COOLDOWN_MS,
   characterModelUrl,
   getItemDefinition,
+  getNpcVisualVariant,
   isItemId,
   isNamedNpcModel,
   isOwnerModelId,
@@ -67,6 +68,7 @@ import {
   type OwnerFbxTemplate,
 } from "../../utils/fbxAnimations";
 import { ItemModel } from "./ItemModel";
+import { applyNpcVisualVariant } from "./npcVariants";
 import { OwnerHandMagicEffects, TelekineticWeapon } from "./OwnerMagicEffects";
 
 export type MixamoAnimState = AnimState | "hit" | "jump" | "death" | "pickup";
@@ -535,6 +537,7 @@ function GlbRig({
     const spine2 = findBone(root, ["mixamorigSpine2", "Spine2", "mixamorigSpine1", "Spine1"], /spine2$/i);
 
     const handWorldScale = hand ? Math.max(0.0001, hand.getWorldScale(new Vector3()).x) : 0.01;
+    const headWorldScale = head ? Math.max(0.0001, head.getWorldScale(new Vector3()).x) : 0.01;
     const spineWorldScale = spine2 ? Math.max(0.0001, spine2.getWorldScale(new Vector3()).x) : 0.01;
     const mixer = new AnimationMixer(root);
     const targetMeta = getCachedSkeletonMeta(root);
@@ -551,6 +554,7 @@ function GlbRig({
       mixer,
       targetMeta,
       retargetedExtras: new Map<ExtraFbxAnimKey, AnimationClip>(),
+      headWorldScale,
       gripScale: 0.82 / handWorldScale,
       gripOffsetY: 0.07 / handWorldScale,
       packScale: 0.88 / spineWorldScale,
@@ -591,10 +595,11 @@ function GlbRig({
     };
   }, [headTarget, instance, props.headRef]);
 
-  // Tintes de ropa (solo prendas de modelos jugables, nunca los 6 NPCs nombrados ni rostro/piel/cabello).
+  // Variantes visuales de los 7 NPCs nuevos y tintes de ropa de modelos jugables.
   useEffect(() => {
     const ownedMaterials: Material[] = [];
     const ownedGeometries: BufferGeometry[] = [];
+    const ownedTextures: Array<{ dispose(): void }> = [];
 
     const restore = () => {
       for (const orig of instance.meshOriginals) {
@@ -603,7 +608,17 @@ function GlbRig({
       }
       for (const mat of ownedMaterials) mat.dispose();
       for (const geo of ownedGeometries) geo.dispose();
+      for (const tex of ownedTextures) tex.dispose();
     };
+
+    const npcVariant = getNpcVisualVariant(props.model);
+    if (npcVariant) {
+      const applied = applyNpcVisualVariant(instance.meshOriginals, npcVariant);
+      ownedMaterials.push(...applied.materials);
+      ownedGeometries.push(...applied.geometries);
+      ownedTextures.push(...applied.textures);
+      return restore;
+    }
 
     if (props.disableClothingTint || isNamedNpcModel(props.model)) {
       return restore;
@@ -783,10 +798,25 @@ function GlbRig({
   const activeHandItem = isDead ? "" : props.state === "heal" ? "MEDKIT" : (props.item ?? "");
   const handRotation: [number, number, number] =
     activeHandItem === "MEDKIT" ? [0, Math.PI / 2, -1.5] : [0, 0, -1.85];
+  const isRosyAlt = getNpcVisualVariant(props.model) === "rosy_alt";
+  const bunUnit = 1 / Math.max(0.0005, instance.headWorldScale);
 
   return (
     <>
       <primitive object={instance.root} rotation-y={Math.PI} dispose={null} />
+      {isRosyAlt && instance.head && createPortal(
+        <group position={[0, 0.22 * bunUnit, -0.055 * bunUnit]} scale={bunUnit}>
+          <mesh castShadow>
+            <sphereGeometry args={[0.072, 14, 12]} />
+            <meshStandardMaterial color="#b96d27" roughness={0.62} metalness={0.05} />
+          </mesh>
+          <mesh position={[0, -0.036, 0.01]} rotation={[Math.PI / 2.2, 0, 0]}>
+            <torusGeometry args={[0.052, 0.011, 8, 16]} />
+            <meshStandardMaterial color="#eab308" roughness={0.35} metalness={0.45} />
+          </mesh>
+        </group>,
+        instance.head,
+      )}
       {activeHandItem && instance.hand && createPortal(
         <group position={[0, instance.gripOffsetY, 0]} rotation={handRotation} scale={instance.gripScale}>
           <ItemModel itemId={activeHandItem} />
@@ -1216,13 +1246,14 @@ export const MixamoAvatar = memo(function MixamoAvatar(props: MixamoAvatarProps)
 
 let preloadedAllModels = false;
 
-/** Precarga animations.glb, los 13 modelos .glb y escanea las animaciones .fbx opcionales. */
+/** Precarga animations.glb, los modelos .glb base únicos y escanea las animaciones .fbx opcionales. */
 export function preloadMixamoAssets(): void {
   if (preloadedAllModels) return;
   preloadedAllModels = true;
   useGLTF.preload(NPC_ANIMATIONS_URL);
-  for (const model of NPC_MODELS) {
-    useGLTF.preload(characterModelUrl(model));
+  const uniqueUrls = new Set(NPC_MODELS.map((model) => characterModelUrl(model)));
+  for (const url of uniqueUrls) {
+    useGLTF.preload(url);
   }
   scanExtraFbxAnimations();
 }

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { CAMPUS_COLLIDERS, SPAWN_LOOT_POINTS, getBackpackCount, isInsideMainBuilding, pointInsideAABB, spawnPointKey } from "@purge/shared";
+import {
+  CAMPUS_BUILDINGS,
+  CAMPUS_COLLIDERS,
+  MEDKIT_SPAWN_MAX_COUNT,
+  MEDKIT_SPAWN_MIN_COUNT,
+  SPAWN_LOOT_POINTS,
+  getMatchBackpackCount,
+  isInsideMainBuilding,
+  pointInsideAABB,
+  spawnPointKey,
+} from "@purge/shared";
 import {
   canPickupDistance,
   equipBackpackFromHand,
@@ -39,16 +49,27 @@ function makeWorldItem(overrides: Partial<WorldItemLike> = {}): WorldItemLike {
 }
 
 describe("InventoryService", () => {
-  it("calcula mochila 40% exacto para 2,5,10,15 jugadores y genera esa cantidad", () => {
-    expect(getBackpackCount(2)).toBe(1);
-    expect(getBackpackCount(5)).toBe(2);
-    expect(getBackpackCount(10)).toBe(4);
-    expect(getBackpackCount(15)).toBe(6);
+  it("escala mochilas como max(2, ceil(humanPlayers / 2)) y genera entre 6 y 8 botiquines en zonas distintas", () => {
+    expect(getMatchBackpackCount(1)).toBe(2);
+    expect(getMatchBackpackCount(2)).toBe(2);
+    expect(getMatchBackpackCount(5)).toBe(3);
+    expect(getMatchBackpackCount(10)).toBe(5);
+    expect(getMatchBackpackCount(15)).toBe(8);
 
-    for (const total of [2, 5, 10, 15]) {
+    const zoneOf = (p: { x: number; z: number }) =>
+      CAMPUS_BUILDINGS.find((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ)?.id ??
+      (p.z < -8 ? "EXTERIOR_N" : p.z > 14 ? "EXTERIOR_S" : p.x < 0 ? "EXTERIOR_W" : "EXTERIOR_E");
+
+    for (const total of [1, 2, 5, 10, 15]) {
       const loot = generateWorldLoot(total);
       const backpacks = loot.filter((i) => i.isBackpack || i.itemKey === "BACKPACK");
-      expect(backpacks).toHaveLength(getBackpackCount(total));
+      const medkits = loot.filter((i) => i.itemKey === "MEDKIT");
+      expect(backpacks).toHaveLength(getMatchBackpackCount(total));
+      expect(medkits.length).toBeGreaterThanOrEqual(MEDKIT_SPAWN_MIN_COUNT);
+      expect(medkits.length).toBeLessThanOrEqual(MEDKIT_SPAWN_MAX_COUNT);
+      // Todos los botiquines en coordenadas distintas y repartidos en múltiples edificios/zonas.
+      expect(new Set(medkits.map((m) => spawnPointKey(m))).size).toBe(medkits.length);
+      expect(new Set(medkits.map((m) => zoneOf(m))).size).toBeGreaterThanOrEqual(4);
     }
   });
 
@@ -128,12 +149,14 @@ describe("InventoryService", () => {
   it("escala copias equilibradas, sin solapamientos ni spawns dentro de paredes", () => {
     const small = generateWorldLoot(2).filter((item) => !item.isBackpack);
     expect(new Set(small.map((item) => item.itemKey)).size).toBe(14);
-    const medium = generateWorldLoot(10).filter((item) => !item.isBackpack);
+    const mediumWeapons = generateWorldLoot(10).filter((item) => !item.isBackpack && item.itemKey !== "MEDKIT");
     const full = generateWorldLoot(20);
-    const nonBags = full.filter((item) => !item.isBackpack);
-    expect(medium.length).toBeGreaterThan(small.length);
-    expect(nonBags.length).toBe(medium.length * 2);
-    const counts = small.map(({ itemKey }) => nonBags.filter((item) => item.itemKey === itemKey).length);
+    const fullWeapons = full.filter((item) => !item.isBackpack && item.itemKey !== "MEDKIT");
+    const smallWeapons = small.filter((item) => item.itemKey !== "MEDKIT");
+    expect(mediumWeapons.length).toBeGreaterThan(smallWeapons.length);
+    expect(fullWeapons.length).toBe(mediumWeapons.length * 2);
+    const uniqueWeapons = [...new Set(smallWeapons.map((item) => item.itemKey))];
+    const counts = uniqueWeapons.map((key) => fullWeapons.filter((item) => item.itemKey === key).length);
     expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
     expect(new Set(full.map(({ id }) => id)).size).toBe(full.length);
     expect(new Set(full.map(({ x, z }) => `${x},${z}`)).size).toBe(full.length);
@@ -141,12 +164,12 @@ describe("InventoryService", () => {
   });
 
   it("aleatoriza la ubicación inicial de la mochila entre partidas en puntos válidos", () => {
-    const bagA = generateWorldLoot(2, () => 0).find((i) => i.isBackpack)!;
-    const bagB = generateWorldLoot(2, () => 0.99).find((i) => i.isBackpack)!;
-    expect(bagA).toBeDefined();
-    expect(bagB).toBeDefined();
-    expect(`${bagA.x},${bagA.z}`).not.toBe(`${bagB.x},${bagB.z}`);
-    for (const bag of [bagA, bagB]) {
+    const bagsA = generateWorldLoot(2, () => 0).filter((i) => i.isBackpack).map((i) => spawnPointKey(i));
+    const bagsB = generateWorldLoot(2, () => 0.99).filter((i) => i.isBackpack).map((i) => spawnPointKey(i));
+    expect(bagsA.length).toBeGreaterThanOrEqual(2);
+    expect(bagsB.length).toBeGreaterThanOrEqual(2);
+    expect(bagsA.join("|")).not.toBe(bagsB.join("|"));
+    for (const bag of generateWorldLoot(2, () => 0.5).filter((i) => i.isBackpack)) {
       expect(CAMPUS_COLLIDERS.some((box) => pointInsideAABB(bag.x, bag.y, bag.z, box))).toBe(false);
     }
   });
@@ -156,9 +179,9 @@ describe("InventoryService", () => {
     const prev = new Map(match1.map((item) => [spawnPointKey(item), item.itemKey]));
     const match2 = generateWorldLoot(2, { rng: () => 0.42, previousMatchSpawns: prev });
 
-    const bag1 = match1.find((i) => i.isBackpack)!;
-    const bag2 = match2.find((i) => i.isBackpack)!;
-    expect(spawnPointKey(bag2)).not.toBe(spawnPointKey(bag1));
+    const bags1 = new Set(match1.filter((i) => i.isBackpack).map((i) => spawnPointKey(i)));
+    const bags2 = match2.filter((i) => i.isBackpack).map((i) => spawnPointKey(i));
+    expect(bags2.every((k) => !bags1.has(k))).toBe(true);
 
     const loot1 = match1.filter((i) => !i.isBackpack);
     const loot2 = match2.filter((i) => !i.isBackpack);
@@ -171,12 +194,12 @@ describe("InventoryService", () => {
     expect(interiorCount).toBeGreaterThan(0);
     expect(exteriorCount).toBeGreaterThan(0);
 
-    // Pool lleno: ningún punto debe conservar exactamente el mismo itemKey en la primera vuelta.
-    const full1 = generateWorldLoot(20, () => 0.5).filter((i) => !i.isBackpack);
+    // Pool lleno: las armas en su primera vuelta no conservan exactamente el mismo itemKey en el mismo punto.
+    const full1 = generateWorldLoot(20, () => 0.5).filter((i) => !i.isBackpack && i.itemKey !== "MEDKIT");
     const prevFull = new Map(full1.slice(0, SPAWN_LOOT_POINTS.length).map((i) => [spawnPointKey(i), i.itemKey]));
-    const full2 = generateWorldLoot(20, { rng: () => 0.5, previousMatchSpawns: prevFull }).filter((i) => !i.isBackpack);
+    const full2 = generateWorldLoot(20, { rng: () => 0.5, previousMatchSpawns: prevFull }).filter((i) => !i.isBackpack && i.itemKey !== "MEDKIT");
     const fixedPoints = full2
-      .slice(0, SPAWN_LOOT_POINTS.length)
+      .slice(0, Math.min(full2.length, SPAWN_LOOT_POINTS.length - MEDKIT_SPAWN_MAX_COUNT))
       .filter((i) => prevFull.get(spawnPointKey(i)) === i.itemKey).length;
     expect(fixedPoints).toBe(0);
   });

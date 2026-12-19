@@ -288,7 +288,7 @@ export class AdminService {
       return { ok: false, status: 400, error: "No se puede expulsar a una cuenta administradora." };
     }
 
-    const reason = (input.reason?.trim() || "Has sido expulsado de la sala por un administrador.").slice(0, 200);
+    const reason = (input.reason?.trim() || "Fuiste expulsado de la sala").slice(0, 200);
     const checkAdmin = (candidate: string) => this.auth.isAdminEmail(candidate);
     let kickedCount = 0;
     for (const room of this.rooms) {

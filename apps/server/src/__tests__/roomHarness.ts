@@ -6,6 +6,8 @@ import { userRepository } from "../repositories/index.js";
 import { authService } from "../services/AuthService.js";
 import { adminService } from "../services/AdminService.js";
 
+export { userRepository, adminService };
+
 // Ni siquiera una máquina con credenciales de Render debe escribir partidas de prueba.
 vi.mock("../repositories/index.js", async () => {
   const { InMemoryMatchRepository } = await import("../repositories/MatchRepository.js");

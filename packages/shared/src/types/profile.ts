@@ -13,6 +13,22 @@ export interface PersistentUserStats {
   readonly uniqueToolsUsed: readonly string[];
 }
 
+/** Registro persistente de enfrentamiento directo (Fulano vs Tú) en partidas ranked. */
+export interface HeadToHeadRecord {
+  readonly wins: number;
+  readonly losses: number;
+  readonly updatedAt?: string;
+}
+
+export type HeadToHeadMap = Readonly<Record<string, HeadToHeadRecord>>;
+
+/** Payload sincronizado por la sala al conectarse o al registrar una baja humano vs humano en ranked. */
+export interface HeadToHeadSyncPayload {
+  readonly records: HeadToHeadMap;
+  /** True si reemplaza el mapa completo; false si hace merge incremental. */
+  readonly replace?: boolean;
+}
+
 /** Perfil persistente completo del usuario indexado por correo institucional único. */
 export interface UserProfileRecord {
   readonly userId: string;
@@ -36,6 +52,7 @@ export interface UserProfileRecord {
   readonly banReason?: string;
   readonly appearance: CharacterAppearance;
   readonly stats: PersistentUserStats;
+  readonly headToHead?: HeadToHeadMap;
 }
 
 export function createDefaultPersistentUserStats(): PersistentUserStats {

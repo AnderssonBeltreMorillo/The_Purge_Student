@@ -1,5 +1,5 @@
-﻿import { describe, expect, it } from "vitest";
-import { NPC_CATALOG, NPC_MODELS, XP_KILL, npcStats } from "@purge/shared";
+import { describe, expect, it } from "vitest";
+import { NEW_NPC_MODELS, NPC_CATALOG, NPC_MODELS, XP_KILL, getNpcVisualVariant, npcModelUrl, npcStats } from "@purge/shared";
 import { performAttack } from "../services/CombatService.js";
 import { calculateMatchXp } from "../services/XpService.js";
 import { createMergeProposal, type TeamLike, type TeamPlayerLike } from "../services/TeamService.js";
@@ -102,8 +102,9 @@ describe("NPC server rules", () => {
     expect(jimmyXp).toBeGreaterThan(XP_KILL);
   });
 
-  it("define spawns iniciales para el chofer, 6 nombrados y 7 docentes genericos", () => {
-    expect(NPC_MODELS).toHaveLength(13);
+  it("define spawns iniciales para los 13 NPCs base y los 7 NPCs nuevos (20 en total)", () => {
+    expect(NPC_MODELS).toHaveLength(20);
+    expect(NEW_NPC_MODELS).toHaveLength(7);
     // Chofer en zona de autobús/llegada (spawn inicial definido en catálogo)
     expect(NPC_CATALOG.chofer.spawn.y).toBe(0);
     expect(NPC_CATALOG.chofer.spawn.x).toBeLessThan(-20);
@@ -121,6 +122,23 @@ describe("NPC server rules", () => {
     for (const [model, spawn] of Object.entries(expected)) {
       expect(NPC_CATALOG[model as keyof typeof expected].spawn).toEqual(spawn);
     }
+
+    // 7 NPCs nuevos con sus nombres variados, variantes visuales y modelos base correctos
+    expect(NPC_CATALOG.chofer_ruta_2.displayName).toBe("Ramón Peguero");
+    expect(NPC_CATALOG.chofer_ruta_3.displayName).toBe("Dionisio Vargas");
+    expect(NPC_CATALOG.chofer_ruta_4.displayName).toBe("Kelvin Santana");
+    expect(NPC_CATALOG.chofer_ruta_5.displayName).toBe("Eusebio Mejía");
+    expect(NPC_CATALOG.chofer_ruta_6.displayName).toBe("Héctor Polanco");
+    expect(NPC_CATALOG.variante_rosy.displayName).toBe("Camila Almonte");
+    expect(NPC_CATALOG.variante_genao.displayName).toBe("Roberto Alcántara");
+    for (const model of ["chofer_ruta_2", "chofer_ruta_3", "chofer_ruta_4", "chofer_ruta_5", "chofer_ruta_6"] as const) {
+      expect(npcModelUrl(model)).toBe("/models/characters/chofer.glb");
+      expect(getNpcVisualVariant(model)).toBeTruthy();
+    }
+    expect(npcModelUrl("variante_rosy")).toBe("/models/characters/rosy_navarro.glb");
+    expect(getNpcVisualVariant("variante_rosy")).toBe("rosy_alt");
+    expect(npcModelUrl("variante_genao")).toBe("/models/characters/francisco_genao.glb");
+    expect(getNpcVisualVariant("variante_genao")).toBe("genao_bald");
 
     // 7 docentes genéricos
     const generics = ["alex","james","jody","leonard","louise","megan","roth"] as const;

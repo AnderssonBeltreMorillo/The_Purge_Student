@@ -16,6 +16,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const touch = useGameStore((s) => s.touchMode);
   const near = useGameStore((s) => s.nearbyPickup);
   const phase = useGameStore((s) => s.phase);
+  const proposals = useGameStore((s) => s.mergeProposals);
   const healing = me.animState === "heal" || me.healingUntil > now;
   const medical = phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
   const hasMedkit = me.handItemId === "MEDKIT" || me.pocketItemId === "MEDKIT" || me.backpackMedkits > 0;
@@ -26,17 +27,30 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const side = (p: PlayerSnapshot) => p.teamId ? players.filter((q) => q.teamId === p.teamId) : [p];
   const mine = side(me);
 
+  const hasActiveProposal = proposals.some(
+    (pr) =>
+      pr.requesterSessionId === me.sessionId ||
+      pr.pendingVoterIds.includes(me.sessionId) ||
+      pr.acceptedIds.includes(me.sessionId),
+  );
+  const canRecruitNpc = !hasActiveProposal;
   const freeNpcsCount = players.filter((p) => p.isAlive && p.npcModel && !isNpcRecruited(p.teamId)).length;
   const npcRecruitLimitReached = freeNpcsCount <= MIN_FREE_NPCS;
 
-  const invitee = canInvite ? closest.find((p) => {
+  const invitee = closest.find((p) => {
+    const isFreeNpc = Boolean(p.npcModel && !isNpcRecruited(p.teamId));
+    if (isFreeNpc) {
+      if (!canRecruitNpc || phase !== "PRE_PURGE" || npcRecruitLimitReached) return false;
+      if ([...mine, p].length > MAX_TEAM_SIZE) return false;
+      return campusSegmentFraction(me, p) === 1;
+    }
+    if (!canInvite) return false;
     if (p.teamId && ((p.npcModel && isNpcRecruited(p.teamId)) || p.teamId === me.teamId)) return false;
-    if (p.npcModel && !isNpcRecruited(p.teamId) && npcRecruitLimitReached) return false;
     const participants = [...mine, ...side(p)];
     if (participants.length > MAX_TEAM_SIZE) return false;
     if (phase !== "PRE_PURGE" && participants.some((q) => q.npcModel)) return false;
     return campusSegmentFraction(me, p) === 1;
-  }) : undefined;
+  });
 
   // NPC cercano no reclutable: mostramos motivo breve en HUD y permitimos feedback al pulsar R.
   const nearbyNpc = !invitee ? closest.find((p) => p.npcModel && (!me.teamId || p.teamId !== me.teamId)) : undefined;
@@ -48,8 +62,8 @@ export function Interactions({ me, players, canInvite, now, revive }: {
       npcBlockedReason = "No reclutable fuera de Pre-Purga";
     } else if (npcRecruitLimitReached) {
       npcBlockedReason = `Deben quedar al menos ${MIN_FREE_NPCS} NPCs libres en el campus.`;
-    } else if (!canInvite) {
-      npcBlockedReason = "Solo el líder puede reclutar";
+    } else if (!canRecruitNpc) {
+      npcBlockedReason = "Ya hay una solicitud pendiente";
     } else if ([...mine, ...side(nearbyNpc)].length > MAX_TEAM_SIZE) {
       npcBlockedReason = `Sin espacio en el equipo (máx. ${MAX_TEAM_SIZE})`;
     } else if (campusSegmentFraction(me, nearbyNpc) < 1) {
@@ -115,7 +129,12 @@ export function Interactions({ me, players, canInvite, now, revive }: {
         </button>
       )}
       {invitee && <button className={`hud-btn ${invitee.npcModel ? "confirm" : ""}`} onClick={() => room.sendTeamMergeRequest(invitee.sessionId)}>
-        {!touch && <kbd>R</kbd>}{invitee.npcModel ? `Reclutar NPC · ${invitee.displayName}` : `Hacer equipo con ${invitee.displayName}`}
+        {!touch && <kbd>R</kbd>}
+        {invitee.npcModel
+          ? me.teamId
+            ? `Solicitar reclutar NPC · ${invitee.displayName}`
+            : `Reclutar NPC · ${invitee.displayName}`
+          : `Hacer equipo con ${invitee.displayName}`}
       </button>}
       {nearbyNpc && npcBlockedReason && (
         <button

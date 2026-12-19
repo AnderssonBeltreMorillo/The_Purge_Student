@@ -11,6 +11,7 @@ import {
   isFreeNpcTeamId,
   isNpcRecruited,
   type GamePhase,
+  type MergeProposalKind,
   type NpcModel,
   type Vec3,
 } from "@purge/shared";
@@ -34,6 +35,8 @@ export interface TeamLike {
 
 export interface MergeProposalLike {
   id: string;
+  kind?: MergeProposalKind;
+  targetSessionId?: string;
   requesterSessionId: string;
   pendingVoterIds: string[];
   acceptedIds: string[];
@@ -41,10 +44,56 @@ export interface MergeProposalLike {
   expiresAt: number;
 }
 
+export interface NpcRecruitVoteStatus {
+  readonly status: "APPROVED" | "REJECTED" | "PENDING";
+  readonly humanAccepted: number;
+  readonly humanRejected: number;
+  readonly humanPending: number;
+  readonly totalHumans: number;
+  readonly required: number;
+}
+
 export interface TeamServiceResult<T = undefined> { ok: boolean; reason?: string; value?: T }
 
 const RECRUITMENT_CLOSED = "Solo se puede formar equipo con NPC durante la Pre-Purga.";
 const MIN_FREE_NPCS_REASON = `Deben quedar al menos ${MIN_FREE_NPCS} NPCs libres en el campus.`;
+
+export function isNpcRecruitProposal(
+  proposal: Pick<MergeProposalLike, "kind" | "targetSessionId">,
+  players: Pick<Map<string, Pick<TeamPlayerLike, "npcModel">>, "get">,
+): boolean {
+  if (proposal.kind === "NPC_RECRUIT") return true;
+  if (proposal.kind === "MERGE") return false;
+  return Boolean(proposal.targetSessionId && players.get(proposal.targetSessionId)?.npcModel);
+}
+
+/**
+ * Calcula el resultado de votación para reclutar un NPC en equipo:
+ * - Equipo de 1 humano: aprobado al instante (1/1).
+ * - Equipo de 2 humanos: requiere ambos (2/2).
+ * - Equipo de 3+ humanos: mayoría simple (`floor(total/2) + 1`, ej. 2/3 o 3/4).
+ */
+export function getNpcRecruitVoteStatus(
+  proposal: Pick<MergeProposalLike, "acceptedIds" | "rejectedIds" | "pendingVoterIds">,
+  players: Pick<Map<string, Pick<TeamPlayerLike, "npcModel">>, "get">,
+): NpcRecruitVoteStatus {
+  const isHuman = (id: string) => {
+    const p = players.get(id);
+    return Boolean(p && !p.npcModel);
+  };
+  const humanAccepted = new Set(proposal.acceptedIds.filter(isHuman)).size;
+  const humanRejected = new Set(proposal.rejectedIds.filter(isHuman)).size;
+  const humanPending = new Set(proposal.pendingVoterIds.filter(isHuman)).size;
+  const totalHumans = humanAccepted + humanRejected + humanPending;
+  const required = Math.floor(totalHumans / 2) + 1;
+  const status: NpcRecruitVoteStatus["status"] =
+    totalHumans > 0 && humanAccepted >= required
+      ? "APPROVED"
+      : humanAccepted + humanPending < required
+        ? "REJECTED"
+        : "PENDING";
+  return { status, humanAccepted, humanRejected, humanPending, totalHumans, required };
+}
 
 export function countFreeAliveNpcs(players: Iterable<Pick<TeamPlayerLike, "isAlive" | "npcModel" | "teamId">>): number {
   let count = 0;
@@ -217,13 +266,16 @@ export function createMergeProposal(params: {
     }
   }
 
+  const isDirectNpcRecruit = Boolean(target.npcModel && !isNpcRecruited(target.teamId));
   const sideA = getSideMemberIds(teams, requester);
-  const leader = sideA.find((id) => {
-    const member = players.get(id);
-    return member?.isAlive && !member.npcModel;
-  });
-  if (leader !== requesterSessionId) {
-    return { ok: false, reason: "Solo el líder del equipo puede proponer una fusión." };
+  if (!isDirectNpcRecruit) {
+    const leader = sideA.find((id) => {
+      const member = players.get(id);
+      return member?.isAlive && !member.npcModel;
+    });
+    if (leader !== requesterSessionId) {
+      return { ok: false, reason: "Solo el líder del equipo puede proponer una fusión." };
+    }
   }
   const sideB = getSideMemberIds(teams, target);
   const unique = new Set([...sideA, ...sideB]);
@@ -244,9 +296,16 @@ export function createMergeProposal(params: {
     return { ok: false, reason: `No se puede fusionar: máximo ${MAX_TEAM_SIZE} jugadores por equipo.` };
   }
 
-  const pending = [...unique].filter((id) => id !== requesterSessionId && !players.get(id)?.npcModel);
+  const pending = isDirectNpcRecruit
+    ? sideA.filter((id) => {
+        const member = players.get(id);
+        return id !== requesterSessionId && Boolean(member && member.isAlive && !member.npcModel);
+      })
+    : [...unique].filter((id) => id !== requesterSessionId && !players.get(id)?.npcModel);
   const proposal: MergeProposalLike = {
     id: `merge_${now}_${requesterSessionId}`,
+    kind: isDirectNpcRecruit ? "NPC_RECRUIT" : "MERGE",
+    targetSessionId: target.sessionId,
     requesterSessionId,
     pendingVoterIds: pending,
     acceptedIds: [requesterSessionId, ...bots],
@@ -276,12 +335,16 @@ export function voteMergeProposal(params: {
   if (!proposal.pendingVoterIds.includes(params.voterSessionId)) {
     return { ok: false, reason: "No tienes una votación pendiente en esta propuesta." };
   }
+  const npcRecruit = isNpcRecruitProposal(proposal, params.players);
   proposal.pendingVoterIds = proposal.pendingVoterIds.filter((id) => id !== params.voterSessionId);
   if (params.accept) {
     if (!proposal.acceptedIds.includes(params.voterSessionId)) proposal.acceptedIds.push(params.voterSessionId);
   } else {
-    proposal.rejectedIds.push(params.voterSessionId);
-    detachPlayer(params.teams, params.players, params.voterSessionId);
+    if (!proposal.rejectedIds.includes(params.voterSessionId)) proposal.rejectedIds.push(params.voterSessionId);
+    // En reclutamiento de NPC, rechazar cancela/vota en contra sin expulsar al compañero del equipo.
+    if (!npcRecruit) {
+      detachPlayer(params.teams, params.players, params.voterSessionId);
+    }
   }
   return { ok: true, value: proposal };
 }
@@ -302,6 +365,54 @@ export function resolveMergeProposal(params: {
       (phase !== "PRE_PURGE" && proposalHasNpc(proposal, players))) {
     return { mergedTeamId: null, affectedIds: [] };
   }
+
+  if (isNpcRecruitProposal(proposal, players)) {
+    const voteState = getNpcRecruitVoteStatus(proposal, players);
+    if (voteState.status === "PENDING" && now < proposal.expiresAt) {
+      return { mergedTeamId: null, affectedIds: [] };
+    }
+    proposal.pendingVoterIds = [];
+    if (voteState.status !== "APPROVED") {
+      // Rechazada por el equipo o expirada: el NPC queda libre y el equipo humano permanece intacto.
+      return { mergedTeamId: null, affectedIds: [] };
+    }
+    const targetNpcId = proposal.targetSessionId
+      ?? proposal.acceptedIds.find((id) => {
+        const p = players.get(id);
+        return Boolean(p?.npcModel && !isNpcRecruited(p.teamId));
+      });
+    const npc = targetNpcId ? players.get(targetNpcId) : undefined;
+    if (!npc || !npc.isAlive || !npc.npcModel || isNpcRecruited(npc.teamId)) {
+      return { mergedTeamId: null, affectedIds: [] };
+    }
+    if (countFreeAliveNpcs(players.values()) - 1 < MIN_FREE_NPCS) {
+      return { mergedTeamId: null, affectedIds: [] };
+    }
+
+    const existingTeam = getPlayerTeam(teams, requester);
+    if (existingTeam) {
+      if (existingTeam.memberSessionIds.length + 1 > MAX_TEAM_SIZE) {
+        return { mergedTeamId: null, affectedIds: [] };
+      }
+      if (!existingTeam.memberSessionIds.includes(npc.sessionId)) {
+        existingTeam.memberSessionIds.push(npc.sessionId);
+      }
+      npc.teamId = existingTeam.id;
+      npc.teamsFormedCount += 1;
+      return { mergedTeamId: existingTeam.id, affectedIds: [...existingTeam.memberSessionIds] };
+    }
+
+    const reserved = params.reservedTeamNumber ?? nextTeamNumber(teams);
+    const members = [requester.sessionId, npc.sessionId];
+    const team = createTeam(teams, members, reserved);
+    for (const id of members) {
+      const member = players.get(id)!;
+      member.teamId = team.id;
+      member.teamsFormedCount += 1;
+    }
+    return { mergedTeamId: team.id, affectedIds: members };
+  }
+
   if (proposal.pendingVoterIds.length && now < proposal.expiresAt) {
     return { mergedTeamId: null, affectedIds: [] };
   }

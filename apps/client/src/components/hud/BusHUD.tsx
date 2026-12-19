@@ -2,17 +2,21 @@ import { BUS_SEATS_BY_ID, MIN_STARTING_SIDES } from "@purge/shared";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
 
-export function BusHUD({ me, players, edit, roster }: {
+export function BusHUD({ me, players, edit, roster, now }: {
   me: PlayerSnapshot;
   players: readonly PlayerSnapshot[];
   edit: () => void;
   roster: () => void;
+  now: number;
 }) {
   const team = useGameStore((s) => s.teams.find((t) => t.id === me.teamId));
+  const phaseEndsAt = useGameStore((s) => s.phaseEndsAt);
   const seat = BUS_SEATS_BY_ID[me.seatId];
   const humans = players.filter((p) => !p.npcModel);
   const ready = humans.filter((p) => p.isReady).length;
   const sides = new Set(humans.map((p) => p.teamId || p.sessionId)).size;
+  const isSoloPractice = humans.length === 1;
+  const countdownSec = !isSoloPractice && phaseEndsAt > now ? Math.max(1, Math.ceil((phaseEndsAt - now) / 1000)) : 0;
 
   return (
     <section className="hud-card boarding">
@@ -27,11 +31,24 @@ export function BusHUD({ me, players, edit, roster }: {
         <button className="hud-btn" onClick={edit}>Personalizar</button>
       </div>
       <div className="boarding-status">
-        <span className={sides >= MIN_STARTING_SIDES ? "text-emerald-300" : "text-amber-200"}>
-          {sides} / {MIN_STARTING_SIDES} bandos
+        <span className={isSoloPractice ? "text-amber-300" : sides >= MIN_STARTING_SIDES ? "text-emerald-300" : "text-amber-200"}>
+          {isSoloPractice ? "Modo Práctica (1 jugador)" : `${sides} / ${MIN_STARTING_SIDES} bandos`}
         </span>
         <span>{ready} de {humans.length} listos</span>
       </div>
+      {isSoloPractice && (
+        <div role="status" className="mb-3 rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-[11px] text-amber-100">
+          <p className="font-bold uppercase tracking-wider text-amber-300">Modo Práctica · Sin ranking</p>
+          <p className="mt-0.5 text-amber-100/90">
+            Juegas contra los NPCs del campus. No suma puntos, kills ni victorias al ranking.
+          </p>
+        </div>
+      )}
+      {countdownSec > 0 && (
+        <div role="status" className="mb-3 rounded-lg border border-sky-400/50 bg-sky-500/15 px-3 py-2 text-center text-xs font-bold text-sky-200">
+          Salida automática del bus en {countdownSec} s
+        </div>
+      )}
       <ul
         aria-label="Estado de jugadores en el bus"
         className="mb-3 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-slate-700/60 bg-slate-950/50 p-2 text-xs"
@@ -54,17 +71,33 @@ export function BusHUD({ me, players, edit, roster }: {
         ))}
       </ul>
       <div className="flex gap-2">
-        <button className="hud-btn" onClick={roster}>Hacer equipo</button>
+        {!isSoloPractice && <button className="hud-btn" onClick={roster}>Hacer equipo</button>}
         <button className={`hud-btn flex-1 ${me.isReady ? "confirm" : "primary"}`}
-          onClick={() => me.isReady || sides < MIN_STARTING_SIDES
-            ? purgeRoomClient.sendToggleReady({ ready: !me.isReady }) : purgeRoomClient.sendStartMatchRequest()}>
-          {me.isReady ? "Listo · Cancelar" : "Listo para abordar"}
+          onClick={() => {
+            if (isSoloPractice) {
+              if (me.isReady) purgeRoomClient.sendToggleReady({ ready: false });
+              else purgeRoomClient.sendStartMatchRequest();
+              return;
+            }
+            if (me.isReady || sides < MIN_STARTING_SIDES) {
+              purgeRoomClient.sendToggleReady({ ready: !me.isReady });
+            } else {
+              purgeRoomClient.sendStartMatchRequest();
+            }
+          }}>
+          {me.isReady
+            ? "Listo · Cancelar"
+            : isSoloPractice
+              ? "Iniciar Práctica (Sin ranking)"
+              : "Listo para abordar"}
         </button>
       </div>
       <p className="mt-3 text-[11px] text-slate-300">
-        {sides < MIN_STARTING_SIDES
-          ? `Se necesitan ${MIN_STARTING_SIDES} bandos rivales para salir.`
-          : "El bus saldrá cuando todos estén listos."}
+        {isSoloPractice
+          ? "Con 2 o más estudiantes en bandos rivales se activa el modo Ranked."
+          : sides < MIN_STARTING_SIDES
+            ? `Se necesitan ${MIN_STARTING_SIDES} bandos rivales para salir.`
+            : "Partida Ranked · El bus saldrá cuando todos estén listos o por cuenta regresiva automática."}
       </p>
     </section>
   );

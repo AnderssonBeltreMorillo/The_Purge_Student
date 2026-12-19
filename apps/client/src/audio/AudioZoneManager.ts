@@ -42,6 +42,10 @@ export type AudioCue =
   | SfxKey
   | "siren"
   | "cease"
+  | "purge-end"
+  | "round-start"
+  | "countdown-beep"
+  | "countdown-final"
   | "revive"
   | "heal"
   | "pickup"
@@ -252,9 +256,14 @@ export class AudioZoneManager {
 
   /** Una sola mezcla para señales de fase, pasos y acciones confirmadas. */
   play(cue: AudioCue): void {
+    if (!this.enabled) return;
+    if (!this.ctx) this.ensureContext();
     const ctx = this.ctx;
     const master = this.master;
-    if (!this.enabled || !ctx || !master) return;
+    if (!ctx || !master) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => { /* esperar gesto */ });
+    }
     if (ctx.state !== "running") return;
 
     switch (cue) {
@@ -288,27 +297,75 @@ export class AudioZoneManager {
     }
   }
 
-  private playFallbackTone(cue: "siren" | "cease" | "revive" | "heal" | "pickup" | "hit" | "damage" | "step"): void {
+  private playFallbackTone(
+    cue:
+      | "siren"
+      | "cease"
+      | "purge-end"
+      | "round-start"
+      | "countdown-beep"
+      | "countdown-final"
+      | "revive"
+      | "heal"
+      | "pickup"
+      | "hit"
+      | "damage"
+      | "step",
+  ): void {
     const ctx = this.ctx;
     const master = this.master;
     if (!this.enabled || !ctx || ctx.state !== "running" || !master) return;
-    const tone = (from: number, to: number, length: number, volume: number, delay = 0, type: OscillatorType = "sine") => {
+    const tone = (
+      from: number,
+      to: number,
+      length: number,
+      volume: number,
+      delay = 0,
+      type: OscillatorType = "sine",
+      lowpassHz?: number,
+    ) => {
       const start = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
       const envelope = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(from, start);
-      osc.frequency.exponentialRampToValueAtTime(to, start + length);
-      envelope.gain.setValueAtTime(0, start);
-      envelope.gain.linearRampToValueAtTime(volume, start + 0.008);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), start + length);
+      envelope.gain.setValueAtTime(0.0001, start);
+      envelope.gain.linearRampToValueAtTime(volume, start + 0.015);
       envelope.gain.exponentialRampToValueAtTime(0.0001, start + length);
-      osc.connect(envelope).connect(master);
+      if (lowpassHz) {
+        const filter = ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(lowpassHz, start);
+        osc.connect(filter).connect(envelope).connect(master);
+      } else {
+        osc.connect(envelope).connect(master);
+      }
       osc.start(start);
-      osc.stop(start + length);
+      osc.stop(start + length + 0.02);
     };
     switch (cue) {
       case "siren":
         for (const delay of [0, 0.45, 0.9]) tone(450, 970, 0.65, 0.13, delay, "triangle");
+        break;
+      case "round-start":
+        // Sirena / alerta corta inconfundible al iniciar una nueva ronda o purga.
+        tone(440, 880, 0.34, 0.16, 0, "sawtooth", 1600);
+        tone(520, 980, 0.36, 0.18, 0.36, "sawtooth", 1800);
+        tone(880, 1046, 0.24, 0.11, 0.74, "triangle");
+        break;
+      case "purge-end":
+        // Bocina / tono grave descendente de cierre al finalizar la purga o la ronda.
+        tone(250, 152, 0.58, 0.2, 0, "sawtooth", 640);
+        tone(125, 76, 0.62, 0.18, 0, "triangle", 360);
+        tone(190, 98, 0.85, 0.22, 0.52, "sawtooth", 560);
+        tone(95, 52, 0.9, 0.18, 0.52, "triangle", 300);
+        break;
+      case "countdown-beep":
+        tone(880, 850, 0.1, 0.11, 0, "triangle");
+        break;
+      case "countdown-final":
+        tone(1174, 1140, 0.15, 0.14, 0, "triangle");
         break;
       case "cease":
         tone(740, 740, 0.4, 0.08);
@@ -349,10 +406,18 @@ export class AudioZoneManager {
     this.enabled = false;
   }
 
-  /** Se llama únicamente desde gestos, también tras suspensiones de autoplay. */
+  /** Se llama desde la primera interacción del usuario (móvil o PC) para desbloquear AudioContext sin errores. */
   resumeOnGesture = (): void => {
-    if (this.enabled && this.ctx && this.ctx.state !== "running") {
-      void this.ctx.resume().catch(() => { /* reintentar en el próximo gesto */ });
+    try {
+      if (this.enabled && !this.ctx) {
+        this.ensureContext();
+        this.preloadAll();
+      }
+      if (this.ctx && this.ctx.state !== "running") {
+        void this.ctx.resume().catch(() => { /* reintentar en el próximo gesto */ });
+      }
+    } catch {
+      // Evita fallos en navegadores móviles con políticas estrictas de autoplay.
     }
   };
 

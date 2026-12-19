@@ -135,14 +135,16 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
     previousPlayer.current = me;
   }, [phase, me]);
 
-  // Pasos diferenciados (caminar vs correr), detenidos al frenar, saltar o fuera del campus.
+  // Pasos diferenciados (caminar/retroceder/agachado vs correr), detenidos al frenar, saltar o fuera del campus.
   useEffect(() => {
     const anim = focus?.animState;
     const grounded = focus?.grounded !== false;
     const onCampus = phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
-    if (!enabled || !onCampus || !grounded || (anim !== "walk" && anim !== "run")) return;
+    const isWalking =
+      anim === "walk" || anim === "walk_back" || anim === "walk_back_injured" || anim === "crouch_walk";
+    if (!enabled || !onCampus || !grounded || (!isWalking && anim !== "run")) return;
     const cue = anim === "run" ? "step-run" : "step-walk";
-    const intervalMs = anim === "run" ? 270 : 440;
+    const intervalMs = anim === "run" ? 270 : anim === "crouch_walk" ? 560 : 440;
     audio.play(cue);
     const id = window.setInterval(() => audio.play(cue), intervalMs);
     return () => window.clearInterval(id);

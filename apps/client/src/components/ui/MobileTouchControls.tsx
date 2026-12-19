@@ -5,7 +5,23 @@ import { movementInput, resetMovementInput } from "../../input/movementInput";
 type TouchPoint = { id: number; x: number; y: number };
 type PadEvent = PointerEvent<HTMLDivElement>;
 
-export function MobileTouchControls({ healing }: { healing: boolean }) {
+export function MobileTouchControls({
+  healing,
+  crouched,
+  freeCamera,
+  dodgeCooldownMs,
+  canUseOwnerWave,
+  areaCooldownMs,
+  purgeActive,
+}: {
+  healing: boolean;
+  crouched: boolean;
+  freeCamera: boolean;
+  dodgeCooldownMs: number;
+  canUseOwnerWave: boolean;
+  areaCooldownMs: number;
+  purgeActive: boolean;
+}) {
   const thumb = useRef<HTMLDivElement>(null);
   const stick = useRef<TouchPoint | null>(null);
   const look = useRef<TouchPoint | null>(null);
@@ -75,12 +91,44 @@ export function MobileTouchControls({ healing }: { healing: boolean }) {
       </div>
       <div className="touch-actions">
         <button className="strike" onPointerDown={() => purgeRoomClient.sendAttackIntent()}>Atacar</button>
-        <button onPointerDown={() => purgeRoomClient.sendAttackIntent({ throwStone: true })}>Lanzar</button>
-        <button onPointerDown={() => { movementInput.jump = true; }}>Saltar</button>
+        <button
+          disabled={dodgeCooldownMs > 0}
+          onPointerDown={() => {
+            movementInput.crouch = false;
+            purgeRoomClient.sendDodgeIntent();
+          }}
+        >
+          {dodgeCooldownMs > 0 ? `Esq ${Math.ceil(dodgeCooldownMs / 1000)}s` : "Esquivar"}
+        </button>
+        <button onPointerDown={() => { movementInput.crouch = false; movementInput.jump = true; }}>Saltar</button>
+        <button
+          className={crouched ? "active" : ""}
+          aria-pressed={crouched}
+          onPointerDown={() => { movementInput.crouch = !movementInput.crouch; }}
+        >
+          {crouched ? "De pie" : "Agach."}
+        </button>
+        <button
+          className={freeCamera ? "active" : ""}
+          aria-pressed={freeCamera}
+          onPointerDown={() => { movementInput.freeCam = !movementInput.freeCam; }}
+        >
+          360°
+        </button>
         <button className="heal" onPointerDown={() => healing ? purgeRoomClient.sendUseMedkitCancel() : purgeRoomClient.sendUseMedkitStart()}>
           {healing ? "Cancelar" : "✚ Curar"}
         </button>
+        <button onPointerDown={() => purgeRoomClient.sendAttackIntent({ throwStone: true })}>Lanzar</button>
         <button onPointerDown={() => purgeRoomClient.sendDropActiveItem()}>Soltar</button>
+        {canUseOwnerWave && (
+          <button
+            className="owner-wave"
+            disabled={areaCooldownMs > 0 || !purgeActive}
+            onPointerDown={() => purgeRoomClient.sendOwnerAreaAttack()}
+          >
+            {areaCooldownMs > 0 ? `Onda ${Math.ceil(areaCooldownMs / 1000)}s` : "Onda"}
+          </button>
+        )}
       </div>
     </div>
   );

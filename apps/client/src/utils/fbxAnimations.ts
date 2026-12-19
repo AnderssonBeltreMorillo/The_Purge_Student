@@ -18,26 +18,44 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 /** Altura estándar objetivo (en metros) para alinear Andy_Von_Doom.fbx con alex.glb y el resto del plantel. */
 export const OWNER_TARGET_HEIGHT_M = 1.76;
 
-/** Claves lógicas de las animaciones FBX opcionales en `/models/animations/`. */
+/** Claves lógicas de las animaciones FBX opcionales de respaldo en `/models/animations/`. */
 export type ExtraFbxAnimKey =
-  | "Magic_Attack"
-  | "Cast_Spell"
+  | "Standing 1H Magic Attack 01"
+  | "Standing 2H Magic Attack 03"
+  | "Standing 2H Magic Area Attack 02"
+  | "Crouching Idle"
+  | "Crouched Walking"
+  | "Dodging Back"
+  | "Hook Punch"
+  | "Mma Kick"
+  | "Walking Backwards"
+  | "Injured Walk Backwards"
+  | "Walking To Dying"
+  | "Zombie Reaction Hit"
   | "Hit_Reaction"
   | "Dying"
   | "Jump"
-  | "Walk_Backward"
-  | "Picking_Up"
+  | "Pick_Up"
   | "Victory";
 
-/** Nombres de archivo Mixamo escaneados en `apps/client/public/models/animations/`. */
+/** Nombres de archivo Mixamo escaneados como respaldo en `/models/animations/` (ignora duplicados como `Jump (1).fbx`). */
 export const EXTRA_FBX_ANIM_CANDIDATES: Readonly<Record<ExtraFbxAnimKey, readonly string[]>> = {
-  Magic_Attack: ["Standing 1H Magic Attack 01.fbx", "Standing_1H_Magic_Attack_01.fbx"],
-  Cast_Spell: ["Standing 1H Cast Spell 01.fbx", "Standing_1H_Cast_Spell_01.fbx"],
-  Hit_Reaction: ["Hit Reaction.fbx", "Hit_Reaction.fbx"],
+  "Standing 1H Magic Attack 01": ["Standing 1H Magic Attack 01.fbx"],
+  "Standing 2H Magic Attack 03": ["Standing 2H Magic Attack 03.fbx"],
+  "Standing 2H Magic Area Attack 02": ["Standing 2H Magic Area Attack 02.fbx"],
+  "Crouching Idle": ["Crouching Idle.fbx"],
+  "Crouched Walking": ["Crouched Walking.fbx"],
+  "Dodging Back": ["Dodging Back.fbx"],
+  "Hook Punch": ["Hook Punch.fbx"],
+  "Mma Kick": ["Mma Kick.fbx"],
+  "Walking Backwards": ["Walking Backwards.fbx"],
+  "Injured Walk Backwards": ["Injured Walk Backwards.fbx"],
+  "Walking To Dying": ["Walking To Dying.fbx"],
+  "Zombie Reaction Hit": ["Zombie Reaction Hit.fbx"],
+  Hit_Reaction: ["Hit_Reaction.fbx", "Hit Reaction.fbx"],
   Dying: ["Dying.fbx"],
   Jump: ["Jump.fbx"],
-  Walk_Backward: ["Walk Backward.fbx", "Walk_Backward.fbx"],
-  Picking_Up: ["Picking Up.fbx", "Picking_Up.fbx"],
+  Pick_Up: ["Pick_Up.fbx", "Picking Up.fbx"],
   Victory: ["Victory.fbx"],
 };
 

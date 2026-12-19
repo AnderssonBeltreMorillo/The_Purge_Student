@@ -14,8 +14,11 @@ const heights = {
 const characters = ["alex", "james", "jody", "leonard", "louise", "megan", "roth", ...Object.keys(heights)];
 const cacheOnly = process.argv.includes("--animations-only");
 const names = [
-  "Idle", "Walking", "Running", "Sitting_Idle", "Jump", "Melee_Attack", "Melee_Attack_2",
-  "Jump_Attack", "Hit_Reaction", "Throw", "Pick_Up", "Dying",
+  "Idle", "Walking", "Running", "Sitting_Idle", "Jump", "Jump_Attack",
+  "Melee_Attack", "Melee_Attack_2", "Hit_Reaction", "Dying", "Pick_Up", "Throw",
+  "Crouching Idle", "Crouched Walking", "Dodging Back", "Hook Punch", "Mma Kick",
+  "Walking Backwards", "Injured Walk Backwards", "Walking To Dying", "Zombie Reaction Hit",
+  "Standing 1H Magic Attack 01", "Standing 2H Magic Attack 03", "Standing 2H Magic Area Attack 02",
 ];
 
 function pngSize(data) {

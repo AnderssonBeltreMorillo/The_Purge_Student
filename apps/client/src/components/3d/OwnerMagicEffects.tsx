@@ -1,11 +1,14 @@
-import type { AttackStyle } from "@purge/shared";
+import { OWNER_AREA_ATTACK_RADIUS_M, type AttackStyle } from "@purge/shared";
 import { createPortal, useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import {
   AdditiveBlending,
   CanvasTexture,
   Color,
+  DoubleSide,
   Group,
+  Mesh,
+  MeshBasicMaterial,
   NormalBlending,
   Sprite,
   SpriteMaterial,
@@ -394,6 +397,154 @@ export function TelekineticWeapon({
           key={i}
           ref={(el) => { auraSpritesRef.current[i] = el; }}
           material={i >= 6 ? auraMats.dark : i % 2 === 0 ? auraMats.green : auraMats.emerald}
+        />
+      ))}
+    </group>
+  );
+}
+
+/**
+ * Onda expansiva exclusiva (`magic_area`) de `Andy_Von_Doom`:
+ * Anillo de energía verde esmeralda brillante rodeado de un borde leve de humo oscuro
+ * que se expande radialmente hasta `OWNER_AREA_ATTACK_RADIUS_M` (5.0 m).
+ */
+export function OwnerShockwaveEffect({
+  areaAttackAt,
+}: {
+  readonly areaAttackAt?: number;
+}): React.JSX.Element {
+  const groupRef = useRef<Group>(null);
+  const innerRingRef = useRef<Mesh>(null);
+  const outerSmokeRef = useRef<Mesh>(null);
+  const domeRef = useRef<Mesh>(null);
+  const puffRefs = useRef<Array<Sprite | null>>([]);
+  const progressRef = useRef(1);
+  const lastAtRef = useRef(areaAttackAt ?? 0);
+
+  const materials = useMemo(() => {
+    const map = getSmokeTexture();
+    return {
+      emeraldRing: new MeshBasicMaterial({
+        color: new Color("#00ff66"),
+        transparent: true,
+        opacity: 0,
+        blending: AdditiveBlending,
+        side: DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      darkEdge: new MeshBasicMaterial({
+        color: new Color("#070a08"),
+        transparent: true,
+        opacity: 0,
+        blending: NormalBlending,
+        side: DoubleSide,
+        depthWrite: false,
+      }),
+      dome: new MeshBasicMaterial({
+        color: new Color("#10b981"),
+        transparent: true,
+        opacity: 0,
+        blending: AdditiveBlending,
+        side: DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      greenPuff: new SpriteMaterial({
+        map,
+        color: new Color("#00ff66"),
+        transparent: true,
+        opacity: 0,
+        blending: AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      darkPuff: new SpriteMaterial({
+        map,
+        color: new Color("#070a08"),
+        transparent: true,
+        opacity: 0,
+        blending: NormalBlending,
+        depthWrite: false,
+      }),
+    };
+  }, []);
+
+  useEffect(() => () => {
+    materials.emeraldRing.dispose();
+    materials.darkEdge.dispose();
+    materials.dome.dispose();
+    materials.greenPuff.dispose();
+    materials.darkPuff.dispose();
+  }, [materials]);
+
+  useFrame((_, dt) => {
+    const nextAt = areaAttackAt ?? 0;
+    if (nextAt > 0 && nextAt !== lastAtRef.current) {
+      lastAtRef.current = nextAt;
+      progressRef.current = 0;
+    }
+
+    const group = groupRef.current;
+    if (!group) return;
+
+    if (progressRef.current >= 1) {
+      group.visible = false;
+      return;
+    }
+
+    progressRef.current = Math.min(1, progressRef.current + dt / 0.7);
+    const p = progressRef.current;
+    const easeOut = 1 - (1 - p) ** 2.4;
+    const radius = 0.45 + easeOut * (OWNER_AREA_ATTACK_RADIUS_M - 0.45);
+    const fade = Math.sin(Math.min(1, p * 1.15) * Math.PI) * (1 - p * 0.45);
+
+    group.visible = true;
+    if (innerRingRef.current) {
+      innerRingRef.current.scale.set(radius, radius, 1);
+    }
+    if (outerSmokeRef.current) {
+      outerSmokeRef.current.scale.set(radius * 1.09, radius * 1.09, 1);
+    }
+    if (domeRef.current) {
+      const domeRadius = Math.max(0.35, radius * 0.72);
+      domeRef.current.scale.set(domeRadius, 0.35 + easeOut * 1.25, domeRadius);
+    }
+
+    materials.emeraldRing.opacity = Math.max(0, fade * 0.92);
+    materials.darkEdge.opacity = Math.max(0, fade * 0.34);
+    materials.dome.opacity = Math.max(0, (1 - p) * 0.24);
+    materials.greenPuff.opacity = Math.max(0, fade * 0.78);
+    materials.darkPuff.opacity = Math.max(0, fade * 0.28);
+
+    for (let i = 0; i < 16; i += 1) {
+      const sprite = puffRefs.current[i];
+      if (!sprite) continue;
+      const angle = (i / 16) * Math.PI * 2 + p * 0.7;
+      const isDark = i % 3 === 0;
+      const r = radius * (isDark ? 1.06 : 0.95);
+      sprite.position.set(Math.cos(angle) * r, 0.35 + (isDark ? 0.14 : 0.28) * easeOut, Math.sin(angle) * r);
+      const sz = (isDark ? 0.95 : 0.72) * (0.65 + easeOut * 0.85);
+      sprite.scale.set(sz, sz, 1);
+    }
+  });
+
+  return (
+    <group ref={groupRef} visible={false} name="OWNER_MAGIC_SHOCKWAVE">
+      <mesh ref={outerSmokeRef} position={[0, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]} material={materials.darkEdge}>
+        <ringGeometry args={[0.84, 1.0, 48]} />
+      </mesh>
+      <mesh ref={innerRingRef} position={[0, 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]} material={materials.emeraldRing}>
+        <ringGeometry args={[0.74, 1.0, 48]} />
+      </mesh>
+      <mesh ref={domeRef} position={[0, 0.05, 0]} material={materials.dome}>
+        <sphereGeometry args={[1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2]} />
+      </mesh>
+      {Array.from({ length: 16 }, (_, i) => (
+        <sprite
+          key={i}
+          ref={(el) => { puffRefs.current[i] = el; }}
+          material={i % 3 === 0 ? materials.darkPuff : materials.greenPuff}
         />
       ))}
     </group>

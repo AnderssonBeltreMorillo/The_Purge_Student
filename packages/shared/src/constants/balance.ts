@@ -235,9 +235,32 @@ export const ACTION_WINDOW_MS = 1_000;
 export const ACTION_BURST_LIMIT = 6;
 
 /* -------------------------------------------------------------------------- */
-/* Ataque mágico sin arma exclusivo del propietario (balanceado)              */
+/* Combate avanzado (Bloque 2: combo, estados heridos y habilidades exclusivas) */
+/* -------------------------------------------------------------------------- */
+
+/** Umbral de salud herida (<= 35% HP) para retroceso herido e impacto alterno. */
+export const INJURED_HP_RATIO = 0.35;
+/** Pasos del combo cuerpo a cuerpo (Melee_Attack -> Melee_Attack_2 -> Hook Punch -> Mma Kick). */
+export const COMBO_STEPS = 4;
+/** Ventana máxima (ms) para encadenar el siguiente golpe del combo antes de reiniciar a 0. */
+export const COMBO_RESET_MS = 2_500;
+/** Daño mínimo considerado impacto fuerte para alternar `Zombie Reaction Hit`. */
+export const HEAVY_HIT_DAMAGE_THRESHOLD = 26;
+/** Duración sincronizada de la animación de impacto recibido y recogida (ms). */
+export const HIT_ANIMATION_MS = 420;
+export const PICKUP_ANIMATION_MS = 600;
+
+/* -------------------------------------------------------------------------- */
+/* Habilidades exclusivas del propietario (`ADMIN_EMAILS` + skin exclusiva)   */
 /* -------------------------------------------------------------------------- */
 
 export const OWNER_MAGIC_ATTACK_DAMAGE = 22;
 export const OWNER_MAGIC_ATTACK_RANGE_M = 2.6;
 export const OWNER_MAGIC_ATTACK_COOLDOWN_MS = 780;
+
+/** Onda expansiva exclusiva (`magic_area`): 15 HP, radio 5.0 m, empuje radial y cooldown 12 s. */
+export const OWNER_AREA_ATTACK_DAMAGE = 15;
+export const OWNER_AREA_ATTACK_RADIUS_M = 5.0;
+export const OWNER_AREA_ATTACK_KNOCKBACK_M = 3.4;
+export const OWNER_AREA_ATTACK_COOLDOWN_MS = 12_000;
+export const OWNER_AREA_ATTACK_ANIM_MS = 950;

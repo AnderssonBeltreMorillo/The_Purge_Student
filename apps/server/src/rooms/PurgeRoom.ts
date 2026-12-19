@@ -3,6 +3,8 @@ import {
   getItemDefinition, isItemId, CLIENT_MESSAGES, SERVER_MESSAGES, BUS_SEAT_COUNT, BUS_SEATS_BY_ID, BASE_HEALTH,
   BUS_AUTO_START_COUNTDOWN_MS, BUS_TRANSIT_DURATION_MS, INPUT_TIMEOUT_MS, ATTACK_ANIMATION_MS, REVIVE_POINTS_COST,
   PLAYER_RECONNECT_TIMEOUT_S, ROOM_CLOSE_CODES,
+  CAMPUS_COLLIDERS, DODGE_COOLDOWN_MS, DODGE_DURATION_MS, DODGE_SPEED_MPS, HIT_ANIMATION_MS, INJURED_HP_RATIO,
+  OWNER_AREA_ATTACK_ANIM_MS, PICKUP_ANIMATION_MS, PLAYER_RADIUS, clampToMapBounds, resolveCircleAABBCollision,
   type AttackIntentPayload, type ClientMessageType, type CombatFeedbackPayload,
   type ProjectilePayload, type KillFeedPayload, type PongPayload, type GiveMedkitPayload,
   type PickupItemPayload, type SwapHandWithSlotPayload, type TeamMergeVotePayload,
@@ -56,7 +58,15 @@ import {
   swapHandWithSlot,
 } from "../services/InventoryService.js";
 import { RoomAccessService, canControlRoom } from "../services/RoomAccessService.js";
-import { awardKill, killPlayer, resolveAttackTarget, type AttackResult, performAttack, type CombatPlayerLike } from "../services/CombatService.js";
+import {
+  awardKill,
+  killPlayer,
+  performAttack,
+  performOwnerAreaAttack,
+  resolveAttackTarget,
+  type AttackResult,
+  type CombatPlayerLike,
+} from "../services/CombatService.js";
 import { cancelMedkitUse, giveMedkit, startMedkitUse, tickMedkitHealing, type MedkitPlayerLike } from "../services/MedkitService.js";
 import { TeamState } from "./schema/TeamState.js";
 import { MergeProposalState } from "./schema/MergeProposalState.js";
@@ -211,6 +221,14 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
     this.listen(CLIENT_MESSAGES.ATTACK_INTENT, (client, payload: AttackIntentPayload) => {
       this.handleAttackIntent(client, payload);
+    });
+
+    this.listen(CLIENT_MESSAGES.DODGE_INTENT, (client) => {
+      this.handleDodgeIntent(client);
+    });
+
+    this.listen(CLIENT_MESSAGES.MAGIC_AREA_ATTACK, (client) => {
+      this.handleOwnerAreaAttack(client);
     });
 
     this.listen(CLIENT_MESSAGES.USE_MEDKIT_START, (client) => {
@@ -747,14 +765,23 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       if (!result.ok) continue;
       this.applyCombatPlayer(npc, attackerPlain);
       npc.animState = "attack";
+      if (result.dodged) continue;
       const wasHealing = target.healingUntil > 0;
       this.applyCombatPlayer(target, targetPlain);
       const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
+      if ((result.damage ?? 0) > 0) {
+        target.hit = true;
+        target.lastHitAt = now;
+        target.heavyHit = result.heavyHit === true;
+        target.hitUntil = now + HIT_ANIMATION_MS;
+      }
       this.feedback(targetClient, "damage", result.damage);
       if (wasHealing && !target.healingUntil && !result.killed) {
         targetClient?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_INTERRUPTED", message: "Curación interrumpida por daño." });
       }
       if (!result.killed) continue;
+      target.dead = true;
+      target.diedMoving = target.wasMoving;
       target.animState = "dead";
       this.placeRemains(result);
       this.latestInputs.delete(target.sessionId);
@@ -784,6 +811,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.tickNpcs(now);
 
     for (const player of this.state.players.values()) {
+      player.dead = !player.isAlive;
       if (!player.isAlive) continue;
       const isNpc = !!player.npcModel;
       const last = this.latestInputs.get(player.sessionId);
@@ -792,12 +820,41 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         : (last && now - player.inputReceivedAt <= INPUT_TIMEOUT_MS
           ? last : { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY });
       if (!isNpc && last?.jump) this.latestInputs.set(player.sessionId, { ...last, jump: false });
-      const result = simulateMovementTick(player, input);
-      const stepDist = Math.hypot(result.x - player.x, result.z - player.z);
+
+      const dodging = !isNpc && player.dodgeUntil > now;
+      player.dodge = dodging;
+      let stepDist = 0;
+      let running = false;
+
+      if (dodging) {
+        const dashStep = DODGE_SPEED_MPS * MOVEMENT_TICK_S;
+        const resolved = resolveCircleAABBCollision(
+          player.x + player.dodgeDirX * dashStep,
+          player.z + player.dodgeDirZ * dashStep,
+          PLAYER_RADIUS,
+          CAMPUS_COLLIDERS,
+        );
+        const bounded = clampToMapBounds(resolved.x, resolved.z);
+        stepDist = Math.hypot(bounded.x - player.x, bounded.z - player.z);
+        player.x = bounded.x;
+        player.z = bounded.z;
+        player.crouch = false;
+        player.lastProcessedSeq = input.seq;
+        this.refreshPlayerZone(player);
+      } else {
+        const result = simulateMovementTick(player, input);
+        stepDist = Math.hypot(result.x - player.x, result.z - player.z);
+        const stepSpeed = stepDist / MOVEMENT_TICK_S;
+        const crouched = !isNpc && input.crouch === true && result.grounded && !player.healingUntil;
+        player.crouch = crouched;
+        running = !crouched && (input.sprint || stepSpeed > WALK_SPEED_MPS * 1.05);
+        applyMovementResult(player, result, input.seq);
+      }
+
       const moving = stepDist > 0.001;
-      const stepSpeed = stepDist / MOVEMENT_TICK_S;
-      const running = input.sprint || stepSpeed > WALK_SPEED_MPS * 1.05;
-      applyMovementResult(player, result, input.seq);
+      player.wasMoving = moving;
+      player.hit = now < player.hitUntil;
+      player.pickup = now < player.pickupUntil;
 
       if (player.healingUntil) {
         const med = this.toMedkitPlayer(player);
@@ -811,15 +868,24 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
           client?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_CANCELLED", message: medResult.reason });
         }
       }
-      const attackAnimMs = isItemId(player.handItemId)
-        ? Math.min(900, Math.max(ATTACK_ANIMATION_MS, Math.round(getItemDefinition(player.handItemId).cooldownMs * 0.6)))
-        : player.attackStyle === "magic_unarmed"
-          ? Math.round(OWNER_MAGIC_ATTACK_COOLDOWN_MS * 0.72)
-          : ATTACK_ANIMATION_MS;
-      const walkingBack = moving && !running && input.moveZ < -0.15 && Math.abs(input.moveX) < 0.65;
+      const attackAnimMs = player.attackStyle === "magic_area"
+        ? OWNER_AREA_ATTACK_ANIM_MS
+        : isItemId(player.handItemId)
+          ? Math.min(900, Math.max(ATTACK_ANIMATION_MS, Math.round(getItemDefinition(player.handItemId).cooldownMs * 0.6)))
+          : player.attackStyle === "magic_unarmed"
+            ? Math.round(OWNER_MAGIC_ATTACK_COOLDOWN_MS * 0.72)
+            : ATTACK_ANIMATION_MS;
+      const walkingBack = moving && !running && !player.crouch && input.moveZ < -0.15 && Math.abs(input.moveX) < 0.65;
+      const injured = player.hp / Math.max(1, player.maxHp) <= INJURED_HP_RATIO;
+
       player.animState = player.healingUntil ? "heal"
+        : dodging ? "dodge"
         : now - player.lastAttackAt < attackAnimMs ? "attack"
-        : moving ? (running ? "run" : walkingBack ? "walk_back" : "walk") : "idle";
+        : player.hit ? "hit"
+        : player.pickup ? "pickup"
+        : player.crouch ? (moving ? "crouch_walk" : "crouch_idle")
+        : moving ? (running ? "run" : walkingBack ? (injured ? "walk_back_injured" : "walk_back") : "walk")
+        : "idle";
     }
   }
 
@@ -904,6 +970,11 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
     this.applyInventoryPlayer(player, plainPlayer);
     this.state.worldItems.delete(worldItemId);
+    const now = Date.now();
+    player.pickup = true;
+    player.lastPickupAt = now;
+    player.pickupUntil = now + PICKUP_ANIMATION_MS;
+    player.animState = "pickup";
     if (isItemId(worldItem.itemKey)) this.feedback(client, "pickup", 0, getItemDefinition(worldItem.itemKey).name);
   }
 
@@ -995,6 +1066,120 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     }
   }
 
+  private handleDodgeIntent(client: Client): void {
+    if (!this.isGameplayPhase()) return;
+    const player = this.state.players.get(client.sessionId);
+    if (!player || !player.isAlive) return;
+    const now = Date.now();
+    if (player.healingUntil > 0) {
+      client.send(SERVER_MESSAGES.ERROR, { code: "DODGE_REJECTED", message: "Cancela la curación para esquivar." });
+      return;
+    }
+    if (now < player.dodgeReadyAt) {
+      const secs = Math.max(1, Math.ceil((player.dodgeReadyAt - now) / 1000));
+      client.send(SERVER_MESSAGES.ERROR, { code: "DODGE_COOLDOWN", message: `Esquive en enfriamiento (${secs} s).` });
+      return;
+    }
+    player.dodge = true;
+    player.crouch = false;
+    player.dodgeUntil = now + DODGE_DURATION_MS;
+    player.dodgeReadyAt = now + DODGE_COOLDOWN_MS;
+    // Desplazamiento corto hacia atrás según la orientación actual (coincide con Dodging Back).
+    player.dodgeDirX = Math.sin(player.rotY);
+    player.dodgeDirZ = Math.cos(player.rotY);
+    player.animState = "dodge";
+  }
+
+  private handleOwnerAreaAttack(client: Client): void {
+    const attacker = this.state.players.get(client.sessionId);
+    if (!attacker || !attacker.isAlive) return;
+    const allowExclusive = this.hasExclusiveActive(attacker);
+    const now = Date.now();
+
+    const attackerPlain = this.toCombatPlayer(attacker);
+    const targetPlains: CombatPlayerLike[] = [];
+    for (const p of this.state.players.values()) {
+      if (p.sessionId !== attacker.sessionId && p.isAlive) {
+        targetPlains.push(this.toCombatPlayer(p));
+      }
+    }
+
+    const outcome = performOwnerAreaAttack({
+      phase: this.state.phase,
+      attacker: attackerPlain,
+      targets: targetPlains,
+      now,
+      allowExclusive,
+      nextDroppedItemId: (suffix) => this.nextWorldItemId(suffix),
+    });
+
+    if (!outcome.ok) {
+      client.send(SERVER_MESSAGES.ERROR, {
+        code: outcome.code ?? "AREA_ATTACK_REJECTED",
+        message: outcome.reason ?? "No se pudo ejecutar la onda expansiva.",
+      });
+      return;
+    }
+
+    this.applyCombatPlayer(attacker, attackerPlain);
+    attacker.attackStyle = "magic_area";
+    attacker.animState = "attack";
+
+    let totalDealt = 0;
+    for (const hit of outcome.hits) {
+      const target = this.state.players.get(hit.target.sessionId);
+      if (!target) continue;
+      const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
+      if (hit.dodged) {
+        this.feedback(targetClient, "pickup", 0, "¡Esquivaste la onda!");
+        continue;
+      }
+      const wasHealing = target.healingUntil > 0;
+      this.applyCombatPlayer(target, hit.target);
+      target.x = hit.target.x;
+      target.z = hit.target.z;
+      this.refreshPlayerZone(target);
+      totalDealt += hit.damage;
+      if (hit.damage > 0) {
+        target.hit = true;
+        target.lastHitAt = now;
+        target.heavyHit = hit.heavyHit;
+        target.hitUntil = now + HIT_ANIMATION_MS;
+      }
+      this.feedback(targetClient, "damage", hit.damage);
+      if (wasHealing && !target.healingUntil && !hit.killed) {
+        targetClient?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_INTERRUPTED", message: "Curación interrumpida por daño." });
+      }
+      if (!hit.killed) continue;
+      target.dead = true;
+      target.diedMoving = target.wasMoving;
+      target.animState = "dead";
+      this.placeRemains(hit.result);
+      awardKill(attacker, this.state.teams, this.state.players);
+      if (this.state.ranked && !attacker.npcModel && !target.npcModel && attacker.email && target.email) {
+        const killerEmail = normalizeEmail(attacker.email);
+        const victimEmail = normalizeEmail(target.email);
+        void userRepository.recordHeadToHeadKill(killerEmail, victimEmail).then((updated) => {
+          if (!updated) return;
+          client.send(SERVER_MESSAGES.HEAD_TO_HEAD_SYNC, {
+            records: { [victimEmail]: updated.killer },
+          } satisfies HeadToHeadSyncPayload);
+          targetClient?.send(SERVER_MESSAGES.HEAD_TO_HEAD_SYNC, {
+            records: { [killerEmail]: updated.victim },
+          } satisfies HeadToHeadSyncPayload);
+        }).catch(() => {});
+      }
+      this.latestInputs.delete(target.sessionId);
+      this.broadcast(SERVER_MESSAGES.KILL_FEED, {
+        kind: "kill", actor: attacker.displayName, target: target.displayName, itemId: "", at: now,
+      } satisfies KillFeedPayload);
+    }
+
+    if (totalDealt > 0) this.feedback(client, "hit", totalDealt);
+    else this.feedback(client, "miss", 0, "Onda expansiva activada.");
+    this.checkVictoryCondition();
+  }
+
   private handleAttackIntent(client: Client, payload: AttackIntentPayload): void {
     const attacker = this.state.players.get(client.sessionId);
     if (!attacker || !attacker.isAlive || !this.isGameplayPhase()) return;
@@ -1011,10 +1196,11 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     const target = resolveAttackTarget(attackerForResolve, this.state.players.values(), explicit, throwStone);
     if (explicit && !target) return this.feedback(client, "miss", 0, "Objetivo no disponible.");
 
+    const now = Date.now();
     const attackerPlain = attackerForResolve;
     const targetPlain = target ? this.toCombatPlayer(target) : null;
     const result = performAttack({
-      phase: this.state.phase, attacker: attackerPlain, target: targetPlain, now: Date.now(), throwStone,
+      phase: this.state.phase, attacker: attackerPlain, target: targetPlain, now, throwStone,
       nextDroppedItemId: (suffix) => this.nextWorldItemId(suffix),
     });
     if (!result.ok) return this.feedback(client, "miss", 0, result.reason ?? "Sin impacto.");
@@ -1031,16 +1217,29 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       } satisfies ProjectilePayload);
     }
     if (!target || !targetPlain) return this.feedback(client, "miss", 0, result.reason);
+    const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
+    if (result.dodged) {
+      this.feedback(client, "miss", 0, result.reason ?? "El objetivo esquivó el ataque.");
+      this.feedback(targetClient, "pickup", 0, "¡Esquivado!");
+      return;
+    }
     const wasHealing = target.healingUntil > 0;
     this.applyCombatPlayer(target, targetPlain);
+    if ((result.damage ?? 0) > 0) {
+      target.hit = true;
+      target.lastHitAt = now;
+      target.heavyHit = result.heavyHit === true;
+      target.hitUntil = now + HIT_ANIMATION_MS;
+    }
     this.feedback(client, "hit", result.damage);
-    const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
     this.feedback(targetClient, "damage", result.damage);
     if (wasHealing && !target.healingUntil && !result.killed) {
       targetClient?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_INTERRUPTED", message: "Curación interrumpida por daño." });
     }
     if (!result.killed) return;
 
+    target.dead = true;
+    target.diedMoving = target.wasMoving;
     target.animState = "dead";
     this.placeRemains(result);
     awardKill(attacker, this.state.teams, this.state.players);
@@ -1062,7 +1261,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     }
     this.latestInputs.delete(target.sessionId);
     this.broadcast(SERVER_MESSAGES.KILL_FEED, {
-      kind: "kill", actor: attacker.displayName, target: target.displayName, itemId, at: Date.now(),
+      kind: "kill", actor: attacker.displayName, target: target.displayName, itemId, at: now,
     } satisfies KillFeedPayload);
     this.checkVictoryCondition();
   }
@@ -1198,6 +1397,11 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       npcBonusXp: player.npcBonusXp,
       leaderLevel: this.getLeaderLevel(player),
       allowUnarmedMagic: this.hasExclusiveActive(player),
+      comboStep: player.comboStep,
+      dodgeUntil: player.dodgeUntil,
+      areaAttackReadyAt: player.areaAttackReadyAt,
+      lastAreaAttackAt: player.lastAreaAttackAt,
+      wasMoving: player.wasMoving,
     };
   }
 
@@ -1205,6 +1409,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     player.hp = plain.hp;
     player.maxHp = plain.maxHp;
     player.isAlive = plain.isAlive;
+    player.dead = !plain.isAlive;
     player.lastAttackAt = plain.lastAttackAt;
     player.attackReadyAt = plain.attackReadyAt;
     player.kills = plain.kills;
@@ -1217,6 +1422,9 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     player.backpackMedkits = plain.backpackMedkits;
     player.backpackWeapons = new ArraySchema<string>(...plain.backpackWeapons);
     player.npcBonusXp = plain.npcBonusXp ?? player.npcBonusXp;
+    player.comboStep = plain.comboStep ?? player.comboStep;
+    player.areaAttackReadyAt = plain.areaAttackReadyAt ?? player.areaAttackReadyAt;
+    player.lastAreaAttackAt = plain.lastAreaAttackAt ?? player.lastAreaAttackAt;
   }
 
   private toMedkitPlayer(player: PlayerState): MedkitPlayerLike {
@@ -1318,7 +1526,12 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     for (const p of this.state.players.values()) {
       p.animState = "seated"; p.zoneId = "AUDIO_ZONE_BUS"; p.inInfirmary = false;
       p.lastProcessedSeq = 0; p.attackReadyAt = 0; p.inputReceivedAt = 0;
-      p.hp = BASE_HEALTH; p.maxHp = BASE_HEALTH; p.isAlive = true; p.kills = 0; p.deaths = 0; p.healingUntil = 0; p.lastAttackAt = 0;
+      p.hp = BASE_HEALTH; p.maxHp = BASE_HEALTH; p.isAlive = true; p.dead = false; p.diedMoving = false;
+      p.kills = 0; p.deaths = 0; p.healingUntil = 0; p.lastAttackAt = 0;
+      p.crouch = false; p.dodge = false; p.dodgeUntil = 0; p.dodgeReadyAt = 0;
+      p.hit = false; p.lastHitAt = 0; p.heavyHit = false; p.hitUntil = 0;
+      p.pickup = false; p.lastPickupAt = 0; p.pickupUntil = 0;
+      p.comboStep = 0; p.areaAttackReadyAt = 0; p.lastAreaAttackAt = 0; p.wasMoving = false;
       p.pointsEarned = 0; p.revivesDone = 0; p.teamsFormedCount = 0; p.immunityUntil = 0; p.xpGained = 0; p.npcBonusXp = 0;
       p.handItemId = ""; p.pocketItemId = ""; p.hasBackpack = false; p.backpackMedkits = 0;
       p.backpackWeapons = new ArraySchema<string>();
@@ -1517,6 +1730,13 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.applyRevivePlayer(rescuer, rescuerPlain);
     this.applyRevivePlayer(target, targetPlain);
     teamState.points = teamPlain.points;
+    target.dead = false;
+    target.diedMoving = false;
+    target.crouch = false;
+    target.dodge = false;
+    target.dodgeUntil = 0;
+    target.hit = false;
+    target.hitUntil = 0;
     target.animState = "idle";
     target.velocityY = 0;
     target.grounded = true;

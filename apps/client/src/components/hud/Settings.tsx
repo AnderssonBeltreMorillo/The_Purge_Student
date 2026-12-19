@@ -10,6 +10,7 @@ export function Settings() {
   const setTouchMode = useGameStore((s) => s.setTouchMode);
   const disconnect = useGameStore((s) => s.disconnect);
   const logout = useGameStore((s) => s.logout);
+  const isAdmin = useGameStore((s) => s.isAdmin);
 
   return (
     <div className="space-y-4 text-sm text-slate-200">
@@ -28,12 +29,15 @@ export function Settings() {
       <div className="space-y-2 text-xs leading-relaxed text-slate-300">
         {touch ? <>
           <p>Mueve el joystick al borde para correr. Desliza a la derecha de la pantalla para mirar.</p>
+          <p>Usa <b>Esquivar</b>, <b>Agach.</b> y <b>360°</b> (cámara libre alrededor del personaje) desde los controles derechos.</p>
           <p>Toca un objeto del inventario para intercambiarlo con el de la mano. Toca el reloj para abrir el marcador.</p>
         </> : <>
-          <p><b>WASD</b> mover · <b>Shift</b> correr · <b>Espacio</b> saltar · <b>Esc</b> liberar ratón</p>
-          <p><b>Clic izq.</b> atacar · <b>Clic der.</b> lanzar piedra o libro · <b>Tab</b> marcador</p>
+          <p><b>WASD</b> mover · <b>Shift</b> correr · <b>C / Ctrl</b> agacharse · <b>Q</b> esquivar · <b>Espacio</b> saltar</p>
+          <p><b>Alt</b> (mantener) o <b>V</b> cámara libre 360° · <b>Esc</b> liberar ratón</p>
+          <p><b>Clic izq.</b> combo de 4 golpes · <b>Clic der.</b> lanzar piedra o libro · <b>Tab</b> marcador</p>
           <p><b>E</b> recoger · <b>F</b> equipar mochila · <b>B</b> equipar desde la mano · <b>G</b> soltar · <b>2–5</b> intercambiar</p>
-          <p><b>H</b> curar o cancelar · <b>T</b> entregar botiquín · <b>R</b> hacer equipo · <b>C</b> cambiar espectador</p>
+          <p><b>H</b> curar o cancelar · <b>T</b> entregar botiquín · <b>R</b> hacer equipo · <b>C</b> (caído) cambiar espectador</p>
+          {isAdmin && <p className="text-emerald-300"><b>R</b> (en Purga con skin exclusiva) Onda Expansiva · <b>F9</b> Panel Director</p>}
         </>}
         <p>Radar: flecha amarilla para tu posición, puntos verdes para aliados y cruz para la Enfermería.</p>
       </div>

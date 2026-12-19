@@ -396,6 +396,62 @@
 .touch-actions button:active { background: #1979ab; }
 .touch-actions .strike { grid-column: 1 / -1; background: #891c36dc; font-size: 14px; }
 .touch-actions .heal { color: #8bffdf; }
+.touch-actions button.active {
+  background: #14536f;
+  border-color: #77ddff;
+  color: #e0f7ff;
+}
+.touch-actions button.owner-wave {
+  grid-column: 1 / -1;
+  background: linear-gradient(135deg, #064e3bf2, #052e16f2);
+  border-color: #34d399;
+  color: #a7f3d0;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.35);
+}
+.touch-actions button:disabled { opacity: 0.55; }
+.stance-pills {
+  position: absolute;
+  left: var(--pad);
+  bottom: calc(var(--edge) + 84px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  z-index: 4;
+}
+.stance-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--glass);
+  border: 1px solid #91bdde66;
+  color: #e2f1ff;
+}
+.stance-pill.cam { border-color: #38bdf8bb; color: #7dd3fc; }
+.stance-pill.crouch { border-color: #fbbf24aa; color: #fde68a; }
+.stance-pill.dodge { border-color: #34d399aa; color: #a7f3d0; }
+.owner-wave-btn {
+  position: absolute;
+  right: var(--pad);
+  bottom: var(--edge);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  background: linear-gradient(135deg, #053e2ef5, #071914f2);
+  border: 1px solid #10b981cc;
+  color: #a7f3d0;
+  box-shadow: 0 0 18px rgba(0, 255, 102, 0.25);
+}
+.owner-wave-btn.cooling {
+  background: linear-gradient(135deg, #0f1d28ee, #08121aeb);
+  border-color: #47556999;
+  color: #94a3b8;
+  box-shadow: none;
+}
 .touch-mode .interaction-stack { bottom: calc(var(--edge) + 230px); max-height: calc(47dvh - 238px); }
 .touch-mode .hud-btn { min-height: 42px; }
 @media (max-width: 640px) {

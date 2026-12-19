@@ -78,12 +78,35 @@ export class PlayerState extends Schema {
   @type("number") lastProcessedSeq = 0;
   @type("string") animState: AnimState = "seated";
   @type("string") attackStyle: AttackStyle = "melee";
+
+  // ---- Combate y movilidad Bloque 2 (sincronizados) ----
+  @type("boolean") crouch = false;
+  @type("boolean") dodge = false;
+  @type("number") dodgeUntil = 0;
+  @type("number") dodgeReadyAt = 0;
+  @type("boolean") hit = false;
+  @type("number") lastHitAt = 0;
+  @type("boolean") heavyHit = false;
+  @type("boolean") dead = false;
+  @type("boolean") diedMoving = false;
+  @type("number") comboStep = 0;
+  @type("boolean") pickup = false;
+  @type("number") lastPickupAt = 0;
+  @type("number") areaAttackReadyAt = 0;
+  @type("number") lastAreaAttackAt = 0;
+
   attackReadyAt = 0;
   npcBonusXp = 0;
   inputReceivedAt = 0;
   /** Posición al iniciar canalización de botiquín (server-only). */
   healingStartX = 0;
   healingStartZ = 0;
+  /** Estado auxiliar server-only para esquive, impacto, recogida y muerte en movimiento. */
+  dodgeDirX = 0;
+  dodgeDirZ = 0;
+  hitUntil = 0;
+  pickupUntil = 0;
+  wasMoving = false;
 
   constructor(sessionId: string, displayName: string) {
     super();

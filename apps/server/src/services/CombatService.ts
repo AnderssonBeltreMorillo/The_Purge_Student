@@ -1,9 +1,20 @@
 import {
   ATTACK_CONE_MIN_DOT,
+  CAMPUS_COLLIDERS,
+  COMBO_RESET_MS,
+  COMBO_STEPS,
   DEFAULT_CHARACTER_APPEARANCE,
+  HEAVY_HIT_DAMAGE_THRESHOLD,
+  INJURED_HP_RATIO,
+  OWNER_AREA_ATTACK_ANIM_MS,
+  OWNER_AREA_ATTACK_COOLDOWN_MS,
+  OWNER_AREA_ATTACK_DAMAGE,
+  OWNER_AREA_ATTACK_KNOCKBACK_M,
+  OWNER_AREA_ATTACK_RADIUS_M,
   OWNER_MAGIC_ATTACK_COOLDOWN_MS,
   OWNER_MAGIC_ATTACK_DAMAGE,
   OWNER_MAGIC_ATTACK_RANGE_M,
+  PLAYER_RADIUS,
   getItemDefinition,
   isItemId,
   isNpcRecruited,
@@ -12,7 +23,9 @@ import {
   POINTS_PER_SOLO_KILL,
   XP_KILL,
   campusSegmentFraction,
+  clampToMapBounds,
   npcStats,
+  resolveCircleAABBCollision,
   type AttackStyle,
   type GamePhase,
   type ItemDefinition,
@@ -56,6 +69,11 @@ export interface CombatPlayerLike {
   leaderLevel?: number;
   /** Solo true para el propietario verificado con skin exclusiva equipada. */
   allowUnarmedMagic?: boolean;
+  comboStep?: number;
+  dodgeUntil?: number;
+  areaAttackReadyAt?: number;
+  lastAreaAttackAt?: number;
+  wasMoving?: boolean;
 }
 
 export type DroppedWorldItem = WorldItemLike;
@@ -76,6 +94,7 @@ export interface CorpseData {
   hairstyleId: string;
   skinColor: string;
   beardId: string;
+  diedMoving?: boolean;
 }
 
 export interface AttackResult {
@@ -83,10 +102,29 @@ export interface AttackResult {
   reason?: string;
   damage?: number;
   killed?: boolean;
+  dodged?: boolean;
+  heavyHit?: boolean;
+  comboStep?: number;
   droppedItems?: DroppedWorldItem[];
   corpse?: CorpseData;
   thrownWorldItem?: DroppedWorldItem;
   attackStyle?: AttackStyle;
+}
+
+export interface OwnerAreaAttackHit {
+  readonly target: CombatPlayerLike;
+  readonly damage: number;
+  readonly killed: boolean;
+  readonly dodged: boolean;
+  readonly heavyHit: boolean;
+  readonly result: AttackResult;
+}
+
+export interface OwnerAreaAttackOutcome {
+  readonly ok: boolean;
+  readonly code?: string;
+  readonly reason?: string;
+  readonly hits: readonly OwnerAreaAttackHit[];
 }
 
 type Combatant = Pick<CombatPlayerLike, "sessionId" | "x" | "y" | "z" | "rotY" | "teamId" | "isAlive" | "handItemId"> & {
@@ -257,10 +295,16 @@ export function performAttack(params: {
       ? "telekinesis"
       : "melee";
 
+  const prevAttackAt = attacker.lastAttackAt;
+  const nextComboStep = !throwStone && !useUnarmedMagic && prevAttackAt > 0 && now - prevAttackAt <= COMBO_RESET_MS
+    ? ((attacker.comboStep ?? 0) + 1) % COMBO_STEPS
+    : 0;
+  attacker.comboStep = nextComboStep;
+
   // Incluso un fallo consume el enfriamiento del arma usada, no el de la siguiente.
   attacker.lastAttackAt = now;
   attacker.attackReadyAt = now + Math.round(baseCooldownMs * getNpcAttackCooldownMultiplier(attacker));
-  const result: AttackResult = { ok: true, killed: false, attackStyle };
+  const result: AttackResult = { ok: true, killed: false, attackStyle, comboStep: nextComboStep };
   if (throwStone && weapon) {
     const dx = target ? target.x - attacker.x : -Math.sin(attacker.rotY) * range;
     const dz = target ? target.z - attacker.z : -Math.cos(attacker.rotY) * range;
@@ -274,11 +318,17 @@ export function performAttack(params: {
   }
 
   if (!target) return { ...result, reason: "Sin impacto." };
+  if ((target.dodgeUntil ?? 0) > now) {
+    return { ...result, damage: 0, killed: false, dodged: true, reason: "El objetivo esquivó el ataque." };
+  }
   const rawDamage = baseDamage * getNpcDamageMultiplier(attacker);
   const mitigated = Math.max(1, Math.round(rawDamage * getNpcIncomingDamageMultiplier(target)));
   result.damage = Math.min(target.hp, mitigated);
   target.hp -= result.damage;
   target.healingUntil = 0;
+  result.heavyHit =
+    result.damage >= HEAVY_HIT_DAMAGE_THRESHOLD ||
+    (target.hp > 0 && target.hp / Math.max(1, target.maxHp) <= INJURED_HP_RATIO);
   if (weapon && result.damage > 0 && !attacker.uniqueToolsUsed.includes(weapon.id)) {
     attacker.uniqueToolsUsed.push(weapon.id);
   }
@@ -287,6 +337,106 @@ export function performAttack(params: {
     killPlayer(target, nextDroppedItemId, result);
   }
   return result;
+}
+
+/**
+ * Habilidad exclusiva del propietario (`ADMIN_EMAILS` + skin exclusiva): Onda Expansiva (`magic_area`).
+ * Aplica 15 HP de daño y empuje radial (respetando muros/colisiones) a rivales y NPCs enemigos en 5.0 m.
+ */
+export function performOwnerAreaAttack(params: {
+  phase: GamePhase;
+  attacker: CombatPlayerLike;
+  targets: Iterable<CombatPlayerLike>;
+  now: number;
+  allowExclusive: boolean;
+  nextDroppedItemId: (suffix: string) => string;
+}): OwnerAreaAttackOutcome {
+  const { phase, attacker, targets, now, allowExclusive, nextDroppedItemId } = params;
+  if (!allowExclusive) {
+    return { ok: false, code: "EXCLUSIVE_ABILITY_FORBIDDEN", reason: "Habilidad exclusiva restringida al propietario.", hits: [] };
+  }
+  if (phase !== "PURGE_ACTIVE") {
+    return { ok: false, code: "AREA_ATTACK_PHASE", reason: "Solo puedes usar la onda expansiva durante la Purga Activa.", hits: [] };
+  }
+  if (!attacker.isAlive) {
+    return { ok: false, code: "ATTACKER_DEAD", reason: "No puedes atacar estando eliminado.", hits: [] };
+  }
+  if ((attacker.immunityUntil ?? 0) > now) {
+    return { ok: false, code: "IMMUNE", reason: "Tienes inmunidad temporal tras la fusión.", hits: [] };
+  }
+  if (attacker.healingUntil > 0) {
+    return { ok: false, code: "HEALING", reason: "Cancela la curación para usar la onda expansiva.", hits: [] };
+  }
+  if (now < (attacker.areaAttackReadyAt ?? 0)) {
+    const secs = Math.max(1, Math.ceil(((attacker.areaAttackReadyAt ?? 0) - now) / 1000));
+    return { ok: false, code: "AREA_ATTACK_COOLDOWN", reason: `Onda expansiva en enfriamiento (${secs} s).`, hits: [] };
+  }
+
+  attacker.lastAttackAt = now;
+  attacker.lastAreaAttackAt = now;
+  attacker.areaAttackReadyAt = now + OWNER_AREA_ATTACK_COOLDOWN_MS;
+  attacker.attackReadyAt = Math.max(attacker.attackReadyAt, now + OWNER_AREA_ATTACK_ANIM_MS);
+
+  const hits: OwnerAreaAttackHit[] = [];
+  for (const target of targets) {
+    if (!target.isAlive || target.sessionId === attacker.sessionId) continue;
+    if (attacker.teamId && target.teamId === attacker.teamId) continue;
+    if ((target.immunityUntil ?? 0) > now) continue;
+
+    const dx = target.x - attacker.x;
+    const dz = target.z - attacker.z;
+    const dist = Math.hypot(dx, target.y - attacker.y, dz);
+    if (dist > OWNER_AREA_ATTACK_RADIUS_M) continue;
+
+    const hitResult: AttackResult = { ok: true, killed: false, attackStyle: "magic_area" };
+    if ((target.dodgeUntil ?? 0) > now) {
+      hitResult.damage = 0;
+      hitResult.dodged = true;
+      hits.push({ target, damage: 0, killed: false, dodged: true, heavyHit: false, result: hitResult });
+      continue;
+    }
+
+    const damage = Math.min(target.hp, OWNER_AREA_ATTACK_DAMAGE);
+    target.hp -= damage;
+    target.healingUntil = 0;
+    hitResult.damage = damage;
+    const heavyHit = target.hp > 0 && target.hp / Math.max(1, target.maxHp) <= INJURED_HP_RATIO;
+    hitResult.heavyHit = heavyHit;
+
+    // Empuje radial hacia afuera respetando colisiones AABB y límites del mapa.
+    const flatDist = Math.hypot(dx, dz);
+    const ux = flatDist > 1e-4 ? dx / flatDist : -Math.sin(attacker.rotY);
+    const uz = flatDist > 1e-4 ? dz / flatDist : -Math.cos(attacker.rotY);
+    const start = { x: target.x, y: 0.5, z: target.z };
+    const end = {
+      x: target.x + ux * OWNER_AREA_ATTACK_KNOCKBACK_M,
+      y: 0.5,
+      z: target.z + uz * OWNER_AREA_ATTACK_KNOCKBACK_M,
+    };
+    const frac = campusSegmentFraction(start, end, PLAYER_RADIUS);
+    const rawX = target.x + ux * OWNER_AREA_ATTACK_KNOCKBACK_M * frac;
+    const rawZ = target.z + uz * OWNER_AREA_ATTACK_KNOCKBACK_M * frac;
+    const resolved = resolveCircleAABBCollision(rawX, rawZ, PLAYER_RADIUS, CAMPUS_COLLIDERS);
+    const bounded = clampToMapBounds(resolved.x, resolved.z);
+    target.x = bounded.x;
+    target.z = bounded.z;
+
+    if (target.hp <= 0) {
+      attacker.npcBonusXp = (attacker.npcBonusXp ?? 0) + getNpcKillXp(target);
+      killPlayer(target, nextDroppedItemId, hitResult);
+    }
+
+    hits.push({
+      target,
+      damage,
+      killed: hitResult.killed === true,
+      dodged: false,
+      heavyHit,
+      result: hitResult,
+    });
+  }
+
+  return { ok: true, hits };
 }
 
 export function killPlayer(
@@ -341,6 +491,7 @@ export function killPlayer(
     hairstyleId: victim.hairstyleId,
     skinColor: victim.skinColor,
     beardId: victim.beardId,
+    diedMoving: victim.wasMoving === true,
   };
   out.killed = true;
 }

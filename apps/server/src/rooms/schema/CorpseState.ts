@@ -19,6 +19,7 @@ export class CorpseState extends Schema {
   @type("string") hairstyleId: string = DEFAULT_CHARACTER_APPEARANCE.hairstyleId;
   @type("string") skinColor: string = DEFAULT_CHARACTER_APPEARANCE.skinColor;
   @type("string") beardId: string = DEFAULT_CHARACTER_APPEARANCE.beardId;
+  @type("boolean") diedMoving = false;
 
   constructor(
     id: string,
@@ -37,6 +38,7 @@ export class CorpseState extends Schema {
       hairstyleId: string;
       skinColor: string;
       beardId: string;
+      diedMoving?: boolean;
     },
   ) {
     super();
@@ -55,5 +57,6 @@ export class CorpseState extends Schema {
     this.hairstyleId = appearance.hairstyleId;
     this.skinColor = appearance.skinColor;
     this.beardId = appearance.beardId;
+    this.diedMoving = appearance.diedMoving === true;
   }
 }

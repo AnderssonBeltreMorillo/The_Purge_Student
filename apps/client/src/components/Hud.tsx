@@ -4,6 +4,7 @@ import {
   REVIVE_COST_POINTS,
   campusSegmentFraction,
   getCampusLocationLabel,
+  hasExclusiveAppearance,
   normalizeEmail,
   sanitizeAppearance,
   type CharacterAppearance,
@@ -59,6 +60,7 @@ export function Hud(): React.JSX.Element {
   const touch = useGameStore((s) => s.touchMode);
   const setTouch = useGameStore((s) => s.setTouchMode);
   const locked = useGameStore((s) => s.pointerLocked);
+  const freeCamera = useGameStore((s) => s.freeCamera);
   const ping = useGameStore((s) => s.pingMs);
   const offset = useGameStore((s) => s.clockOffsetMs);
   const watching = useGameStore((s) => s.spectateId);
@@ -80,6 +82,9 @@ export function Hud(): React.JSX.Element {
   const connected = status === "CONNECTED";
   const modal = Boolean(panel || mergeVote || ended || !connected || adminPanelOpen);
   const now = Date.now() + offset;
+  const canUseOwnerWave = Boolean(isAdmin && me?.isAlive && hasExclusiveAppearance(me));
+  const areaCooldownMs = Math.max(0, (me?.areaAttackReadyAt ?? 0) - now);
+  const dodgeCooldownMs = Math.max(0, (me?.dodgeReadyAt ?? 0) - now);
   const close = useCallback(() => setPanel(null), []);
   const revive = useCallback(() => setPanel("revive"), []);
   useAudioEvents(me, focus);
@@ -126,10 +131,14 @@ export function Hud(): React.JSX.Element {
         setPanel(panel ? null : "score");
       }
       if (e.code === "KeyC" && campus && !me?.isAlive && !panel) cycle();
+      if (e.code === "KeyR" && phase === "PURGE_ACTIVE" && canUseOwnerWave && !panel) {
+        e.preventDefault();
+        room.sendOwnerAreaAttack();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ended, npcRecruitVote, mergeVote, connected, adminPanelOpen, transit, panel, campus, me?.isAlive, cycle, close]);
+  }, [ended, npcRecruitVote, mergeVote, connected, adminPanelOpen, transit, panel, campus, phase, canUseOwnerWave, me?.isAlive, cycle, close]);
 
   // Rival humano cercano o en línea de visión (<= 18 m) para el cuadro "<Rival> vs Tú".
   const nearbyRival = useMemo(() => {
@@ -257,7 +266,44 @@ export function Hud(): React.JSX.Element {
         )}
         <CombatEvents />
         {me.isAlive ? !modal && <>
-          {touch && <MobileTouchControls healing={me.animState === "heal" || me.healingUntil > now} />}
+          {touch && (
+            <MobileTouchControls
+              healing={me.animState === "heal" || me.healingUntil > now}
+              crouched={me.crouch}
+              freeCamera={freeCamera}
+              dodgeCooldownMs={dodgeCooldownMs}
+              canUseOwnerWave={canUseOwnerWave}
+              areaCooldownMs={areaCooldownMs}
+              purgeActive={phase === "PURGE_ACTIVE"}
+            />
+          )}
+          {(freeCamera || me.crouch || dodgeCooldownMs > 0) && (
+            <div className="stance-pills" aria-live="polite">
+              {freeCamera && <span className="stance-pill cam">Cámara 360° {!touch && "(Alt / V)"}</span>}
+              {me.crouch && <span className="stance-pill crouch">Agachado {!touch && "(C / Ctrl)"}</span>}
+              {dodgeCooldownMs > 0 && (
+                <span className="stance-pill dodge">Esquivar · {(dodgeCooldownMs / 1000).toFixed(1)} s</span>
+              )}
+            </div>
+          )}
+          {canUseOwnerWave && !touch && (
+            <button
+              type="button"
+              className={`hud-btn owner-wave-btn ${areaCooldownMs > 0 || phase !== "PURGE_ACTIVE" ? "cooling" : "ready"}`}
+              disabled={areaCooldownMs > 0 || phase !== "PURGE_ACTIVE"}
+              onClick={() => room.sendOwnerAreaAttack()}
+              title="Onda Expansiva exclusiva (5.0 m · 15 HP · Empuje radial · 12 s cooldown)"
+            >
+              <kbd>R</kbd>
+              <span>
+                {areaCooldownMs > 0
+                  ? `Onda Expansiva · ${Math.ceil(areaCooldownMs / 1000)} s`
+                  : phase === "PURGE_ACTIVE"
+                    ? "Onda Expansiva"
+                    : "Onda Expansiva (Purga)"}
+              </span>
+            </button>
+          )}
           {locked || touch
             ? <span className="crosshair" />
             : <p className="lock-hint">Clic para controlar la cámara · Esc para liberar</p>}

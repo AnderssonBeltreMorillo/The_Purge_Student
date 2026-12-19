@@ -20,6 +20,10 @@ interface Props {
   grounded?: boolean;
   item?: string;
   attackAt?: number;
+  comboStep?: number;
+  heavyHit?: boolean;
+  lastHitAt?: number;
+  diedMoving?: boolean;
 }
 
 function makePlate({ name, status, hp, maxHp }: Props) {
@@ -91,6 +95,10 @@ export const NpcAvatar = memo(function NpcAvatar(props: Props) {
         grounded={props.grounded}
         item={props.item}
         attackAt={props.attackAt}
+        comboStep={props.comboStep}
+        heavyHit={props.heavyHit}
+        lastHitAt={props.lastHitAt}
+        diedMoving={props.diedMoving}
         disableClothingTint
         headRef={head}
       />

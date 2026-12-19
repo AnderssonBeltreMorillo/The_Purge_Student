@@ -106,6 +106,7 @@ interface GameStore {
   readonly nearbyPickup: NearbyPickupPrompt | null;
   readonly touchMode: boolean;
   readonly pointerLocked: boolean;
+  readonly freeCamera: boolean;
   // Autenticación OTP (@itla.edu.do), admin y ranking
   readonly authToken: string;
   readonly authReady: boolean;
@@ -141,6 +142,7 @@ interface GameStore {
   readonly setNearbyPickup: (p: NearbyPickupPrompt | null) => void;
   readonly setTouchMode: (enabled: boolean) => void;
   readonly setPointerLocked: (locked: boolean) => void;
+  readonly setFreeCamera: (active: boolean) => void;
 }
 
 let notificationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -267,6 +269,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   audioVolume: 0.6,
   touchMode: navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches,
   pointerLocked: false,
+  freeCamera: false,
   authToken: initialToken,
   authReady: initialToken.length === 0,
   authLoading: false,
@@ -642,4 +645,5 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setNearbyPickup: (p) => set({ nearbyPickup: p }),
   setTouchMode: (enabled) => set({ touchMode: enabled }),
   setPointerLocked: (locked) => set({ pointerLocked: locked }),
+  setFreeCamera: (active) => set({ freeCamera: active }),
 }));

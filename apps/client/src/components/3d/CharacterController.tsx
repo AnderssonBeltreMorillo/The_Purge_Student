@@ -1,8 +1,19 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { Group, Vector3, type Camera } from "three";
 import {
-  MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction, isNpcRecruited,
+  Group,
+  InstancedMesh,
+  Material,
+  Mesh,
+  Object3D,
+  Raycaster,
+  SkinnedMesh,
+  Sprite,
+  Vector3,
+  type Camera,
+} from "three";
+import {
+  INJURED_HP_RATIO, MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction, isNpcRecruited,
   projectMotion, sanitizeInput, type NpcModel, type PlayerInputPayload, type ProjectilePayload,
 } from "@purge/shared";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
@@ -26,6 +37,49 @@ function npcStatus(
   return "Hostil";
 }
 
+const SKIP_CAMERA_RAYCAST_GROUPS = new Set([
+  "WORLD_ITEMS",
+  "CORPSES_LAYER",
+  "LABELS",
+  "PLAYERS",
+  "CAMPUS_PBR_SURFACES",
+]);
+
+const GAME_MODIFIER_KEYS = new Set([
+  "KeyW", "KeyA", "KeyS", "KeyD",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Space", "ShiftLeft", "ShiftRight",
+  "KeyC", "KeyQ", "KeyV",
+  "ControlLeft", "ControlRight", "AltLeft", "AltRight",
+]);
+
+function collectCameraOccluders(campusRoot: Object3D): Object3D[] {
+  const targets: Object3D[] = [];
+  const walk = (node: Object3D): void => {
+    if (!node.visible || SKIP_CAMERA_RAYCAST_GROUPS.has(node.name)) return;
+    if (node instanceof SkinnedMesh || node instanceof Sprite) return;
+    if (node instanceof Mesh || node instanceof InstancedMesh) {
+      const mat = Array.isArray(node.material) ? node.material[0] : (node.material as Material | undefined);
+      const isVeryTransparent = Boolean(
+        mat && mat.transparent && typeof mat.opacity === "number" && mat.opacity < 0.35,
+      );
+      const isAlphaCutout = Boolean(mat && typeof mat.alphaTest === "number" && mat.alphaTest > 0.05);
+      const geoType = node.geometry?.type ?? "";
+      const isGroundPlane = geoType === "PlaneGeometry" && Math.abs(node.rotation.x + Math.PI / 2) < 0.05;
+      const isRing = geoType === "RingGeometry";
+      if (!isVeryTransparent && !isAlphaCutout && !isGroundPlane && !isRing) {
+        if (node instanceof InstancedMesh && !node.boundingSphere) {
+          node.computeBoundingSphere();
+        }
+        targets.push(node);
+      }
+    }
+    for (const child of node.children) walk(child);
+  };
+  walk(campusRoot);
+  return targets;
+}
+
 function Avatar({
   player,
   local = false,
@@ -43,7 +97,9 @@ function Avatar({
   if (player.npcModel) {
     return <NpcAvatar model={player.npcModel as NpcModel} name={player.displayName}
       status={npcStatus(player, phase, myTeamId)} state={player.animState} hp={player.hp} maxHp={player.maxHp}
-      grounded={player.grounded} item={player.handItemId} attackAt={player.lastAttackAt} />;
+      grounded={player.grounded} item={player.handItemId} attackAt={player.lastAttackAt}
+      comboStep={player.comboStep} heavyHit={player.heavyHit} lastHitAt={player.lastHitAt}
+      diedMoving={player.diedMoving} />;
   }
   return <MixamoAvatar
     model={player.modelId}
@@ -58,6 +114,12 @@ function Avatar({
     hasBackpack={player.hasBackpack}
     attackAt={player.lastAttackAt}
     attackStyle={player.attackStyle}
+    comboStep={player.comboStep}
+    heavyHit={player.heavyHit}
+    lastHitAt={player.lastHitAt}
+    diedMoving={player.diedMoving}
+    lastAreaAttackAt={player.lastAreaAttackAt}
+    lastPickupAt={player.lastPickupAt}
     outfitId={player.outfitId}
     clothingColor={player.clothingColor}
     firstPersonRef={firstPersonRef}
@@ -137,9 +199,12 @@ export function CharacterController(): React.JSX.Element {
   const me = players.find((p) => p.sessionId === sessionId);
   const focus = players.find((p) => p.sessionId === watching) ?? me;
   const playing = !!me?.isAlive && phase !== "MATCH_END";
-  const { camera, gl } = useThree();
+  const { camera, gl, scene } = useThree();
   const keys = useRef(new Set<string>());
   const shiftHeld = useRef(false);
+  const ctrlHeld = useRef(false);
+  const altHeld = useRef(false);
+  const crouchToggled = useRef(false);
   const local = useRef<Group>(null);
   const firstPersonRef = useRef(false);
   const localAnimStateRef = useRef<MixamoAnimState | null>(null);
@@ -147,12 +212,22 @@ export function CharacterController(): React.JSX.Element {
   const seq = useRef(0);
   const accumulator = useRef(0);
   const yaw = useRef(0);
+  const orbitYaw = useRef(0);
+  const freeBlend = useRef(0);
+  const lastFreeCamUi = useRef(false);
   const pitch = useRef(0.14);
+  const pivotHeight = useRef(PLAYER_HEIGHT * 0.86);
   const arm = useRef(1);
   const previousFocus = useRef<string | null>(null);
+  const occludersRef = useRef<{ root: Object3D | null; meshes: Object3D[]; checkedAt: number }>({
+    root: null,
+    meshes: [],
+    checkedAt: 0,
+  });
+  const raycaster = useMemo(() => new Raycaster(), []);
   const vectors = useMemo(() => ({
     target: new Vector3(), pivot: new Vector3(), eye: new Vector3(),
-    aim: new Vector3(), visible: new Vector3(),
+    aim: new Vector3(), orbitAim: new Vector3(), rayDir: new Vector3(), visible: new Vector3(),
   }), []);
 
   useEffect(() => {
@@ -160,7 +235,15 @@ export function CharacterController(): React.JSX.Element {
     const reset = () => {
       keys.current.clear();
       shiftHeld.current = false;
+      ctrlHeld.current = false;
+      altHeld.current = false;
+      crouchToggled.current = false;
+      movementInput.freeCam = false;
       resetMovementInput();
+      if (lastFreeCamUi.current) {
+        lastFreeCamUi.current = false;
+        useGameStore.getState().setFreeCamera(false);
+      }
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     };
     const sync = () => {
@@ -173,15 +256,71 @@ export function CharacterController(): React.JSX.Element {
     const down = (event: KeyboardEvent) => {
       shiftHeld.current = event.shiftKey;
       if (event.code === "Escape") return reset();
-      if (modal || !playing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (modal || !playing || event.metaKey) return;
+      if (event.code === "AltLeft" || event.code === "AltRight") {
+        event.preventDefault();
+        altHeld.current = true;
+        return;
+      }
+      if (event.code === "ControlLeft" || event.code === "ControlRight") {
+        ctrlHeld.current = true;
+        return;
+      }
+      if ((event.ctrlKey || event.altKey) && !GAME_MODIFIER_KEYS.has(event.code)) return;
+      if (event.code === "KeyC") {
+        if (!event.repeat) {
+          crouchToggled.current = !crouchToggled.current;
+          movementInput.crouch = crouchToggled.current;
+        }
+        return;
+      }
+      if (event.code === "KeyQ") {
+        if (!event.repeat) {
+          crouchToggled.current = false;
+          movementInput.crouch = false;
+          purgeRoomClient.sendDodgeIntent();
+        }
+        return;
+      }
+      if (event.code === "KeyV") {
+        if (!event.repeat) {
+          const st = useGameStore.getState();
+          const cur = st.players.find((p) => p.sessionId === st.sessionId);
+          const medical = st.phase === "PURGE_ACTIVE" || st.phase === "PURGE_PAUSE";
+          const canReviveNow = Boolean(
+            medical &&
+            cur?.isAlive &&
+            cur.inInfirmary &&
+            cur.teamId &&
+            st.players.some((p) => p.teamId === cur.teamId && !p.isAlive),
+          );
+          if (!canReviveNow) {
+            movementInput.freeCam = !movementInput.freeCam;
+          }
+        }
+        return;
+      }
       if (event.code === "Space") {
         event.preventDefault();
+        crouchToggled.current = false;
+        movementInput.crouch = false;
         if (!event.repeat) movementInput.jump = true;
+      }
+      if (event.code === "ShiftLeft" || event.code === "ShiftRight") {
+        crouchToggled.current = false;
+        movementInput.crouch = false;
       }
       keys.current.add(event.code);
     };
     const up = (event: KeyboardEvent) => {
       shiftHeld.current = event.shiftKey;
+      if (event.code === "AltLeft" || event.code === "AltRight") {
+        event.preventDefault();
+        altHeld.current = false;
+      }
+      if (event.code === "ControlLeft" || event.code === "ControlRight") {
+        ctrlHeld.current = false;
+      }
       keys.current.delete(event.code);
     };
     const look = (event: MouseEvent) => {
@@ -237,26 +376,46 @@ export function CharacterController(): React.JSX.Element {
 
   useFrame((_, delta) => {
     if (!focus || phase === "MATCH_END") return;
-    const { visible, target, pivot, eye, aim } = vectors;
+    const { visible, target, pivot, eye, aim, orbitAim, rayDir } = vectors;
     const switched = previousFocus.current !== focus.sessionId;
     if (switched) {
       previousFocus.current = focus.sessionId;
       yaw.current = focus.rotY;
+      orbitYaw.current = 0;
+      freeBlend.current = 0;
       pitch.current = 0.14;
+      pivotHeight.current = PLAYER_HEIGHT * 0.86;
       pending.current = [];
       accumulator.current = 0;
       visible.set(focus.x, focus.y, focus.z);
     }
     target.set(focus.x, focus.y, focus.z);
+    let freeCamActive = false;
+    let focusCrouched = focus.crouch;
     if (playing && me) {
       const look = consumeLookDelta();
       const sensitivity = movementInput.touchMode ? 0.005 : 0.0032;
       const key = (name: string) => Number(keys.current.has(name));
       const liveMoveX = key("KeyD") - key("KeyA") + movementInput.moveX;
       const liveMoveZ = key("KeyW") + key("ArrowUp") - key("KeyS") - key("ArrowDown") + movementInput.moveZ;
-      const liveSprint = !!(key("ShiftLeft") || key("ShiftRight") || shiftHeld.current || movementInput.sprint);
-      yaw.current += (key("ArrowLeft") - key("ArrowRight")) * delta * 2.2 - look.dx * sensitivity;
-      pitch.current = clamp(pitch.current + look.dy * sensitivity, -0.24, 0.72);
+      const rawCrouch = ctrlHeld.current || crouchToggled.current || movementInput.crouch;
+      const rawSprint = !!(key("ShiftLeft") || key("ShiftRight") || shiftHeld.current || movementInput.sprint);
+      const liveCrouch = rawCrouch && !rawSprint;
+      const liveSprint = rawSprint && !liveCrouch;
+      focusCrouched = liveCrouch || me.crouch;
+      freeCamActive = altHeld.current || movementInput.freeCam;
+      const yawDelta = (key("ArrowLeft") - key("ArrowRight")) * delta * 2.2 - look.dx * sensitivity;
+      if (freeCamActive) {
+        orbitYaw.current += yawDelta;
+        pitch.current = clamp(pitch.current + look.dy * sensitivity, -0.32, 0.78);
+      } else {
+        yaw.current += yawDelta;
+        pitch.current = clamp(pitch.current + look.dy * sensitivity, -0.24, 0.72);
+        if (orbitYaw.current !== 0) {
+          const wrapped = Math.atan2(Math.sin(orbitYaw.current), Math.cos(orbitYaw.current));
+          orbitYaw.current = Math.abs(wrapped) < 0.002 ? 0 : wrapped * Math.exp(-12 * delta);
+        }
+      }
       movementInput.yaw = yaw.current;
       seq.current = Math.max(seq.current, me.lastProcessedSeq);
       const queue = pending.current;
@@ -268,6 +427,7 @@ export function CharacterController(): React.JSX.Element {
           moveX: liveMoveX,
           moveZ: liveMoveZ,
           sprint: liveSprint,
+          crouch: liveCrouch,
           jump: movementInput.jump, yaw: yaw.current, seq: ++seq.current,
         });
         movementInput.jump = false;
@@ -275,10 +435,13 @@ export function CharacterController(): React.JSX.Element {
         queue.push(input);
         if (queue.length > 32) queue.shift();
       }
-      // Predicción local inmediata de locomoción (incluyendo Walk Backward).
+      // Predicción local inmediata de locomoción (incluyendo agacharse y retroceso herido).
       const serverBusy =
         me.animState === "attack" ||
         me.animState === "heal" ||
+        me.animState === "dodge" ||
+        me.animState === "hit" ||
+        me.animState === "pickup" ||
         me.animState === "dead" ||
         me.animState === "seated" ||
         me.animState === "victory" ||
@@ -287,33 +450,100 @@ export function CharacterController(): React.JSX.Element {
         localAnimStateRef.current = null;
       } else {
         const hasMove = Math.hypot(liveMoveX, liveMoveZ) > 0.05;
-        const back = !liveSprint && liveMoveZ < -0.15 && Math.abs(liveMoveX) < 0.65;
-        localAnimStateRef.current = hasMove ? (liveSprint ? "run" : back ? "walk_back" : "walk") : "idle";
+        if (liveCrouch) {
+          localAnimStateRef.current = hasMove ? "crouch_walk" : "crouch_idle";
+        } else {
+          const back = !liveSprint && liveMoveZ < -0.15 && Math.abs(liveMoveX) < 0.65;
+          const injured = me.maxHp > 0 && me.hp / me.maxHp <= INJURED_HP_RATIO;
+          localAnimStateRef.current = hasMove
+            ? liveSprint
+              ? "run"
+              : back
+                ? injured
+                  ? "walk_back_injured"
+                  : "walk_back"
+                : "walk"
+            : "idle";
+        }
       }
       // Rebasar siempre sobre la última posición confirmada, sin sumar dos veces un tick.
+      // Durante un esquive autoritativo seguimos directamente la trayectoria del servidor.
       let predicted: Parameters<typeof projectMotion>[0] = me;
-      for (const input of queue) predicted = projectMotion(predicted, input);
+      if (!me.dodge) {
+        for (const input of queue) predicted = projectMotion(predicted, input);
+      }
       target.set(predicted.x, predicted.y, predicted.z);
     } else {
       localAnimStateRef.current = null;
+      orbitYaw.current = 0;
       const diff = focus.rotY - yaw.current;
       yaw.current += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-12 * delta));
     }
+
+    if (freeCamActive !== lastFreeCamUi.current) {
+      lastFreeCamUi.current = freeCamActive;
+      useGameStore.getState().setFreeCamera(freeCamActive);
+    }
+    const freeTarget = freeCamActive || Math.abs(orbitYaw.current) > 0.04 ? 1 : 0;
+    freeBlend.current += (freeTarget - freeBlend.current) * (1 - Math.exp(-12 * delta));
+
+    const targetPivotH = focusCrouched ? PLAYER_HEIGHT * 0.62 : PLAYER_HEIGHT * 0.86;
+    pivotHeight.current += (targetPivotH - pivotHeight.current) * (1 - Math.exp(-14 * delta));
+
     visible.lerp(target, visible.distanceToSquared(target) > 16 ? 1 : 1 - Math.exp(-(playing ? 24 : 15) * delta));
-    const sin = Math.sin(yaw.current), cos = Math.cos(yaw.current);
+    const camYaw = yaw.current + orbitYaw.current;
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     pivot.copy(visible);
-    pivot.y += PLAYER_HEIGHT * 0.86;
-    const shoulder = gl.domElement.clientWidth < gl.domElement.clientHeight ? 0.68 : 0.94;
+    pivot.y += pivotHeight.current;
+    const baseShoulder = gl.domElement.clientWidth < gl.domElement.clientHeight ? 0.68 : 0.94;
+    const shoulder = baseShoulder * (1 - freeBlend.current);
     const distance = 3.35 * Math.cos(pitch.current);
-    eye.set(pivot.x + sin * distance + cos * shoulder,
-      pivot.y + Math.sin(pitch.current) * 3.35, pivot.z + cos * distance - sin * shoulder);
+    eye.set(
+      pivot.x + sin * distance + cos * shoulder,
+      Math.max(visible.y + 0.34, pivot.y + Math.sin(pitch.current) * 3.35),
+      pivot.z + cos * distance - sin * shoulder,
+    );
+
+    // Colisión combinada de cámara: AABBs del campus + Raycast 3D contra paredes, puertas y columnas.
+    let free = campusSegmentFraction(pivot, eye, 0.2);
+    rayDir.subVectors(eye, pivot);
+    const rayLen = rayDir.length();
+    if (rayLen > 0.25) {
+      const campusRoot = scene.getObjectByName("CAMPUS") ?? null;
+      const nowMs = performance.now();
+      if (
+        campusRoot &&
+        (occludersRef.current.root !== campusRoot ||
+          (occludersRef.current.meshes.length === 0 && nowMs - occludersRef.current.checkedAt > 500))
+      ) {
+        occludersRef.current = {
+          root: campusRoot,
+          meshes: collectCameraOccluders(campusRoot),
+          checkedAt: nowMs,
+        };
+      }
+      const occluders = occludersRef.current.meshes;
+      if (occluders.length > 0) {
+        rayDir.divideScalar(rayLen);
+        raycaster.set(pivot, rayDir);
+        raycaster.near = 0.18;
+        raycaster.far = rayLen;
+        const hits = raycaster.intersectObjects(occluders, false);
+        if (hits.length > 0) {
+          const hitFrac = clamp((hits[0].distance - 0.26) / rayLen, 0.08, 1);
+          if (hitFrac < free) free = hitFrac;
+        }
+      }
+    }
+
     // Recortar de inmediato delante del muro y amortiguar al recuperar distancia.
-    const free = campusSegmentFraction(pivot, eye, 0.19);
     arm.current = Math.min(free, arm.current + (free - arm.current) * (1 - Math.exp(-8 * delta)));
     camera.position.lerpVectors(pivot, eye, arm.current);
     aim.set(pivot.x - sin * 4, pivot.y - Math.tan(pitch.current) * 4, pivot.z - cos * 4);
+    orbitAim.set(pivot.x, pivot.y - 0.12, pivot.z);
+    aim.lerp(orbitAim, freeBlend.current);
     camera.lookAt(aim);
-    firstPersonRef.current = arm.current <= 0.55;
+    firstPersonRef.current = freeBlend.current > 0.15 ? arm.current <= 0.30 : arm.current <= 0.55;
     if (local.current) {
       local.current.position.copy(visible);
       local.current.rotation.y = yaw.current;

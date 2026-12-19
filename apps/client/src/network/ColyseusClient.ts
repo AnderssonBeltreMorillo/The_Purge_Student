@@ -79,6 +79,21 @@ export interface PlayerSnapshot {
   readonly lastAttackAt: number;
   readonly kills: number;
   readonly deaths: number;
+  // Bloque 2: combate, esquive, agacharse, combo y onda expansiva
+  readonly crouch: boolean;
+  readonly dodge: boolean;
+  readonly dodgeUntil: number;
+  readonly dodgeReadyAt: number;
+  readonly hit: boolean;
+  readonly lastHitAt: number;
+  readonly heavyHit: boolean;
+  readonly dead: boolean;
+  readonly diedMoving: boolean;
+  readonly comboStep: number;
+  readonly pickup: boolean;
+  readonly lastPickupAt: number;
+  readonly areaAttackReadyAt: number;
+  readonly lastAreaAttackAt: number;
   // Fase 4
   readonly pointsEarned: number;
   readonly revivesDone: number;
@@ -117,6 +132,7 @@ export interface CorpseSnapshot {
   readonly hairstyleId: string;
   readonly skinColor: string;
   readonly beardId: string;
+  readonly diedMoving: boolean;
 }
 
 export interface TeamSnapshot {
@@ -218,6 +234,20 @@ interface PlayerStateLike {
   lastAttackAt?: number;
   kills?: number;
   deaths?: number;
+  crouch?: boolean;
+  dodge?: boolean;
+  dodgeUntil?: number;
+  dodgeReadyAt?: number;
+  hit?: boolean;
+  lastHitAt?: number;
+  heavyHit?: boolean;
+  dead?: boolean;
+  diedMoving?: boolean;
+  comboStep?: number;
+  pickup?: boolean;
+  lastPickupAt?: number;
+  areaAttackReadyAt?: number;
+  lastAreaAttackAt?: number;
   pointsEarned?: number;
   revivesDone?: number;
   teamsFormedCount?: number;
@@ -255,6 +285,7 @@ interface CorpseLike {
   hairstyleId?: string;
   skinColor?: string;
   beardId?: string;
+  diedMoving?: boolean;
 }
 
 interface TeamLike { id?: string; teamNumber?: number; name?: string; points?: number; memberSessionIds?: { forEach?: (cb: (v: string) => void) => void; toArray?: () => string[] } | string[]; }
@@ -303,7 +334,12 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     z: typeof p.z === "number" ? p.z : 0,
     rotY: typeof p.rotY === "number" ? p.rotY : 0,
     animState: p.animState ?? "idle",
-    attackStyle: p.attackStyle === "magic_unarmed" || p.attackStyle === "telekinesis" ? p.attackStyle : "melee",
+    attackStyle:
+      p.attackStyle === "magic_unarmed" ||
+      p.attackStyle === "telekinesis" ||
+      p.attackStyle === "magic_area"
+        ? p.attackStyle
+        : "melee",
     lastProcessedSeq: p.lastProcessedSeq ?? 0,
     grounded: p.grounded ?? true,
     velocityY: p.velocityY ?? 0,
@@ -328,6 +364,20 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     lastAttackAt: typeof p.lastAttackAt === "number" ? p.lastAttackAt : 0,
     kills: typeof p.kills === "number" ? p.kills : 0,
     deaths: typeof p.deaths === "number" ? p.deaths : 0,
+    crouch: p.crouch === true,
+    dodge: p.dodge === true,
+    dodgeUntil: typeof p.dodgeUntil === "number" ? p.dodgeUntil : 0,
+    dodgeReadyAt: typeof p.dodgeReadyAt === "number" ? p.dodgeReadyAt : 0,
+    hit: p.hit === true,
+    lastHitAt: typeof p.lastHitAt === "number" ? p.lastHitAt : 0,
+    heavyHit: p.heavyHit === true,
+    dead: p.dead === true,
+    diedMoving: p.diedMoving === true,
+    comboStep: typeof p.comboStep === "number" ? p.comboStep : 0,
+    pickup: p.pickup === true,
+    lastPickupAt: typeof p.lastPickupAt === "number" ? p.lastPickupAt : 0,
+    areaAttackReadyAt: typeof p.areaAttackReadyAt === "number" ? p.areaAttackReadyAt : 0,
+    lastAreaAttackAt: typeof p.lastAreaAttackAt === "number" ? p.lastAreaAttackAt : 0,
     pointsEarned: typeof p.pointsEarned === "number" ? p.pointsEarned : 0,
     revivesDone: typeof p.revivesDone === "number" ? p.revivesDone : 0,
     teamsFormedCount: typeof p.teamsFormedCount === "number" ? p.teamsFormedCount : 0,
@@ -383,6 +433,7 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
         hairstyleId: typeof c.hairstyleId === "string" ? c.hairstyleId : DEFAULT_CHARACTER_APPEARANCE.hairstyleId,
         skinColor: typeof c.skinColor === "string" ? c.skinColor : DEFAULT_CHARACTER_APPEARANCE.skinColor,
         beardId: typeof c.beardId === "string" ? c.beardId : DEFAULT_CHARACTER_APPEARANCE.beardId,
+        diedMoving: c.diedMoving === true,
       });
     });
   }
@@ -637,9 +688,15 @@ export class ColyseusRoomClient {
   }
   sendDropActiveItem(): void { this.send(CLIENT_MESSAGES.DROP_ACTIVE_ITEM, {}); }
 
-  // Fase 3
+  // Fase 3 / Bloque 2
   sendAttackIntent(payload: AttackIntentPayload = {}): void {
     this.send(CLIENT_MESSAGES.ATTACK_INTENT, payload);
+  }
+  sendDodgeIntent(): void {
+    this.send(CLIENT_MESSAGES.DODGE_INTENT, {});
+  }
+  sendOwnerAreaAttack(): void {
+    this.send(CLIENT_MESSAGES.MAGIC_AREA_ATTACK, {});
   }
   sendUseMedkitStart(): void { this.send(CLIENT_MESSAGES.USE_MEDKIT_START, {}); }
   sendUseMedkitCancel(): void { this.send(CLIENT_MESSAGES.USE_MEDKIT_CANCEL, {}); }

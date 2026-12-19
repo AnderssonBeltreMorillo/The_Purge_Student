@@ -15,8 +15,16 @@ export const MOVEMENT_TICK_S = MOVEMENT_TICK_MS / 1000;
 
 /** Velocidad máxima caminando (m/s). */
 export const WALK_SPEED_MPS = 3.2;
+/** Velocidad máxima agachado (m/s). */
+export const CROUCH_SPEED_MPS = 1.7;
 /** Velocidad máxima corriendo (m/s). */
 export const SPRINT_SPEED_MPS = 5.4;
+/** Velocidad durante el desplazamiento corto de esquive (m/s). */
+export const DODGE_SPEED_MPS = 7.4;
+/** Ventana de evasión / duración del esquive (ms). */
+export const DODGE_DURATION_MS = 350;
+/** Cooldown autoritativo entre esquives (ms). */
+export const DODGE_COOLDOWN_MS = 2_500;
 /** Impulso de salto (m/s, velocidad vertical inicial). */
 export const JUMP_VELOCITY_MPS = 5.2;
 /** Gravedad (m/s^2). */
@@ -47,11 +55,13 @@ export function sanitizeYaw(value: unknown, fallback: number): number {
 }
 
 export function sanitizeInput(input: Partial<PlayerInputPayload> | null | undefined): PlayerInputPayload {
+  const crouch = input?.crouch === true;
   return {
     moveX: sanitizeAxis(input?.moveX),
     moveZ: sanitizeAxis(input?.moveZ),
     yaw: sanitizeYaw(input?.yaw, 0),
-    sprint: input?.sprint === true,
+    sprint: !crouch && input?.sprint === true,
+    crouch,
     jump: input?.jump === true,
     seq: typeof input?.seq === "number" && Number.isFinite(input.seq) ? Math.floor(input.seq) : 0,
   };
@@ -75,7 +85,11 @@ export function computeMovementDelta(
     mz /= mag;
   }
 
-  const speed = input.sprint ? SPRINT_SPEED_MPS : WALK_SPEED_MPS;
+  const speed = input.crouch
+    ? CROUCH_SPEED_MPS
+    : input.sprint
+      ? SPRINT_SPEED_MPS
+      : WALK_SPEED_MPS;
 
   // Espacio local -> mundo usando yaw (yaw=0 mira hacia -Z).
   const sin = Math.sin(yaw);

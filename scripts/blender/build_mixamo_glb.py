@@ -31,8 +31,14 @@ HEIGHTS = {
     "Rector_Jimmy": 1.67, "Rosy_Navarro": 1.67, "Chofer": 1.75,
 }
 CHARACTERS = ("Alex", "James", "Jody", "Leonard", "Louise", "Megan", "Roth", *HEIGHTS)
-CLIPS = ("Idle", "Walking", "Running", "Sitting_Idle", "Jump", "Melee_Attack",
-         "Melee_Attack_2", "Jump_Attack", "Hit_Reaction", "Throw", "Pick_Up", "Dying")
+CLIPS = (
+    "Idle", "Walking", "Running", "Sitting_Idle", "Jump", "Jump_Attack",
+    "Melee_Attack", "Melee_Attack_2", "Hit_Reaction", "Dying", "Pick_Up", "Throw",
+    "Crouching Idle", "Crouched Walking", "Dodging Back", "Hook Punch", "Mma Kick",
+    "Walking Backwards", "Injured Walk Backwards", "Walking To Dying", "Zombie Reaction Hit",
+    "Standing 1H Magic Attack 01", "Standing 2H Magic Attack 03", "Standing 2H Magic Area Attack 02",
+)
+IGNORED_ANIMATION_FILES = frozenset({"Jump (1).fbx"})
 UNIFORMS = {"Leonard": "Sweater", "Roth": "Shirt"}
 TARGET = 3_000_000
 WHITE = "F4F6F8"
@@ -168,11 +174,116 @@ def write_glb(path, doc, data):
         f.write(data)
 
 
+def retarget_action_to_reference(src_rig, tgt_rig, clip_name):
+    """Retargets a Mixamo armature with different rest pose/bone count (e.g. 25-bone rig)
+    onto the canonical 65-bone reference Rig using world-space rotation deltas and hip height ratio.
+    """
+    src_action = src_rig.animation_data.action
+    frame_start = int(round(src_action.frame_range[0]))
+    frame_end = int(round(src_action.frame_range[1]))
+    if frame_end <= frame_start:
+        frame_end = frame_start + 1
+
+    # Capture world-space rest quaternions and hip heights.
+    src_mw = src_rig.matrix_world.copy()
+    tgt_mw = tgt_rig.matrix_world.copy()
+    src_rest_q = {b.name: (src_mw @ b.matrix_local).to_quaternion().normalized() for b in src_rig.data.bones}
+    tgt_rest_q = {b.name: (tgt_mw @ b.matrix_local).to_quaternion().normalized() for b in tgt_rig.data.bones}
+
+    src_min_z = min((src_mw @ b.head_local).z for b in src_rig.data.bones)
+    tgt_min_z = min((tgt_mw @ b.head_local).z for b in tgt_rig.data.bones)
+    src_hips_rest_w = src_mw @ src_rig.data.bones["Hips"].head_local
+    tgt_hips_rest_w = tgt_mw @ tgt_rig.data.bones["Hips"].head_local
+    src_hip_h = max(0.05, src_hips_rest_w.z - src_min_z)
+    tgt_hip_h = max(0.05, tgt_hips_rest_w.z - tgt_min_z)
+    hip_ratio = tgt_hip_h / src_hip_h
+
+    tgt_hips_basis_inv = (tgt_mw @ tgt_rig.data.bones["Hips"].matrix_local).to_3x3().inverted()
+    tgt_rig_q = tgt_mw.to_quaternion().normalized()
+
+    # Order target bones top-down (parent before child) so world orientation propagates cleanly.
+    ordered_bones = []
+    visited = set()
+
+    def visit(bone):
+        if bone.name in visited:
+            return
+        if bone.parent:
+            visit(bone.parent)
+        visited.add(bone.name)
+        ordered_bones.append(bone)
+
+    for b in tgt_rig.data.bones:
+        visit(b)
+
+    new_action = bpy.data.actions.new(name=clip_name)
+    new_action.use_fake_user = True
+    if not tgt_rig.animation_data:
+        tgt_rig.animation_data_create()
+    tgt_rig.animation_data.action = new_action
+
+    # Reset target pose bones to quaternion mode and identity rest.
+    for pb in tgt_rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+
+    prev_quats = {}
+    for frame in range(frame_start, frame_end + 1):
+        bpy.context.scene.frame_set(frame)
+        bpy.context.view_layer.update()
+
+        src_pose_q = {
+            pb.name: (src_mw @ pb.matrix).to_quaternion().normalized()
+            for pb in src_rig.pose.bones
+        }
+        tgt_pose_w = {}
+
+        for bone in ordered_bones:
+            bname = bone.name
+            pb = tgt_rig.pose.bones[bname]
+            parent_name = bone.parent.name if bone.parent else None
+            if parent_name:
+                parent_w_q = tgt_pose_w[parent_name]
+                rest_rel_q = tgt_rest_q[parent_name].inverted() @ tgt_rest_q[bname]
+            else:
+                parent_w_q = tgt_rig_q
+                rest_rel_q = tgt_rig_q.inverted() @ tgt_rest_q[bname]
+            base_w_q = (parent_w_q @ rest_rel_q).normalized()
+
+            if bname in src_pose_q:
+                delta_w = src_pose_q[bname] @ src_rest_q[bname].inverted()
+                desired_w = (delta_w @ tgt_rest_q[bname]).normalized()
+                local_q = (base_w_q.inverted() @ desired_w).normalized()
+                prev = prev_quats.get(bname)
+                if prev is not None and prev.dot(local_q) < 0.0:
+                    local_q = -local_q
+                prev_quats[bname] = local_q.copy()
+                pb.rotation_quaternion = local_q
+                pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+                tgt_pose_w[bname] = desired_w
+            else:
+                tgt_pose_w[bname] = base_w_q
+
+        # Retarget root Hips world translation scaled by hip height ratio.
+        src_hips_w = src_mw @ src_rig.pose.bones["Hips"].head
+        delta_hips_w = (src_hips_w - src_hips_rest_w) * hip_ratio
+        tgt_hips_pb = tgt_rig.pose.bones["Hips"]
+        tgt_hips_pb.location = tgt_hips_basis_inv @ delta_hips_w
+        tgt_hips_pb.keyframe_insert(data_path="location", frame=frame)
+
+    return new_action
+
+
 def animations(path):
     clear()
     reference = None
-    for i, name in enumerate(CLIPS):
-        source = SOURCE / "animations" / (name + ".fbx")
+    ref_rig = None
+    for name in CLIPS:
+        filename = name + ".fbx"
+        if filename in IGNORED_ANIMATION_FILES:
+            continue
+        source = SOURCE / "animations" / filename
         rig, meshes = load_fbx(source, True)
         inspect(source, rig, meshes)
         for o in meshes:
@@ -180,17 +291,38 @@ def animations(path):
         layout = normalize(rig)
         if reference is None:
             reference = layout
-        if layout != reference:
-            raise ValueError(f"{name}: incompatible rest pose")
-        action = rig.animation_data.action
-        action.name = name
-        action.use_fake_user = True
-        if i != len(CLIPS) - 1:
+            ref_rig = rig
+            action = rig.animation_data.action
+            action.name = name
+            action.use_fake_user = True
+        elif layout == reference:
+            action = rig.animation_data.action
+            action.name = name
+            action.use_fake_user = True
             bpy.data.objects.remove(rig, do_unlink=True)
+        else:
+            log(f"  [retarget] {name} ({len(layout)} bones -> {len(reference)} bones)")
+            old_act = rig.animation_data.action if rig.animation_data else None
+            retarget_action_to_reference(rig, ref_rig, name)
+            bpy.data.objects.remove(rig, do_unlink=True)
+            if old_act and old_act.name not in CLIPS:
+                bpy.data.actions.remove(old_act, do_unlink=True)
+    if ref_rig is None:
+        raise RuntimeError("No reference rig loaded")
+    for act in list(bpy.data.actions):
+        if act.name not in CLIPS:
+            bpy.data.actions.remove(act, do_unlink=True)
+    ref_rig.name = "Rig"
+    # Bind Idle as the active rest action on the single exported Rig.
+    if ref_rig.animation_data and "Idle" in bpy.data.actions:
+        ref_rig.animation_data.action = bpy.data.actions["Idle"]
     export(path, animated=True)
     doc, data = read_glb(path)
-    if sorted(a["name"] for a in doc["animations"]) != sorted(CLIPS):
-        raise RuntimeError("Incomplete action export")
+    exported_names = sorted(a["name"] for a in doc["animations"])
+    if exported_names != sorted(CLIPS):
+        missing = sorted(set(CLIPS) - set(exported_names))
+        extra = sorted(set(exported_names) - set(CLIPS))
+        raise RuntimeError(f"Incomplete action export: missing={missing} extra={extra}")
     # Armature-only file: keep bone rotations and root motion. Discard the
     # constant scale and joint offset samples, plus the unreferenced skin.
     doc.pop("skins", None)
@@ -741,14 +873,15 @@ def main():
         raise RuntimeError("Requires Blender 5.3+")
     parser = argparse.ArgumentParser()
     parser.add_argument("--updated-only", action="store_true", help="Build just the six height-mapped FBXs")
+    parser.add_argument("--animations-only", action="store_true", help="Rebuild only animations.glb")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
-    selected = tuple(HEIGHTS) if args.updated_only else CHARACTERS
+    selected = () if args.animations_only else (tuple(HEIGHTS) if args.updated_only else CHARACTERS)
     with TemporaryDirectory(prefix="itla-mixamo-") as work:
         work = Path(work)
         outputs = {}
         cached = PUBLIC / "animations.glb"
         verifier = Path(__file__).with_name("verify_mixamo.mjs")
-        if cached.is_file() and subprocess.run(
+        if not args.animations_only and cached.is_file() and subprocess.run(
                 ["node", str(verifier), "--animations-only"], cwd=ROOT).returncode == 0:
             log("[reuse]", cached)
             clear()

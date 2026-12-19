@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import {
   MAX_TEAM_SIZE, MEDKIT_GIVE_DISTANCE_M, MEDKIT_HEAL, MEDKIT_USE_MS, MIN_FREE_NPCS, REVIVE_COST_POINTS, TEAM_MERGE_DISTANCE_M,
-  campusSegmentFraction, clamp, isNpcRecruited,
+  campusSegmentFraction, clamp, hasExclusiveAppearance, isNpcRecruited,
 } from "@purge/shared";
 import { purgeRoomClient as room, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
@@ -17,6 +17,8 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const near = useGameStore((s) => s.nearbyPickup);
   const phase = useGameStore((s) => s.phase);
   const proposals = useGameStore((s) => s.mergeProposals);
+  const isAdmin = useGameStore((s) => s.isAdmin);
+  const ownerWaveKeyR = Boolean(phase === "PURGE_ACTIVE" && isAdmin && hasExclusiveAppearance(me));
   const healing = me.animState === "heal" || me.healingUntil > now;
   const medical = phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
   const hasMedkit = me.handItemId === "MEDKIT" || me.pocketItemId === "MEDKIT" || me.backpackMedkits > 0;
@@ -84,7 +86,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
       if (e.code === "KeyH") {
         if (healing) room.sendUseMedkitCancel(); else room.sendUseMedkitStart();
       }
-      if (e.code === "KeyR") {
+      if (e.code === "KeyR" && !ownerWaveKeyR) {
         if (inviteeId) room.sendTeamMergeRequest(inviteeId);
         else if (blockedNpcId) room.sendTeamMergeRequest(blockedNpcId);
       }
@@ -93,7 +95,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [healing, receiverId, inviteeId, blockedNpcId, showRevive, revive]);
+  }, [healing, ownerWaveKeyR, receiverId, inviteeId, blockedNpcId, showRevive, revive]);
 
   if (healing) {
     const secs = Math.max(0, (me.healingUntil - now) / 1000);

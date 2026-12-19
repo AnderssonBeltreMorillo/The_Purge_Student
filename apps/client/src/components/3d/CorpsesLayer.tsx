@@ -16,12 +16,14 @@ export function CorpsesLayer(): React.JSX.Element {
               name={c.displayName}
               status="Caído"
               state="dead"
+              diedMoving={c.diedMoving}
             />
           ) : (
             <MixamoAvatar
               model={c.modelId}
               name={c.displayName}
               state="death"
+              diedMoving={c.diedMoving}
               outfitId={c.outfitId}
               clothingColor={c.clothingColor}
               groupName={`CORPSE_${c.id}`}

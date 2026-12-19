@@ -39,10 +39,15 @@ import {
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import {
   ATTACK_ANIMATION_MS,
+  DODGE_DURATION_MS,
+  HIT_ANIMATION_MS,
+  INJURED_HP_RATIO,
   MEDKIT_USE_MS,
   NPC_ANIMATIONS_URL,
   NPC_MODELS,
+  OWNER_AREA_ATTACK_ANIM_MS,
   OWNER_MAGIC_ATTACK_COOLDOWN_MS,
+  PICKUP_ANIMATION_MS,
   characterModelUrl,
   getItemDefinition,
   getNpcVisualVariant,
@@ -69,9 +74,11 @@ import {
 } from "../../utils/fbxAnimations";
 import { ItemModel } from "./ItemModel";
 import { applyNpcVisualVariant } from "./npcVariants";
-import { OwnerHandMagicEffects, TelekineticWeapon } from "./OwnerMagicEffects";
+import { OwnerHandMagicEffects, OwnerShockwaveEffect, TelekineticWeapon } from "./OwnerMagicEffects";
 
-export type MixamoAnimState = AnimState | "hit" | "jump" | "death" | "pickup";
+export type MixamoAnimState = AnimState | "jump" | "death";
+
+const MELEE_COMBO_CLIPS = ["Melee_Attack", "Melee_Attack_2", "Hook Punch", "Mma Kick"] as const;
 
 export interface MixamoAvatarProps {
   readonly model: AvatarModelId | NpcModel;
@@ -86,6 +93,12 @@ export interface MixamoAvatarProps {
   readonly hasBackpack?: boolean;
   readonly attackAt?: number;
   readonly attackStyle?: AttackStyle;
+  readonly comboStep?: number;
+  readonly heavyHit?: boolean;
+  readonly lastHitAt?: number;
+  readonly diedMoving?: boolean;
+  readonly lastAreaAttackAt?: number;
+  readonly lastPickupAt?: number;
   readonly outfitId?: string;
   readonly clothingColor?: string;
   readonly disableClothingTint?: boolean;
@@ -481,6 +494,9 @@ interface MeshOriginal {
 
 function computeSwingDuration(props: MixamoAvatarProps, previous: MixamoAvatarProps | null): number {
   const swing = ATTACK_ANIMATION_MS / 1000;
+  if (props.attackStyle === "magic_area") {
+    return OWNER_AREA_ATTACK_ANIM_MS / 1000;
+  }
   if (props.attackStyle === "magic_unarmed") {
     return (OWNER_MAGIC_ATTACK_COOLDOWN_MS / 1000) * 0.85;
   }
@@ -493,6 +509,36 @@ function computeSwingDuration(props: MixamoAvatarProps, previous: MixamoAvatarPr
   return equipped?.kind === "WEAPON"
     ? Math.max(0.32, (equipped.cooldownMs / 1000) * 0.85)
     : swing * 1.5;
+}
+
+function selectMeleeComboClip(props: MixamoAvatarProps, fallbackToggle: boolean): string {
+  if (typeof props.comboStep === "number" && Number.isFinite(props.comboStep)) {
+    const idx = ((Math.floor(props.comboStep) % MELEE_COMBO_CLIPS.length) + MELEE_COMBO_CLIPS.length) % MELEE_COMBO_CLIPS.length;
+    return MELEE_COMBO_CLIPS[idx];
+  }
+  return fallbackToggle ? "Melee_Attack" : "Melee_Attack_2";
+}
+
+function selectHitClip(props: MixamoAvatarProps, alternate: boolean): string {
+  const lowHp = props.hp !== undefined && props.maxHp !== undefined && props.maxHp > 0 && props.hp / props.maxHp <= INJURED_HP_RATIO;
+  if (props.heavyHit || (lowHp && alternate)) return "Zombie Reaction Hit";
+  return "Hit_Reaction";
+}
+
+function selectLocomotionClip(effectiveState: MixamoAnimState, grounded: boolean | undefined): string {
+  switch (effectiveState) {
+    case "seated": return "Sitting_Idle";
+    case "victory": return "Victory";
+    case "crouch_idle": return "Crouching Idle";
+    case "crouch_walk": return "Crouched Walking";
+    case "dodge": return "Dodging Back";
+    case "jump": return "Jump";
+    case "run": return "Running";
+    case "walk_back_injured": return "Injured Walk Backwards";
+    case "walk_back": return "Walking Backwards";
+    case "walk": return "Walking";
+    default: return grounded === false ? "Jump" : "Idle";
+  }
 }
 
 /** Rig estándar para los 7 estudiantes GLB y 6 NPCs nombrados, con soporte para animaciones FBX extra. */
@@ -569,17 +615,22 @@ function GlbRig({
     };
   }, [gltf]);
 
-  // Retargeting perezoso de animaciones FBX generales cuando estén presentes en `/models/animations/`.
+  // Retargeting perezoso de animaciones FBX de respaldo si alguna no está en animations.glb.
   useEffect(() => {
-    const generalKeys: readonly ExtraFbxAnimKey[] = ["Hit_Reaction", "Dying", "Jump", "Walk_Backward", "Picking_Up", "Victory"];
-    for (const key of generalKeys) {
+    const fallbackKeys: readonly ExtraFbxAnimKey[] = [
+      "Crouching Idle", "Crouched Walking", "Dodging Back", "Hook Punch", "Mma Kick",
+      "Walking Backwards", "Injured Walk Backwards", "Walking To Dying", "Zombie Reaction Hit",
+      "Hit_Reaction", "Dying", "Jump", "Pick_Up", "Victory",
+    ];
+    for (const key of fallbackKeys) {
       if (instance.retargetedExtras.has(key)) continue;
+      if (library.animations.some((c) => c.name === key)) continue;
       const loaded = getLoadedExtraFbxAnim(key);
       if (loaded) {
         instance.retargetedExtras.set(key, retargetClipToRig(loaded.clip, loaded.sourceMeta, instance.targetMeta, key));
       }
     }
-  }, [instance, extraRev]);
+  }, [instance, library, extraRev]);
 
   useEffect(() => {
     headTarget.current = instance.head;
@@ -672,33 +723,30 @@ function GlbRig({
   }, [instance, props.model, props.outfitId, props.clothingColor, props.disableClothingTint]);
 
   function resolveClip(name: string): { clip: AnimationClip | undefined; reverse?: boolean } {
-    if (name === "Walk_Backward") {
-      const fbx = instance.retargetedExtras.get("Walk_Backward");
-      if (fbx) return { clip: fbx };
+    const packed = library.animations.find((c) => c.name === name);
+    if (packed) return { clip: packed };
+    const extra = instance.retargetedExtras.get(name as ExtraFbxAnimKey);
+    if (extra) return { clip: extra };
+    if (name === "Walking Backwards" || name === "Injured Walk Backwards") {
       return { clip: library.animations.find((c) => c.name === "Walking"), reverse: true };
     }
+    if (name === "Zombie Reaction Hit") {
+      return { clip: library.animations.find((c) => c.name === "Hit_Reaction") };
+    }
+    if (name === "Walking To Dying") {
+      return { clip: library.animations.find((c) => c.name === "Dying") };
+    }
     if (name === "Victory") {
-      const fbx = instance.retargetedExtras.get("Victory");
-      if (fbx) return { clip: fbx };
       return { clip: library.animations.find((c) => c.name === "Idle") };
     }
-    if (name === "Picking_Up") {
-      const fbx = instance.retargetedExtras.get("Picking_Up");
-      if (fbx) return { clip: fbx };
-      return { clip: library.animations.find((c) => c.name === "Pick_Up") };
-    }
-    if (name === "Hit_Reaction" || name === "Dying" || name === "Jump") {
-      const fbx = instance.retargetedExtras.get(name);
-      if (fbx) return { clip: fbx };
-    }
-    return { clip: library.animations.find((c) => c.name === name) };
+    return { clip: library.animations.find((c) => c.name === "Idle") };
   }
 
   function play(name: string, duration?: number) {
     const { clip, reverse } = resolveClip(name);
     if (!clip) return;
     const action = instance.mixer.clipAction(clip);
-    const once = duration !== undefined || name === "Dying";
+    const once = duration !== undefined || name === "Dying" || name === "Walking To Dying";
     const targetScale = reverse ? -1 : 1;
     if (instance.current === action && !once && action.isRunning() && Math.sign(action.getEffectiveTimeScale()) === targetScale) return;
     const blend = instance.current && instance.current !== action;
@@ -737,13 +785,23 @@ function GlbRig({
 
     const attacking = effectiveState === "attack";
     const attack = attacking && (previous?.state !== "attack" || previous.attackAt !== props.attackAt);
-    const swing = ATTACK_ANIMATION_MS / 1000;
+    const dodging = effectiveState === "dodge" && previous?.state !== "dodge";
     const tookHit =
+      (props.lastHitAt !== undefined && props.lastHitAt > 0 && previous?.lastHitAt !== props.lastHitAt) ||
       (effectiveState === "hit" && previous?.state !== "hit") ||
       (previous?.hp !== undefined && props.hp !== undefined && props.hp < previous.hp);
+    const pickedUp =
+      (props.lastPickupAt !== undefined && props.lastPickupAt > 0 && previous?.lastPickupAt !== props.lastPickupAt) ||
+      (effectiveState === "pickup" && previous?.state !== "pickup") ||
+      (previous && !previous.item && props.item && effectiveState !== "seated");
 
     if (isDead) {
-      if (!current || current.getClip().name !== "Dying") play("Dying");
+      const deathClip = props.diedMoving ? "Walking To Dying" : "Dying";
+      if (!current || (current.getClip().name !== "Dying" && current.getClip().name !== "Walking To Dying")) {
+        play(deathClip);
+      }
+    } else if (dodging) {
+      play("Dodging Back", Math.max(0.45, DODGE_DURATION_MS / 1000 + 0.16));
     } else if (attack) {
       instance.alternate = !instance.alternate;
       play(
@@ -751,33 +809,18 @@ function GlbRig({
           ? "Jump_Attack"
           : previous?.item && !props.item
             ? "Throw"
-            : instance.alternate
-              ? "Melee_Attack"
-              : "Melee_Attack_2",
+            : selectMeleeComboClip(props, instance.alternate),
         computeSwingDuration(props, previous),
       );
     } else if (tookHit) {
-      play("Hit_Reaction", swing * 1.2);
+      instance.alternate = !instance.alternate;
+      play(selectHitClip(props, instance.alternate), HIT_ANIMATION_MS / 1000);
     } else if (effectiveState === "heal" && previous?.state !== "heal") {
-      play("Picking_Up", MEDKIT_USE_MS / 1000);
-    } else if ((effectiveState === "pickup" && previous?.state !== "pickup") || (previous && !previous.item && props.item && effectiveState !== "seated")) {
-      play("Picking_Up", swing * 2);
+      play("Pick_Up", MEDKIT_USE_MS / 1000);
+    } else if (pickedUp) {
+      play("Pick_Up", PICKUP_ANIMATION_MS / 1000);
     } else if (!current?.clampWhenFinished || current.paused || (previous?.state === "heal" && effectiveState !== "heal")) {
-      play(
-        effectiveState === "seated"
-          ? "Sitting_Idle"
-          : effectiveState === "victory"
-            ? "Victory"
-            : effectiveState === "jump" || props.grounded === false
-              ? "Jump"
-              : effectiveState === "run"
-                ? "Running"
-                : effectiveState === "walk_back"
-                  ? "Walk_Backward"
-                  : effectiveState === "walk"
-                    ? "Walking"
-                    : "Idle",
-      );
+      play(selectLocomotionClip(effectiveState, props.grounded));
     }
 
     instance.previous = props;
@@ -935,21 +978,30 @@ function OwnerFbxRig({
     };
   }, [template, library]);
 
-  // Integra animaciones `.fbx` de `/models/animations/` (exclusivas + generales) con retargeting exacto.
+  // Integra animaciones `.fbx` de respaldo solo si falta algún clip en `animations.glb`.
   useEffect(() => {
     if (!instance) return;
     const allKeys: readonly ExtraFbxAnimKey[] = [
-      "Magic_Attack",
-      "Cast_Spell",
+      "Standing 1H Magic Attack 01",
+      "Standing 2H Magic Attack 03",
+      "Standing 2H Magic Area Attack 02",
+      "Crouching Idle",
+      "Crouched Walking",
+      "Dodging Back",
+      "Hook Punch",
+      "Mma Kick",
+      "Walking Backwards",
+      "Injured Walk Backwards",
+      "Walking To Dying",
+      "Zombie Reaction Hit",
       "Hit_Reaction",
       "Dying",
       "Jump",
-      "Walk_Backward",
-      "Picking_Up",
+      "Pick_Up",
       "Victory",
     ];
     for (const key of allKeys) {
-      if (instance.extraClips.has(key)) continue;
+      if (instance.clips.has(key) || instance.extraClips.has(key)) continue;
       const loaded = getLoadedExtraFbxAnim(key);
       if (loaded) {
         instance.extraClips.set(key, retargetClipToRig(loaded.clip, loaded.sourceMeta, instance.targetMeta, key));
@@ -1040,34 +1092,27 @@ function OwnerFbxRig({
     if (previous === props && !props.stateRef && far && instance.elapsed < 1 / 12) return;
 
     const resolveClip = (name: string): { clip: AnimationClip | undefined; reverse?: boolean } => {
-      if (name === "Magic_Attack") {
-        return { clip: instance.extraClips.get("Magic_Attack") ?? instance.clips.get("Melee_Attack") };
-      }
-      if (name === "Cast_Spell") {
-        return { clip: instance.extraClips.get("Cast_Spell") ?? instance.clips.get("Throw") ?? instance.clips.get("Melee_Attack_2") };
-      }
-      if (name === "Walk_Backward") {
-        const fbx = instance.extraClips.get("Walk_Backward");
-        if (fbx) return { clip: fbx };
+      const packed = instance.clips.get(name);
+      if (packed) return { clip: packed };
+      const extra = instance.extraClips.get(name as ExtraFbxAnimKey);
+      if (extra) return { clip: extra };
+      if (name === "Standing 1H Magic Attack 01") return { clip: instance.clips.get("Melee_Attack") };
+      if (name === "Standing 2H Magic Attack 03") return { clip: instance.clips.get("Throw") ?? instance.clips.get("Melee_Attack_2") };
+      if (name === "Standing 2H Magic Area Attack 02") return { clip: instance.clips.get("Melee_Attack_2") };
+      if (name === "Walking Backwards" || name === "Injured Walk Backwards") {
         return { clip: instance.clips.get("Walking"), reverse: true };
       }
-      if (name === "Victory") {
-        return { clip: instance.extraClips.get("Victory") ?? instance.clips.get("Idle") };
-      }
-      if (name === "Picking_Up") {
-        return { clip: instance.extraClips.get("Picking_Up") ?? instance.clips.get("Pick_Up") };
-      }
-      if (name === "Hit_Reaction" || name === "Dying" || name === "Jump") {
-        return { clip: instance.extraClips.get(name) ?? instance.clips.get(name) };
-      }
-      return { clip: instance.clips.get(name) };
+      if (name === "Zombie Reaction Hit") return { clip: instance.clips.get("Hit_Reaction") };
+      if (name === "Walking To Dying") return { clip: instance.clips.get("Dying") };
+      if (name === "Victory") return { clip: instance.clips.get("Idle") };
+      return { clip: instance.clips.get("Idle") };
     };
 
     const play = (name: string, duration?: number) => {
       const { clip, reverse } = resolveClip(name);
       if (!clip) return;
       const action = mixer.clipAction(clip);
-      const once = duration !== undefined || name === "Dying";
+      const once = duration !== undefined || name === "Dying" || name === "Walking To Dying";
       const targetScale = reverse ? -1 : 1;
       if (instance.current === action && !once && action.isRunning() && Math.sign(action.getEffectiveTimeScale()) === targetScale) return;
       const blend = instance.current && instance.current !== action;
@@ -1084,51 +1129,52 @@ function OwnerFbxRig({
     };
 
     const attacking = effectiveState === "attack";
-    const attack = attacking && (previous?.state !== "attack" || previous.attackAt !== props.attackAt);
-    const swing = ATTACK_ANIMATION_MS / 1000;
+    const areaTriggered =
+      props.lastAreaAttackAt !== undefined &&
+      props.lastAreaAttackAt > 0 &&
+      previous?.lastAreaAttackAt !== props.lastAreaAttackAt;
+    const attack = areaTriggered || (attacking && (previous?.state !== "attack" || previous.attackAt !== props.attackAt));
+    const dodging = effectiveState === "dodge" && previous?.state !== "dodge";
     const tookHit =
+      (props.lastHitAt !== undefined && props.lastHitAt > 0 && previous?.lastHitAt !== props.lastHitAt) ||
       (effectiveState === "hit" && previous?.state !== "hit") ||
       (previous?.hp !== undefined && props.hp !== undefined && props.hp < previous.hp);
+    const pickedUp =
+      (props.lastPickupAt !== undefined && props.lastPickupAt > 0 && previous?.lastPickupAt !== props.lastPickupAt) ||
+      (effectiveState === "pickup" && previous?.state !== "pickup") ||
+      (previous && !previous.item && props.item && effectiveState !== "seated");
 
     if (isDead) {
-      if (!current || current.getClip().name !== "Dying") play("Dying");
+      const deathClip = props.diedMoving ? "Walking To Dying" : "Dying";
+      if (!current || (current.getClip().name !== "Dying" && current.getClip().name !== "Walking To Dying")) {
+        play(deathClip);
+      }
+    } else if (dodging) {
+      play("Dodging Back", Math.max(0.45, DODGE_DURATION_MS / 1000 + 0.16));
     } else if (attack) {
       instance.alternate = !instance.alternate;
       const clipName =
-        props.attackStyle === "magic_unarmed"
-          ? "Magic_Attack"
-          : props.attackStyle === "telekinesis"
-            ? "Cast_Spell"
-            : !props.grounded
-              ? "Jump_Attack"
-              : previous?.item && !props.item
-                ? "Throw"
-                : instance.alternate
-                  ? "Melee_Attack"
-                  : "Melee_Attack_2";
+        areaTriggered || props.attackStyle === "magic_area"
+          ? "Standing 2H Magic Area Attack 02"
+          : props.attackStyle === "magic_unarmed"
+            ? "Standing 1H Magic Attack 01"
+            : props.attackStyle === "telekinesis"
+              ? "Standing 2H Magic Attack 03"
+              : !props.grounded
+                ? "Jump_Attack"
+                : previous?.item && !props.item
+                  ? "Throw"
+                  : selectMeleeComboClip(props, instance.alternate);
       play(clipName, computeSwingDuration(props, previous));
     } else if (tookHit) {
-      play("Hit_Reaction", swing * 1.2);
+      instance.alternate = !instance.alternate;
+      play(selectHitClip(props, instance.alternate), HIT_ANIMATION_MS / 1000);
     } else if (effectiveState === "heal" && previous?.state !== "heal") {
-      play("Picking_Up", MEDKIT_USE_MS / 1000);
-    } else if ((effectiveState === "pickup" && previous?.state !== "pickup") || (previous && !previous.item && props.item && effectiveState !== "seated")) {
-      play("Picking_Up", swing * 2);
+      play("Pick_Up", MEDKIT_USE_MS / 1000);
+    } else if (pickedUp) {
+      play("Pick_Up", PICKUP_ANIMATION_MS / 1000);
     } else if (!current?.clampWhenFinished || current.paused || (previous?.state === "heal" && effectiveState !== "heal")) {
-      play(
-        effectiveState === "seated"
-          ? "Sitting_Idle"
-          : effectiveState === "victory"
-            ? "Victory"
-            : effectiveState === "jump" || props.grounded === false
-              ? "Jump"
-              : effectiveState === "run"
-                ? "Running"
-                : effectiveState === "walk_back"
-                  ? "Walk_Backward"
-                  : effectiveState === "walk"
-                    ? "Walking"
-                    : "Idle",
-      );
+      play(selectLocomotionClip(effectiveState, props.grounded));
     }
 
     instance.previous = props;
@@ -1180,6 +1226,9 @@ function OwnerFbxRig({
         attackStyle={props.attackStyle}
         isDead={isDead}
       />
+
+      {/* Onda expansiva verde esmeralda con borde leve de humo negro (`magic_area`) */}
+      <OwnerShockwaveEffect areaAttackAt={props.lastAreaAttackAt} />
 
       {/* Telequinesis de arma: el arma levita frente al propietario en lugar de pegarse a la mano */}
       {isTelekineticWeapon && (

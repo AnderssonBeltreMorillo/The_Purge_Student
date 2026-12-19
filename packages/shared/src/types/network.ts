@@ -48,6 +48,8 @@ export const CLIENT_MESSAGES = {
 
   // Fase 3 - Combate / Botiquines
   ATTACK_INTENT: "attack_intent",
+  DODGE_INTENT: "dodge_intent",
+  MAGIC_AREA_ATTACK: "magic_area",
   USE_MEDKIT_START: "use_medkit_start",
   USE_MEDKIT_CANCEL: "use_medkit_cancel",
   GIVE_MEDKIT: "give_medkit",
@@ -151,6 +153,8 @@ export interface PlayerInputPayload {
   readonly yaw: number;
   /** Sprint solicitado. */
   readonly sprint: boolean;
+  /** Agachado solicitado (C o Ctrl). */
+  readonly crouch?: boolean;
   /** Salto solicitado (solo si está en el suelo). */
   readonly jump: boolean;
   /** Número de secuencia del cliente para reconciliación local. */
@@ -200,14 +204,20 @@ export type AnimState =
   | "idle"
   | "walk"
   | "walk_back"
+  | "walk_back_injured"
   | "run"
+  | "crouch_idle"
+  | "crouch_walk"
+  | "dodge"
   | "attack"
+  | "hit"
+  | "pickup"
   | "heal"
   | "seated"
   | "dead"
   | "victory";
 
-export type AttackStyle = "melee" | "magic_unarmed" | "telekinesis";
+export type AttackStyle = "melee" | "magic_unarmed" | "telekinesis" | "magic_area";
 
 export interface PongPayload {
   readonly sentAt: number;

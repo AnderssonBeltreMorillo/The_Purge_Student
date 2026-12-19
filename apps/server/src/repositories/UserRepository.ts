@@ -7,6 +7,7 @@ import {
   normalizeEmail,
   sanitizeAppearance,
   sanitizeDisplayName,
+  type BannedAccountSummary,
   type CharacterAppearance,
   type LeaderboardResponse,
   type PersistentUserStats,
@@ -42,6 +43,11 @@ export interface UserRepository {
   getUserById(userId: string): Promise<UserProfileRecord | null>;
   updateDisplayName(userIdOrEmail: string, displayName: string): Promise<UserProfileRecord | null>;
   updateAppearance(userIdOrEmail: string, appearance: CharacterAppearance): Promise<UserProfileRecord | null>;
+  setBanStatus(
+    userIdOrEmail: string,
+    params: { readonly banned: boolean; readonly banReason?: string },
+  ): Promise<UserProfileRecord | null>;
+  getBannedUsers(): Promise<BannedAccountSummary[]>;
   applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null>;
   getLeaderboard(limit?: number, currentUserIdOrEmail?: string | null): Promise<LeaderboardResponse>;
 }
@@ -90,6 +96,9 @@ interface StoredUserDoc {
   totalDeaths: number;
   matchesPlayed: number;
   wins: number;
+  banned: boolean;
+  banReason: string;
+  bannedAt?: string;
   appearance: CharacterAppearance;
   stats: PersistentUserStats;
   createdAt: string;
@@ -100,6 +109,9 @@ function buildStoredDoc(params: {
   email: string;
   displayName: string;
   xp: number;
+  banned?: boolean;
+  banReason?: string;
+  bannedAt?: string;
   appearance?: unknown;
   stats: PersistentUserStats;
   createdAt: string;
@@ -110,6 +122,8 @@ function buildStoredDoc(params: {
   const displayName = sanitizeDisplayName(params.displayName, matricula || "Estudiante ITLA");
   const progression = computeLevelProgression(params.xp);
   const stats = normalizeStats(params.stats);
+  const banned = params.banned === true;
+  const banReason = banned ? (params.banReason ?? "").trim().slice(0, 200) : "";
   return {
     userId: email,
     email,
@@ -124,6 +138,9 @@ function buildStoredDoc(params: {
     totalDeaths: stats.deaths,
     matchesPlayed: stats.matchesPlayed,
     wins: stats.wins,
+    banned,
+    banReason,
+    ...(banned && params.bannedAt ? { bannedAt: params.bannedAt } : {}),
     appearance: sanitizeAppearance((params.appearance ?? null) as Partial<CharacterAppearance> | null),
     stats,
     createdAt: params.createdAt,
@@ -147,6 +164,10 @@ function toProfileRecord(raw: Partial<StoredUserDoc> & { userId: string }): User
     wins: typeof raw.wins === "number" ? raw.wins : undefined,
     totalPoints: typeof raw.totalPoints === "number" ? raw.totalPoints : undefined,
   });
+  const banned = raw.banned === true;
+  const banReason = banned && typeof raw.banReason === "string" && raw.banReason.trim()
+    ? raw.banReason.trim()
+    : undefined;
   return {
     userId: email || raw.userId,
     email,
@@ -163,8 +184,24 @@ function toProfileRecord(raw: Partial<StoredUserDoc> & { userId: string }): User
     totalDeaths: stats.deaths,
     matchesPlayed: stats.matchesPlayed,
     wins: stats.wins,
+    banned,
+    ...(banReason ? { banReason } : {}),
     appearance: sanitizeAppearance((raw.appearance ?? null) as Partial<CharacterAppearance> | null),
     stats,
+  };
+}
+
+function toBannedSummary(raw: Partial<StoredUserDoc> & { userId: string }): BannedAccountSummary {
+  const email = normalizeEmail(raw.email || raw.userId);
+  const matricula = raw.matricula?.trim() || extractMatricula(email);
+  const displayName = sanitizeDisplayName(raw.displayName || raw.username || "", matricula || "Estudiante ITLA");
+  return {
+    userId: email || raw.userId,
+    email,
+    matricula,
+    displayName,
+    banReason: typeof raw.banReason === "string" ? raw.banReason.trim() : "",
+    ...(typeof raw.bannedAt === "string" && raw.bannedAt ? { bannedAt: raw.bannedAt } : {}),
   };
 }
 
@@ -235,6 +272,43 @@ export class InMemoryUserRepository implements UserRepository {
     return toProfileRecord(doc);
   }
 
+  async setBanStatus(
+    userIdOrEmail: string,
+    params: { readonly banned: boolean; readonly banReason?: string },
+  ): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(userIdOrEmail);
+    if (!key) return null;
+    const now = nowIso();
+    const existing = this.users.get(key);
+    if (!existing) {
+      if (!params.banned) return null;
+      const created = buildStoredDoc({
+        email: key,
+        displayName: extractMatricula(key) || "Estudiante ITLA",
+        xp: 0,
+        banned: true,
+        banReason: params.banReason ?? "",
+        bannedAt: now,
+        stats: createDefaultPersistentUserStats(),
+        createdAt: now,
+        updatedAt: now,
+      });
+      this.users.set(key, created);
+      return toProfileRecord(created);
+    }
+    existing.banned = params.banned === true;
+    existing.banReason = existing.banned ? (params.banReason ?? "").trim().slice(0, 200) : "";
+    existing.bannedAt = existing.banned ? now : undefined;
+    existing.updatedAt = now;
+    return toProfileRecord(existing);
+  }
+
+  async getBannedUsers(): Promise<BannedAccountSummary[]> {
+    return [...this.users.values()]
+      .filter((doc) => doc.banned === true)
+      .map((doc) => toBannedSummary(doc));
+  }
+
   async applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(input.email || input.userId);
     if (!key) return null;
@@ -260,6 +334,9 @@ export class InMemoryUserRepository implements UserRepository {
       email: key,
       displayName: nextName,
       xp: (existing?.xp ?? 0) + Math.max(0, Math.floor(input.xpGained)),
+      banned: existing?.banned === true,
+      banReason: existing?.banReason,
+      bannedAt: existing?.bannedAt,
       appearance: input.appearance ?? existing?.appearance,
       stats: nextStats,
       createdAt: existing?.createdAt ?? now,
@@ -305,6 +382,9 @@ export class FirestoreUserRepository implements UserRepository {
         email,
         displayName: mergedName,
         xp: Number(data?.xp ?? data?.totalXp ?? 0),
+        banned: data?.banned === true,
+        banReason: typeof data?.banReason === "string" ? data.banReason : "",
+        bannedAt: typeof data?.bannedAt === "string" ? data.bannedAt : undefined,
         appearance: data?.appearance,
         stats: normalizeStats(data?.stats, {
           totalKills: typeof data?.totalKills === "number" ? data.totalKills : undefined,
@@ -368,6 +448,54 @@ export class FirestoreUserRepository implements UserRepository {
     return toProfileRecord({ ...(data ?? {}), userId: snap.id, appearance: clean });
   }
 
+  async setBanStatus(
+    userIdOrEmail: string,
+    params: { readonly banned: boolean; readonly banReason?: string },
+  ): Promise<UserProfileRecord | null> {
+    const key = normalizeEmail(userIdOrEmail);
+    if (!key) return null;
+    const ref = this.col().doc(key);
+    const snap = await ref.get();
+    const now = nowIso();
+    const banned = params.banned === true;
+    const banReason = banned ? (params.banReason ?? "").trim().slice(0, 200) : "";
+
+    if (!snap.exists) {
+      if (!banned) return null;
+      const created = buildStoredDoc({
+        email: key,
+        displayName: extractMatricula(key) || "Estudiante ITLA",
+        xp: 0,
+        banned: true,
+        banReason,
+        bannedAt: now,
+        stats: createDefaultPersistentUserStats(),
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ref.set(created);
+      return toProfileRecord(created);
+    }
+
+    const data = snap.data() as Partial<StoredUserDoc> | undefined;
+    const patch = {
+      banned,
+      banReason,
+      bannedAt: banned ? now : "",
+      updatedAt: now,
+    };
+    await ref.set(patch, { merge: true });
+    return toProfileRecord({ ...(data ?? {}), ...patch, userId: snap.id });
+  }
+
+  async getBannedUsers(): Promise<BannedAccountSummary[]> {
+    const snap = await this.col().where("banned", "==", true).get();
+    return snap.docs.map((doc) => {
+      const data = doc.data() as Partial<StoredUserDoc>;
+      return toBannedSummary({ ...data, userId: doc.id });
+    });
+  }
+
   async applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(input.email || input.userId);
     if (!key) return null;
@@ -392,6 +520,9 @@ export class FirestoreUserRepository implements UserRepository {
         email: key,
         displayName: input.displayName || input.username || base?.displayName || base?.username || extractMatricula(key),
         xp: Math.max(0, Math.floor(Number(base?.xp ?? base?.totalXp ?? 0))) + Math.max(0, Math.floor(input.xpGained)),
+        banned: base?.banned === true,
+        banReason: typeof base?.banReason === "string" ? base.banReason : "",
+        bannedAt: typeof base?.bannedAt === "string" ? base.bannedAt : undefined,
         appearance: input.appearance ?? base?.appearance,
         stats: {
           kills: prevStats.kills + Math.max(0, Math.floor(input.kills)),

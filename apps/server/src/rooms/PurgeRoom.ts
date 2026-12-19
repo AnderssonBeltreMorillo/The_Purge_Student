@@ -7,7 +7,9 @@ import {
   type PickupItemPayload, type SwapHandWithSlotPayload, type TeamMergeVotePayload,
   type TeamMergeRequestPayload, type ReviveTeammateRequestPayload,
   ROOM_NAME,
+  DEFAULT_MAINTENANCE_MESSAGE,
   computeLevelProgression,
+  normalizeEmail,
   sanitizeAppearance,
   sanitizeDisplayName,
   NPC_CATALOG,
@@ -16,6 +18,8 @@ import {
   npcStats,
   selectDynamicNpcSpawns,
   spawnPointKey,
+  type AdminAnnouncementPayload,
+  type AdminConnectedPlayer,
   type CharacterAppearance,
   type NpcModel,
   type PlayerInputPayload,
@@ -64,14 +68,15 @@ import { countAliveSides, getAliveWinner, getNextPhase, getPhaseDurationMs } fro
 import { calculateMatchXp } from "../services/XpService.js";
 import { PRE_PURGE_MS } from "@purge/shared";
 import { NpcAiService } from "../services/NpcAiService.js";
-import { authService, type AuthenticatedSession } from "../services/AuthService.js";
+import { authService, formatBanMessage, type AuthenticatedSession } from "../services/AuthService.js";
+import { adminService, type ManagedRoom } from "../services/AdminService.js";
 import { matchRepository, userRepository } from "../repositories/index.js";
 
 /**
  * Sala autoritativa de The Purge Student ITLA.
  * Fase 1: lobby de bus, tránsito, despliegue en campus y movimiento autoritativo.
  */
-export class PurgeRoom extends Room<GameState> {
+export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   /** Último input recibido por jugador (sessionId -> input). */
   private latestInputs = new Map<string, PlayerInputPayload>();
   /** Timer de transición BUS_TRANSIT -> PRE_PURGE. */
@@ -103,6 +108,7 @@ export class PurgeRoom extends Room<GameState> {
   override onCreate(): void {
     this.maxClients = BUS_SEAT_COUNT;
     this.setState(new GameState());
+    adminService.registerRoom(this);
     this.startMovementLoop();
     this.listen(CLIENT_MESSAGES.PING, (client, sentAt: number) => {
       if (Number.isFinite(sentAt)) client.send(SERVER_MESSAGES.PONG, { sentAt, serverAt: Date.now() } satisfies PongPayload);
@@ -224,20 +230,35 @@ export class PurgeRoom extends Room<GameState> {
     if (!session) {
       throw new ServerError(401, "Sesión inválida o expirada. Inicia sesión nuevamente.");
     }
+    if (session.profile.banned) {
+      throw new ServerError(403, formatBanMessage(session.profile.banReason));
+    }
+    const gameState = await adminService.getGameState();
+    if (!gameState.gameEnabled && !session.isAdmin) {
+      throw new ServerError(503, gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE);
+    }
     return session;
   }
 
   override async onJoin(client: Client, options?: Record<string, unknown>, auth?: unknown): Promise<void> {
     if (this.state.phase !== "LOBBY_BUS") throw new ServerError(409, "El bus ya partió.");
 
-    let profile = (auth as AuthenticatedSession | undefined)?.profile as UserProfileRecord | undefined;
-    if (!profile) {
+    let session = auth as AuthenticatedSession | undefined;
+    if (!session?.profile) {
       const rawToken = typeof options?.token === "string" ? options.token.trim() : "";
       const verified = rawToken ? await authService.authenticateToken(rawToken) : null;
-      profile = verified?.profile;
+      session = verified ?? undefined;
     }
+    const profile: UserProfileRecord | undefined = session?.profile;
     if (!profile || !profile.email) {
       throw new ServerError(401, "Autenticación requerida. No se permite acceso como invitado.");
+    }
+    if (profile.banned) {
+      throw new ServerError(403, formatBanMessage(profile.banReason));
+    }
+    const gameState = await adminService.getGameState();
+    if (!gameState.gameEnabled && !session?.isAdmin) {
+      throw new ServerError(503, gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE);
     }
 
     const duplicate = [...this.state.players.values()].some(
@@ -323,8 +344,77 @@ export class PurgeRoom extends Room<GameState> {
   }
 
   override onDispose(): void {
+    adminService.unregisterRoom(this);
     this.clearPhaseTimer();
     this.stopMovementLoop();
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Control de sala del Panel Director de Juego (ManagedRoom)                */
+  /* ------------------------------------------------------------------------ */
+
+  getConnectedPlayers(): AdminConnectedPlayer[] {
+    const rid = this.roomId || ROOM_NAME;
+    return this.humanPlayers().map((p) => ({
+      roomId: rid,
+      sessionId: p.sessionId,
+      displayName: p.displayName,
+      email: p.email,
+      matricula: p.matricula,
+      teamId: p.teamId,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      isAlive: p.isAlive,
+      kills: p.kills,
+    }));
+  }
+
+  broadcastAnnouncement(payload: AdminAnnouncementPayload): void {
+    this.broadcast(SERVER_MESSAGES.ADMIN_ANNOUNCEMENT, payload);
+  }
+
+  kickClient(
+    matcher: { readonly sessionId?: string; readonly email?: string },
+    reason: string,
+    code: "KICKED" | "BANNED",
+    isAdminEmail: (email: string) => boolean,
+  ): number {
+    const targetEmail = matcher.email ? normalizeEmail(matcher.email) : "";
+    const targetSession = matcher.sessionId?.trim() ?? "";
+    let count = 0;
+
+    for (const player of this.humanPlayers()) {
+      const emailMatch = targetEmail.length > 0 && normalizeEmail(player.email) === targetEmail;
+      const sessionMatch = targetSession.length > 0 && player.sessionId === targetSession;
+      if (!emailMatch && !sessionMatch) continue;
+      if (isAdminEmail(player.email)) continue;
+
+      const client = this.clients.find((c) => c.sessionId === player.sessionId);
+      if (client) {
+        client.send(SERVER_MESSAGES.ERROR, { code, message: reason });
+        if (typeof client.leave === "function") {
+          client.leave(code === "BANNED" ? 4002 : 4001, reason);
+        }
+      }
+      count += 1;
+    }
+    return count;
+  }
+
+  disconnectNonAdmins(reason: string, isAdminEmail: (email: string) => boolean): number {
+    let count = 0;
+    for (const player of this.humanPlayers()) {
+      if (isAdminEmail(player.email)) continue;
+      const client = this.clients.find((c) => c.sessionId === player.sessionId);
+      if (client) {
+        client.send(SERVER_MESSAGES.ERROR, { code: "MAINTENANCE", message: reason });
+        if (typeof client.leave === "function") {
+          client.leave(4003, reason);
+        }
+      }
+      count += 1;
+    }
+    return count;
   }
 
   /* ------------------------------------------------------------------------ */

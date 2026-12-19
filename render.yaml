@@ -18,6 +18,8 @@ services:
       # Secretos: se configuran manualmente en el dashboard de Render.
       - key: AUTH_SECRET
         sync: false
+      - key: ADMIN_EMAILS
+        sync: false
       - key: ALLOWED_EXTRA_EMAILS
         sync: false
       - key: MAIL_FROM

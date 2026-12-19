@@ -4,6 +4,7 @@ import { onTestFinished, vi } from "vitest";
 import { PurgeRoom } from "../rooms/PurgeRoom.js";
 import { userRepository } from "../repositories/index.js";
 import { authService } from "../services/AuthService.js";
+import { adminService } from "../services/AdminService.js";
 
 // Ni siquiera una máquina con credenciales de Render debe escribir partidas de prueba.
 vi.mock("../repositories/index.js", async () => {
@@ -26,6 +27,7 @@ export async function roomHarness(ids: readonly string[]) {
     userRepository.clear();
   }
   authService.clearState();
+  await adminService.resetStateForTests();
 
   const room = new PurgeRoom();
   const registrations = vi.spyOn(room, "onMessage");

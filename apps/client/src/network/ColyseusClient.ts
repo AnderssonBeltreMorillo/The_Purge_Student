@@ -1,7 +1,7 @@
 import {
   INITIAL_GAME_PHASE, BASE_HEALTH, XP_PER_LEVEL_BASE, PING_INTERVAL_MS,
   DEFAULT_CHARACTER_APPEARANCE,
-  CLIENT_MESSAGES, SERVER_MESSAGES, type AttackIntentPayload, type AnimState,
+  CLIENT_MESSAGES, SERVER_MESSAGES, type AdminAnnouncementPayload, type AttackIntentPayload, type AnimState,
   type CombatFeedbackPayload, type KillFeedPayload, type ProjectilePayload,
   type PongPayload, type SwapHandWithSlotPayload,
   ROOM_NAME,
@@ -159,6 +159,7 @@ export interface PurgeRoomHandlers {
   readonly onSessionId: (sessionId: string) => void;
   readonly onError: (message: string) => void;
   readonly onNotification?: (message: string) => void;
+  readonly onAnnouncement?: (payload: AdminAnnouncementPayload) => void;
 }
 
 export interface JoinOptions {
@@ -477,6 +478,11 @@ export class ColyseusRoomClient {
       room.onMessage(SERVER_MESSAGES.NOTIFICATION, (payload: { message?: string }) => {
         if (payload && typeof payload.message === "string") {
           handlers.onNotification?.(payload.message);
+        }
+      });
+      room.onMessage(SERVER_MESSAGES.ADMIN_ANNOUNCEMENT, (payload: AdminAnnouncementPayload) => {
+        if (payload && typeof payload.message === "string") {
+          handlers.onAnnouncement?.(payload);
         }
       });
 

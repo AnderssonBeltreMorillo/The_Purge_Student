@@ -8,8 +8,10 @@ import {
   OTP_MAX_ATTEMPTS,
   OTP_RESEND_COOLDOWN_MS,
   extractMatricula,
+  isAdminAccount,
   isAllowedInstitutionalEmail,
   normalizeEmail,
+  parseAdminEmails,
   parseAllowedExtraEmails,
   sanitizeDisplayName,
   type AuthRequestCodeResponse,
@@ -41,6 +43,12 @@ export interface AuthTokenPayload {
 export interface AuthenticatedSession {
   readonly payload: AuthTokenPayload;
   readonly profile: UserProfileRecord;
+  readonly isAdmin: boolean;
+}
+
+export function formatBanMessage(banReason?: string): string {
+  const clean = banReason?.trim();
+  return clean ? `Tu cuenta está suspendida: ${clean}` : "Tu cuenta está suspendida por un administrador.";
 }
 
 export type AuthActionResult<T> =
@@ -52,6 +60,7 @@ export interface AuthServiceOptions {
   readonly mailService?: MailService;
   readonly authSecret?: string;
   readonly allowedExtraEmails?: readonly string[];
+  readonly adminEmails?: readonly string[];
   readonly getEnv?: () => NodeJS.ProcessEnv;
   readonly codeGenerator?: () => string;
 }
@@ -93,6 +102,7 @@ export class AuthService {
   private readonly codeGenerator: () => string;
   private readonly explicitSecret?: string;
   private readonly explicitExtraEmails?: readonly string[];
+  private readonly explicitAdminEmails?: readonly string[];
 
   constructor(options: AuthServiceOptions = {}) {
     this.users = options.userRepository ?? defaultUserRepository;
@@ -101,6 +111,7 @@ export class AuthService {
     this.codeGenerator = options.codeGenerator ?? defaultCodeGenerator;
     this.explicitSecret = options.authSecret;
     this.explicitExtraEmails = options.allowedExtraEmails;
+    this.explicitAdminEmails = options.adminEmails;
   }
 
   clearState(): void {
@@ -112,6 +123,25 @@ export class AuthService {
   getAllowedExtraEmails(): readonly string[] {
     if (this.explicitExtraEmails) return this.explicitExtraEmails;
     return parseAllowedExtraEmails(this.getEnv().ALLOWED_EXTRA_EMAILS);
+  }
+
+  /** Lista normalizada de correos en `ADMIN_EMAILS`. Vacía => fail-closed (nadie es admin). */
+  getAdminEmails(): readonly string[] {
+    if (this.explicitAdminEmails !== undefined) {
+      return this.explicitAdminEmails.map((e) => normalizeEmail(e)).filter(Boolean);
+    }
+    return parseAdminEmails(this.getEnv().ADMIN_EMAILS);
+  }
+
+  /** Valida estrictamente que `email` y `matricula` coincidan exactamente con `ADMIN_EMAILS` y no esté baneada. */
+  isAdminProfile(profile: Pick<UserProfileRecord, "email" | "matricula" | "banned"> | null | undefined): boolean {
+    if (!profile || profile.banned) return false;
+    return isAdminAccount(profile, this.getAdminEmails());
+  }
+
+  isAdminEmail(rawEmail: string): boolean {
+    const email = normalizeEmail(rawEmail);
+    return isAdminAccount({ email, matricula: extractMatricula(email) }, this.getAdminEmails());
   }
 
   private resolveSecret(): string {
@@ -150,6 +180,15 @@ export class AuthService {
         ok: false,
         status: 403,
         error: `Solo se permiten correos institucionales @${ALLOWED_EMAIL_DOMAIN}.`,
+      };
+    }
+
+    const existing = await this.users.getUserByEmail(email);
+    if (existing?.banned) {
+      return {
+        ok: false,
+        status: 403,
+        error: formatBanMessage(existing.banReason),
       };
     }
 
@@ -192,7 +231,6 @@ export class AuthService {
     });
     this.lastSentByEmail.set(email, now);
 
-    const existing = await this.users.getUserByEmail(email);
     return {
       ok: true,
       status: 200,
@@ -221,6 +259,16 @@ export class AuthService {
         ok: false,
         status: 403,
         error: `Solo se permiten correos institucionales @${ALLOWED_EMAIL_DOMAIN}.`,
+      };
+    }
+
+    const existing = await this.users.getUserByEmail(email);
+    if (existing?.banned) {
+      this.otpStore.delete(email);
+      return {
+        ok: false,
+        status: 403,
+        error: formatBanMessage(existing.banReason),
       };
     }
 
@@ -294,13 +342,21 @@ export class AuthService {
       email,
       displayName: trimmedName || undefined,
     });
+    if (profile.banned) {
+      return {
+        ok: false,
+        status: 403,
+        error: formatBanMessage(profile.banReason),
+      };
+    }
     const token = this.issueSessionToken(profile, now);
     const expiresAt = new Date(now + AUTH_TOKEN_TTL_MS).toISOString();
+    const isAdmin = this.isAdminProfile(profile);
 
     return {
       ok: true,
       status: 200,
-      data: { ok: true, token, expiresAt, profile },
+      data: { ok: true, token, expiresAt, profile, isAdmin },
     };
   }
 
@@ -371,7 +427,12 @@ export class AuthService {
     if (!this.isEmailAllowed(payload.email)) return null;
     const profile = await this.users.getUserByEmail(payload.email);
     if (!profile) return null;
-    return { payload, profile };
+    const expectedMatricula = extractMatricula(profile.email);
+    if (!expectedMatricula || payload.matricula.trim().toLowerCase() !== expectedMatricula || profile.matricula.trim().toLowerCase() !== expectedMatricula) {
+      return null;
+    }
+    const isAdmin = this.isAdminProfile(profile);
+    return { payload, profile, isAdmin };
   }
 
   logout(token: string | undefined | null, now = Date.now()): void {

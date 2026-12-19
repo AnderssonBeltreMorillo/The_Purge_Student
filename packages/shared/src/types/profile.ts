@@ -32,6 +32,8 @@ export interface UserProfileRecord {
   readonly totalDeaths: number;
   readonly matchesPlayed: number;
   readonly wins: number;
+  readonly banned: boolean;
+  readonly banReason?: string;
   readonly appearance: CharacterAppearance;
   readonly stats: PersistentUserStats;
 }
@@ -228,13 +230,80 @@ export interface AuthVerifyCodePayload {
   readonly displayName?: string;
 }
 
+export interface GameGlobalState {
+  readonly gameEnabled: boolean;
+  readonly maintenanceMessage: string;
+}
+
 export interface AuthVerifyCodeResponse {
   readonly ok: true;
   readonly token: string;
   readonly expiresAt: string;
   readonly profile: UserProfileRecord;
+  readonly isAdmin: boolean;
+  readonly gameState?: GameGlobalState;
 }
 
 export interface AuthMeResponse {
   readonly profile: UserProfileRecord;
+  readonly isAdmin: boolean;
+  readonly gameState?: GameGlobalState;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Contratos REST del Panel Director de Juego (/api/admin/*)                  */
+/* -------------------------------------------------------------------------- */
+
+export interface AdminConnectedPlayer {
+  readonly roomId: string;
+  readonly sessionId: string;
+  readonly displayName: string;
+  readonly email: string;
+  readonly matricula: string;
+  readonly teamId: string;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly isAlive: boolean;
+  readonly kills: number;
+}
+
+export interface BannedAccountSummary {
+  readonly userId: string;
+  readonly email: string;
+  readonly matricula: string;
+  readonly displayName: string;
+  readonly banReason: string;
+  readonly bannedAt?: string;
+}
+
+export interface AdminStatusResponse {
+  readonly gameEnabled: boolean;
+  readonly maintenanceMessage: string;
+  readonly connectedPlayers: readonly AdminConnectedPlayer[];
+  readonly bannedAccounts: readonly BannedAccountSummary[];
+}
+
+export interface AdminGameStatePayload {
+  readonly gameEnabled: boolean;
+  readonly maintenanceMessage?: string;
+}
+
+export interface AdminAnnouncePayload {
+  readonly message: string;
+}
+
+export interface AdminKickPayload {
+  readonly sessionId?: string;
+  readonly email?: string;
+  readonly reason?: string;
+}
+
+export interface AdminBanPayload {
+  readonly sessionId?: string;
+  readonly email?: string;
+  readonly reason?: string;
+}
+
+export interface AdminUnbanPayload {
+  readonly email: string;
 }

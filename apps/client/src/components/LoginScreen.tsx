@@ -1,5 +1,6 @@
 import {
   ALLOWED_EMAIL_DOMAIN,
+  DEFAULT_MAINTENANCE_MESSAGE,
   DISPLAY_NAME_MAX_LENGTH,
   OTP_LENGTH,
   XP_PER_LEVEL_BASE,
@@ -15,6 +16,9 @@ export function LoginScreen(): React.JSX.Element {
   const authReady = useGameStore((s) => s.authReady);
   const authLoading = useGameStore((s) => s.authLoading);
   const profile = useGameStore((s) => s.profile);
+  const isAdmin = useGameStore((s) => s.isAdmin);
+  const gameEnabled = useGameStore((s) => s.gameEnabled);
+  const maintenanceMessage = useGameStore((s) => s.maintenanceMessage);
   const requestOtpCode = useGameStore((s) => s.requestOtpCode);
   const verifyOtpCode = useGameStore((s) => s.verifyOtpCode);
   const logout = useGameStore((s) => s.logout);
@@ -104,6 +108,13 @@ export function LoginScreen(): React.JSX.Element {
             Inicia sesión con tu correo <span className="font-mono text-sky-300">@{ALLOWED_EMAIL_DOMAIN}</span>. El modo invitado está deshabilitado.
           </p>
 
+          {!gameEnabled && (
+            <div role="status" className="mt-3 rounded-lg border border-amber-400/50 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-100">
+              <p className="font-bold uppercase tracking-wider text-amber-300">Mantenimiento activo</p>
+              <p className="mt-0.5">{maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE}</p>
+            </div>
+          )}
+
           {step === "email" ? (
             <form onSubmit={(e) => void handleRequestCode(e)} className="mt-5 space-y-4">
               <div>
@@ -156,6 +167,10 @@ export function LoginScreen(): React.JSX.Element {
                 </p>
               )}
 
+              <p className="text-[11px] text-slate-400">
+                El código suele tardar de 1 a 3 minutos; revisa también Correo no deseado / Spam.
+              </p>
+
               <div>
                 <label htmlFor="auth-code" className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
                   Código de verificación ({OTP_LENGTH} dígitos)
@@ -186,7 +201,7 @@ export function LoginScreen(): React.JSX.Element {
                   maxLength={DISPLAY_NAME_MAX_LENGTH}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value.slice(0, DISPLAY_NAME_MAX_LENGTH))}
-                  placeholder={isExistingUser ? "Dejar vacío para conservar el actual" : "Ej. Anderson"}
+                  placeholder={isExistingUser ? "Dejar vacío para conservar el actual" : "Ej. Estudiante"}
                   className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-sky-400"
                 />
               </div>
@@ -287,14 +302,31 @@ export function LoginScreen(): React.JSX.Element {
           </div>
         </div>
 
+        {!gameEnabled && (
+          <div
+            role="status"
+            className={`mt-4 rounded-xl border px-4 py-3 text-xs ${
+              isAdmin
+                ? "border-amber-400/50 bg-amber-500/10 text-amber-100"
+                : "border-rose-400/50 bg-rose-500/15 text-rose-100"
+            }`}
+          >
+            <p className="font-bold uppercase tracking-wider text-amber-300">
+              {isAdmin ? "Modo mantenimiento activo (acceso Director habilitado · F9)" : "Juego temporalmente en mantenimiento"}
+            </p>
+            <p className="mt-1">{maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE}</p>
+          </div>
+        )}
+
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[11px] text-slate-400">
             Tu progreso se guarda automáticamente en <span className="font-mono text-slate-200">{profile.email}</span>.
+            {isAdmin && <span className="ml-2 font-semibold text-amber-300">· Director (F9)</span>}
           </p>
           {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
           <button
             type="button"
-            disabled={status === "CONNECTING"}
+            disabled={status === "CONNECTING" || (!gameEnabled && !isAdmin)}
             onClick={() => {
               void audioZoneManager.enable().then(() => useGameStore.getState().setAudioEnabled(true))
                 .catch(() => useGameStore.getState().setAudioEnabled(false));
@@ -302,7 +334,11 @@ export function LoginScreen(): React.JSX.Element {
             }}
             className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-6 py-2.5 text-sm font-bold text-emerald-100 transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {status === "CONNECTING" ? "Subiendo..." : "Subir al Bus del ITLA"}
+            {!gameEnabled && !isAdmin
+              ? "Servidor en mantenimiento"
+              : status === "CONNECTING"
+                ? "Subiendo..."
+                : "Subir al Bus del ITLA"}
           </button>
         </div>
       </div>

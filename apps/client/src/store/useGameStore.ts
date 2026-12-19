@@ -1,11 +1,15 @@
 import {
+  ADMIN_ANNOUNCEMENT_DURATION_MS,
   DEFAULT_LEADERBOARD_LIMIT,
+  DEFAULT_MAINTENANCE_MESSAGE,
   INITIAL_GAME_PHASE,
   PROJECTILE_FLIGHT_MS,
+  type AdminAnnouncementPayload,
   type AuthMeResponse,
   type AuthRequestCodeResponse,
   type AuthVerifyCodeResponse,
   type CombatFeedbackPayload,
+  type GameGlobalState,
   type GamePhase,
   type KillFeedPayload,
   type LeaderboardEntry,
@@ -89,11 +93,16 @@ interface GameStore {
   readonly nearbyPickup: NearbyPickupPrompt | null;
   readonly touchMode: boolean;
   readonly pointerLocked: boolean;
-  // Autenticación OTP (@itla.edu.do) y ranking
+  // Autenticación OTP (@itla.edu.do), admin y ranking
   readonly authToken: string;
   readonly authReady: boolean;
   readonly authLoading: boolean;
   readonly profile: UserProfileRecord | null;
+  readonly isAdmin: boolean;
+  readonly gameEnabled: boolean;
+  readonly maintenanceMessage: string;
+  readonly announcement: AdminAnnouncementPayload | null;
+  readonly adminPanelOpen: boolean;
   readonly leaderboard: readonly LeaderboardEntry[];
   readonly leaderboardTotal: number;
   readonly currentUserRank: number | null;
@@ -102,12 +111,16 @@ interface GameStore {
   readonly leaderboardLoading: boolean;
   readonly hasJoinedBus: boolean;
   readonly restoreSession: () => Promise<void>;
+  readonly refreshGameState: () => Promise<void>;
   readonly requestOtpCode: (email: string) => Promise<RequestCodeOutcome>;
   readonly verifyOtpCode: (email: string, code: string, displayName?: string) => Promise<VerifyCodeOutcome>;
   readonly logout: () => Promise<void>;
   readonly refreshLeaderboard: (limit?: number) => Promise<void>;
   readonly connect: () => Promise<void>;
   readonly disconnect: () => Promise<void>;
+  readonly setAdminPanelOpen: (open: boolean) => void;
+  readonly toggleAdminPanel: () => void;
+  readonly dismissAnnouncement: () => void;
   readonly setAudioEnabled: (enabled: boolean) => void;
   readonly setAudioVolume: (volume: number) => void;
   readonly dismissNotification: () => void;
@@ -118,6 +131,7 @@ interface GameStore {
 
 let notificationTimer: ReturnType<typeof setTimeout> | null = null;
 let errorTimer: ReturnType<typeof setTimeout> | null = null;
+let announcementTimer: ReturnType<typeof setTimeout> | null = null;
 
 const AUTH_TOKEN_KEY = "purge_auth_token";
 const LEGACY_KEYS = ["purge_user_id", "purge_username"];
@@ -195,6 +209,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   authReady: initialToken.length === 0,
   authLoading: false,
   profile: null,
+  isAdmin: false,
+  gameEnabled: true,
+  maintenanceMessage: DEFAULT_MAINTENANCE_MESSAGE,
+  announcement: null,
+  adminPanelOpen: false,
   leaderboard: [],
   leaderboardTotal: 0,
   currentUserRank: null,
@@ -203,10 +222,26 @@ export const useGameStore = create<GameStore>((set, get) => ({
   leaderboardLoading: false,
   hasJoinedBus: false,
 
+  refreshGameState: async () => {
+    try {
+      const base = httpBaseFromWs(get().serverUrl);
+      const res = await fetch(`${base}/api/game-state`);
+      if (!res.ok) return;
+      const data = (await res.json()) as GameGlobalState;
+      set({
+        gameEnabled: data.gameEnabled !== false,
+        maintenanceMessage: data.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE,
+      });
+    } catch {
+      // mantener estado actual si no hay red
+    }
+  },
+
   restoreSession: async () => {
+    void get().refreshGameState();
     const token = get().authToken || loadStoredToken();
     if (!token) {
-      set({ authToken: "", profile: null, authReady: true, authLoading: false });
+      set({ authToken: "", profile: null, isAdmin: false, adminPanelOpen: false, authReady: true, authLoading: false });
       return;
     }
     set({ authLoading: true });
@@ -216,16 +251,38 @@ export const useGameStore = create<GameStore>((set, get) => ({
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.status === 401 || res.status === 403) {
+        const parsed = res.status === 403 ? await parseErrorMessage(res, "Cuenta suspendida.") : null;
         saveStoredToken("");
-        set({ authToken: "", profile: null, authReady: true, authLoading: false });
+        set({
+          authToken: "",
+          profile: null,
+          isAdmin: false,
+          adminPanelOpen: false,
+          authReady: true,
+          authLoading: false,
+          error: parsed ? parsed.message : null,
+        });
         return;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as AuthMeResponse;
-      set({ authToken: token, profile: data.profile, authReady: true, authLoading: false, error: null });
+      set({
+        authToken: token,
+        profile: data.profile,
+        isAdmin: data.isAdmin === true,
+        ...(data.gameState ? {
+          gameEnabled: data.gameState.gameEnabled !== false,
+          maintenanceMessage: data.gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE,
+        } : {}),
+        authReady: true,
+        authLoading: false,
+        error: null,
+      });
     } catch (error) {
       set({
         profile: null,
+        isAdmin: false,
+        adminPanelOpen: false,
         authReady: true,
         authLoading: false,
         error: error instanceof Error ? `No se pudo verificar la sesión: ${error.message}` : "No se pudo verificar la sesión.",
@@ -280,6 +337,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({
         authToken: data.token,
         profile: data.profile,
+        isAdmin: data.isAdmin === true,
+        ...(data.gameState ? {
+          gameEnabled: data.gameState.gameEnabled !== false,
+          maintenanceMessage: data.gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE,
+        } : {}),
         authReady: true,
         authLoading: false,
         error: null,
@@ -326,6 +388,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       hasJoinedBus: false,
       authToken: "",
       profile: null,
+      isAdmin: false,
+      adminPanelOpen: false,
+      announcement: null,
       authReady: true,
       authLoading: false,
       leaderboard: [],
@@ -371,9 +436,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const currentStatus = get().status;
     if (currentStatus === "CONNECTING" || currentStatus === "CONNECTED") return;
 
-    const { authToken, profile } = get();
+    const { authToken, profile, gameEnabled, isAdmin, maintenanceMessage } = get();
     if (!authToken || !profile) {
       set({ error: "Debes iniciar sesión con tu correo institucional @itla.edu.do." });
+      return;
+    }
+    if (!gameEnabled && !isAdmin) {
+      set({ error: maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE });
       return;
     }
 
@@ -401,20 +470,28 @@ export const useGameStore = create<GameStore>((set, get) => ({
           : { ...snapshot, spectateId };
       }),
       onError: (message) => {
-        const isAuthError = /sesión inválida|expirada|autenticación requerida|iniciar sesión|401/i.test(message);
+        const isAuthError = /sesión inválida|expirada|autenticación requerida|iniciar sesión|suspendida|401/i.test(message);
         if (isAuthError) {
           saveStoredToken("");
-          set({ authToken: "", profile: null, hasJoinedBus: false, error: message, notification: null });
+          set({ authToken: "", profile: null, isAdmin: false, adminPanelOpen: false, hasJoinedBus: false, error: message, notification: null });
           return;
+        }
+        if (/mantenimiento|503/i.test(message)) {
+          void get().refreshGameState();
         }
         set({ error: message, notification: null });
         if (errorTimer) clearTimeout(errorTimer);
-        errorTimer = setTimeout(() => set({ error: null }), 4000);
+        errorTimer = setTimeout(() => set({ error: null }), 4500);
       },
       onNotification: (message) => {
         set({ notification: message, error: null });
         if (notificationTimer) clearTimeout(notificationTimer);
         notificationTimer = setTimeout(() => set({ notification: null }), 3500);
+      },
+      onAnnouncement: (payload) => {
+        set({ announcement: payload });
+        if (announcementTimer) clearTimeout(announcementTimer);
+        announcementTimer = setTimeout(() => set({ announcement: null }), ADMIN_ANNOUNCEMENT_DURATION_MS);
       },
     }, {
       token: authToken,
@@ -454,6 +531,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
+  setAdminPanelOpen: (open) => set((s) => ({ adminPanelOpen: s.isAdmin ? open : false })),
+  toggleAdminPanel: () => set((s) => ({ adminPanelOpen: s.isAdmin ? !s.adminPanelOpen : false })),
+  dismissAnnouncement: () => set({ announcement: null }),
   setAudioEnabled: (enabled) => set({ audioEnabled: enabled }),
   setAudioVolume: (volume) => set({ audioVolume: Math.max(0, Math.min(1, volume)) }),
   dismissNotification: () => set({ notification: null }),

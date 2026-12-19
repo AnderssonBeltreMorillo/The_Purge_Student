@@ -5,6 +5,7 @@ import { BusLobbyScene } from "./components/3d/BusLobbyScene";
 import { CampusScene } from "./components/3d/CampusScene";
 import { CharacterController } from "./components/3d/CharacterController";
 import { SceneEnvironment } from "./components/3d/SceneEnvironment";
+import { AdminPanel } from "./components/AdminPanel";
 import { Hud } from "./components/Hud";
 import { LoginScreen } from "./components/LoginScreen";
 import { useGameStore } from "./store/useGameStore";
@@ -78,6 +79,7 @@ export default function App(): React.JSX.Element {
   const status = useGameStore((s) => s.status);
   const hasJoinedBus = useGameStore((s) => s.hasJoinedBus);
   const profile = useGameStore((s) => s.profile);
+  const isAdmin = useGameStore((s) => s.isAdmin);
   const isBus = phase === "LOBBY_BUS" || phase === "BUS_TRANSIT";
   const showAccess = !profile || (!hasJoinedBus && status !== "CONNECTED");
 
@@ -107,6 +109,7 @@ export default function App(): React.JSX.Element {
       </div>
       {hasJoinedBus && profile && <Hud />}
       {showAccess && <LoginScreen />}
+      {isAdmin && <AdminPanel />}
       <AudioBridge />
       <PhaseCleanup />
     </main>

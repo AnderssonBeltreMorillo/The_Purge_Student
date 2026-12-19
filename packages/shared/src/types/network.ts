@@ -84,6 +84,7 @@ export const SERVER_MESSAGES = {
   COMBAT_FEEDBACK: "combat_feedback",
   KILL_FEED: "kill_feed",
   PROJECTILE: "projectile",
+  ADMIN_ANNOUNCEMENT: "admin_announcement",
   NOTIFICATION: "notification",
   ERROR: "error",
 } as const;
@@ -210,4 +211,10 @@ export interface ProjectilePayload {
   readonly itemId: string;
   readonly from: Vec3;
   readonly to: Vec3;
+}
+
+export interface AdminAnnouncementPayload {
+  readonly message: string;
+  readonly from?: string;
+  readonly at: number;
 }

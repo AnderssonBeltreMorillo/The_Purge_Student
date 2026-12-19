@@ -44,6 +44,9 @@ export function Hud(): React.JSX.Element {
   const winnerId = useGameStore((s) => s.winnerId);
   const error = useGameStore((s) => s.error);
   const notification = useGameStore((s) => s.notification);
+  const announcement = useGameStore((s) => s.announcement);
+  const dismissAnnouncement = useGameStore((s) => s.dismissAnnouncement);
+  const adminPanelOpen = useGameStore((s) => s.adminPanelOpen);
   const touch = useGameStore((s) => s.touchMode);
   const setTouch = useGameStore((s) => s.setTouchMode);
   const locked = useGameStore((s) => s.pointerLocked);
@@ -65,7 +68,7 @@ export function Hud(): React.JSX.Element {
   const ended = phase === "MATCH_END";
   const campus = !lobby && !transit && !ended;
   const connected = status === "CONNECTED";
-  const modal = Boolean(panel || voting || ended || !connected);
+  const modal = Boolean(panel || voting || ended || !connected || adminPanelOpen);
   const now = Date.now() + offset;
   const close = useCallback(() => setPanel(null), []);
   const revive = useCallback(() => setPanel("revive"), []);
@@ -92,7 +95,7 @@ export function Hud(): React.JSX.Element {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || ended || voting || !connected) return;
+      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || ended || voting || !connected || adminPanelOpen) return;
       if (e.code === "Escape") close();
       if (e.code === "Tab" && !transit && (!panel || panel === "score")) {
         e.preventDefault();
@@ -102,11 +105,32 @@ export function Hud(): React.JSX.Element {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ended, voting, connected, transit, panel, campus, me?.isAlive, cycle, close]);
+  }, [ended, voting, connected, adminPanelOpen, transit, panel, campus, me?.isAlive, cycle, close]);
 
   const score = <Scoreboard players={players} teams={teams} sessionId={sessionId} />;
   return (
     <div className={`game-hud ${touch ? "touch-mode" : ""} ${campus ? "on-campus" : ""}`}>
+      {announcement && (
+        <div
+          role="alert"
+          className="pointer-events-auto fixed left-1/2 top-4 z-50 flex w-[min(92vw,36rem)] -translate-x-1/2 items-start justify-between gap-3 rounded-xl border border-amber-400/70 bg-slate-950/95 px-4 py-3 text-left shadow-[0_0_24px_rgba(251,191,36,0.28)]"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-amber-300">
+              Anuncio del Director{announcement.from ? ` · ${announcement.from}` : ""}
+            </p>
+            <p className="mt-0.5 break-words text-sm font-semibold text-white">{announcement.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={dismissAnnouncement}
+            aria-label="Cerrar anuncio"
+            className="shrink-0 rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {!ended && <>
         <div className="hud-utilities">
           <button aria-label="Ajustes y controles" title="Ajustes y controles" className="hud-btn" onClick={() => setPanel("settings")}>

@@ -13,6 +13,8 @@ export type AudioSceneKey =
 interface ZoneSound {
   key: AudioSceneKey;
   gain: GainNode;
+  /** Ganancia objetivo tras el fade-in. */
+  level: number;
   stop: () => void;
 }
 
@@ -34,6 +36,17 @@ function createNoiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
   return buffer;
 }
 
+/** Archivos reales de motor (public/audio). Si no existen, se usa el respaldo de ruido marrón con paso bajo. */
+const BUS_AUDIO_URLS = {
+  LOBBY_BUS: "/audio/bus-idle.mp3",
+  BUS_TRANSIT: "/audio/bus-drive.mp3",
+} as const;
+type BusSceneKey = keyof typeof BUS_AUDIO_URLS;
+const isBusScene = (key: AudioSceneKey): key is BusSceneKey => key === "LOBBY_BUS" || key === "BUS_TRANSIT";
+/** Volumen relativo del motor del bus (moderado, bajo el master global). */
+const BUS_LEVEL = { LOBBY_BUS: 0.5, BUS_TRANSIT: 0.65 } as const;
+const FADE_S = 0.8;
+
 /**
  * Audio procedural por zona/fase usando Web Audio API.
  * No depende de archivos externos. Requiere gesto de usuario para iniciar.
@@ -46,6 +59,8 @@ export class AudioZoneManager {
   private enabled = false;
   private volume = 0.6;
   private noiseBuffer: AudioBuffer | null = null;
+  private readonly busBuffers = new Map<BusSceneKey, AudioBuffer | null>();
+  private readonly busLoading = new Map<BusSceneKey, Promise<AudioBuffer | null>>();
 
   async enable(): Promise<void> {
     this.enabled = true;
@@ -68,22 +83,58 @@ export class AudioZoneManager {
   setScene(key: AudioSceneKey): void {
     this.currentKey = key;
     if (!this.enabled || this.currentSound?.key === key || !this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const master = this.master;
 
-    const next = this.buildSound(key, this.ctx, this.master);
+    // Los sonidos del bus intentan primero el clip real y caen al ruido grave filtrado si no existe.
+    if (isBusScene(key)) {
+      this.crossfadeTo(this.buildSound(key, ctx, master, null), ctx);
+      void this.loadBusBuffer(key, ctx).then((buffer) => {
+        if (!buffer || this.currentKey !== key || this.currentSound?.key !== key || this.ctx !== ctx || !this.master) return;
+        this.crossfadeTo(this.buildSound(key, ctx, this.master, buffer), ctx);
+      });
+      return;
+    }
+    this.crossfadeTo(this.buildSound(key, ctx, master, null), ctx);
+  }
+
+  /** Fade-out limpio y liberación del sonido activo (p. ej. al entrar al campus). */
+  private crossfadeTo(next: ZoneSound, ctx: AudioContext): void {
     const prev = this.currentSound;
     this.currentSound = next;
 
-    const now = this.ctx.currentTime;
+    const now = ctx.currentTime;
     next.gain.gain.cancelScheduledValues(now);
     next.gain.gain.setValueAtTime(0.0001, now);
-    next.gain.gain.linearRampToValueAtTime(1, now + 0.8);
+    next.gain.gain.linearRampToValueAtTime(next.level, now + FADE_S);
 
     if (prev) {
       prev.gain.gain.cancelScheduledValues(now);
       prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.gain.gain.value), now);
-      prev.gain.gain.linearRampToValueAtTime(0.0001, now + 0.8);
-      window.setTimeout(prev.stop, 900);
+      prev.gain.gain.linearRampToValueAtTime(0.0001, now + FADE_S);
+      window.setTimeout(prev.stop, FADE_S * 1000 + 100);
     }
+  }
+
+  private loadBusBuffer(key: BusSceneKey, ctx: AudioContext): Promise<AudioBuffer | null> {
+    if (this.busBuffers.has(key)) return Promise.resolve(this.busBuffers.get(key) ?? null);
+    let pending = this.busLoading.get(key);
+    if (!pending) {
+      pending = fetch(BUS_AUDIO_URLS[key])
+        .then(async (res) => {
+          const type = res.headers.get("content-type") ?? "";
+          if (!res.ok || type.includes("text/html")) return null; // SPA fallback => archivo inexistente
+          return ctx.decodeAudioData(await res.arrayBuffer());
+        })
+        .catch(() => null)
+        .then((buffer) => {
+          this.busBuffers.set(key, buffer);
+          this.busLoading.delete(key);
+          return buffer;
+        });
+      this.busLoading.set(key, pending);
+    }
+    return pending;
   }
 
   /** Una sola mezcla para ambiente, señales de fase y acciones confirmadas. */
@@ -149,6 +200,8 @@ export class AudioZoneManager {
     this.ctx = null;
     this.master = null;
     this.noiseBuffer = null;
+    this.busBuffers.clear();
+    this.busLoading.clear();
     this.enabled = false;
   }
 
@@ -183,11 +236,12 @@ export class AudioZoneManager {
     this.master.gain.linearRampToValueAtTime(this.enabled ? this.volume : 0, now + 0.1);
   }
 
-  private buildSound(key: AudioSceneKey, ctx: AudioContext, destination: AudioNode): ZoneSound {
+  private buildSound(key: AudioSceneKey, ctx: AudioContext, destination: AudioNode, busBuffer: AudioBuffer | null): ZoneSound {
     const gain = ctx.createGain();
     gain.gain.value = 0.0001;
     gain.connect(destination);
     const stops: Array<() => void> = [];
+    let level = 1;
 
     const addNoise = (opts: { type: BiquadFilterType; freq: number; q?: number; gain: number; detune?: number }) => {
       const source = ctx.createBufferSource();
@@ -239,18 +293,24 @@ export class AudioZoneManager {
 
     switch (key) {
       case "LOBBY_BUS":
-        // Motor en ralentí: tono grave + ruido lowpass.
-        addTone({ type: "sawtooth", freq: 55, gain: 0.015, lfoFreq: 3.5, lfoDepth: 0.004 });
-        addTone({ type: "sine", freq: 110, gain: 0.01, lfoFreq: 2.2, lfoDepth: 0.002 });
-        addNoise({ type: "lowpass", freq: 180, gain: 0.08 });
+      case "BUS_TRANSIT": {
+        level = BUS_LEVEL[key];
+        if (busBuffer) {
+          // Clip real de motor diésel en bucle.
+          const source = ctx.createBufferSource();
+          source.buffer = busBuffer;
+          source.loop = true;
+          source.connect(gain);
+          source.start();
+          stops.push(() => {
+            try { source.stop(); } catch { /* noop */ }
+          });
+        } else {
+          // Respaldo: vibración grave suave (ruido marrón + paso bajo < 110 Hz), sin osciladores ni zumbido.
+          addNoise({ type: "lowpass", freq: key === "LOBBY_BUS" ? 80 : 105, q: 0.4, gain: key === "LOBBY_BUS" ? 0.22 : 0.3 });
+        }
         break;
-      case "BUS_TRANSIT":
-        // Bus corriendo: motor más presente + ruido de rodaje.
-        addTone({ type: "sawtooth", freq: 78, gain: 0.018, lfoFreq: 7, lfoDepth: 0.004 });
-        addTone({ type: "triangle", freq: 156, gain: 0.008, lfoFreq: 5, lfoDepth: 0.002 });
-        addNoise({ type: "lowpass", freq: 420, gain: 0.12 });
-        addNoise({ type: "bandpass", freq: 900, q: 0.7, gain: 0.015 });
-        break;
+      }
       case "AUDIO_ZONE_EXTERIOR":
         // Exterior: viento suave + ambiente abierto.
         addNoise({ type: "bandpass", freq: 700, q: 0.4, gain: 0.035 });
@@ -290,6 +350,7 @@ export class AudioZoneManager {
     return {
       key,
       gain,
+      level,
       stop: () => {
         stops.forEach((s) => s());
         try { gain.disconnect(); } catch { /* noop */ }

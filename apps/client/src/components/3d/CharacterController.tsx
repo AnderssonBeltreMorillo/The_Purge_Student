@@ -3,15 +3,30 @@ import { useEffect, useMemo, useRef } from "react";
 import { Group, Vector3, type Camera } from "three";
 import {
   MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction,
-  projectMotion, sanitizeInput, type PlayerInputPayload, type ProjectilePayload,
+  projectMotion, sanitizeInput, type NpcModel, type PlayerInputPayload, type ProjectilePayload,
 } from "@purge/shared";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
 import { consumeLookDelta, movementInput, resetMovementInput } from "../../input/movementInput";
 import { CharacterAvatar } from "./CharacterAvatar";
 import { ItemModel } from "./ItemModel";
+import { NpcAvatar } from "./NpcAvatar";
+
+function npcStatus(player: PlayerSnapshot, phase: string): "Aliado" | "Hostil" | "Reclutable" | "Chofer" | "Caído" {
+  if (!player.isAlive) return "Caído";
+  if (player.npcModel === "chofer" && !player.teamId) return "Chofer";
+  if (player.teamId) return "Aliado";
+  if (phase === "PRE_PURGE") return "Reclutable";
+  return "Hostil";
+}
 
 function Avatar({ player, local = false }: { player: PlayerSnapshot; local?: boolean }) {
+  const phase = useGameStore((s) => s.phase);
+  if (player.npcModel) {
+    return <NpcAvatar model={player.npcModel as NpcModel} name={player.displayName}
+      status={npcStatus(player, phase)} state={player.animState} hp={player.hp} maxHp={player.maxHp}
+      grounded={player.grounded} item={player.handItemId} attackAt={player.lastAttackAt} />;
+  }
   return <CharacterAvatar name={player.displayName} isLocal={local} outfitId={player.outfitId}
     bodyType={player.bodyType} hairstyleId={player.hairstyleId} skinColor={player.skinColor}
     beardId={player.beardId} hasBackpack={player.hasBackpack} handItemId={player.handItemId}

@@ -1,4 +1,4 @@
-import { createPortal, useFrame, useLoader } from "@react-three/fiber";
+﻿import { createPortal, useFrame, useLoader } from "@react-three/fiber";
 import { Component, memo, Suspense, useEffect, useMemo, useRef, type ReactNode } from "react";
 import {
   AnimationMixer, CanvasTexture, LoopOnce, LoopRepeat, SkinnedMesh, Sprite, SRGBColorSpace, Vector3,
@@ -15,8 +15,8 @@ import { ItemModel } from "./ItemModel";
 
 const colors = {
   Aliado: "#55f0be", Hostil: "#ff8d78", Reclutable: "#ffda74",
-  Chofer: "#7bdcff", Caído: "#c1c8d6",
-};
+  Chofer: "#7bdcff", "Caído": "#c1c8d6",
+} as const;
 type Status = keyof typeof colors;
 interface Props {
   model: NpcModel;
@@ -48,7 +48,7 @@ function makePlate({ name, status, hp, maxHp }: Props) {
   ctx.fillText(name, w / 2, 47);
   ctx.fillStyle = accent;
   ctx.font = "bold 28px Arial, sans-serif";
-  ctx.fillText(status === "Chofer" ? "NPC · AL VOLANTE" : "NPC · " + status.toUpperCase(), w / 2, 83);
+  ctx.fillText(status === "Chofer" ? "NPC - CHOFER" : "NPC - " + status.toUpperCase(), w / 2, 83);
   if (hp !== undefined && maxHp) {
     ctx.fillStyle = "#3b5063";
     ctx.fillRect(22, 96, w - 44, 8);
@@ -87,8 +87,8 @@ function Nameplate({ props, head }: { props: Props; head: React.RefObject<Object
   );
 }
 
-// Sólo se clonan los huesos y el estado de animación. Las mallas y los
-// materiales del cargador se comparten, incluso entre cadáver y reanimado.
+// Solo se clonan los huesos y el estado de animacion. Las mallas y los
+// materiales del cargador se comparten, incluso entre cadaver y reanimado.
 function Rig({ props, head }: { props: Props; head: React.RefObject<Object3D | null> }) {
   const model = useLoader(GLTFLoader, npcModelUrl(props.model));
   const library = useLoader(GLTFLoader, NPC_ANIMATIONS_URL);
@@ -166,7 +166,7 @@ function Rig({ props, head }: { props: Props; head: React.RefObject<Object3D | n
     mixer.update(instance.elapsed);
     instance.elapsed = 0;
     // El Rig de estos GLB gira +90° sobre X: XY local = XZ del campus.
-    // La trayectoria es de Colyseus; conservar el cabeceo y la caída, no el avance del clip.
+    // La trayectoria es de Colyseus; conservar el cabeceo y la caida, no el avance del clip.
     hips.position.x = hips.position.y = 0;
     if (props.grounded === false) hips.position.z = instance.hipRest;
   });

@@ -15,8 +15,7 @@ import {
 } from "@purge/shared";
 import { purgeRoomClient } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
-import { preloadOwnerFbxAssets } from "../../utils/fbxAnimations";
-import { MixamoAvatar } from "../3d/MixamoAvatar";
+import { MixamoAvatar, preloadOwnerAssets } from "../3d/MixamoAvatar";
 
 interface Props {
   readonly initial: CharacterAppearance;
@@ -37,7 +36,7 @@ export function CharacterEditorModal({ initial, onClose }: Props): React.JSX.Ele
   const [draft, setDraft] = useState<CharacterAppearance>(initial);
 
   useEffect(() => {
-    if (canUseExclusive) preloadOwnerFbxAssets();
+    if (canUseExclusive) preloadOwnerAssets();
   }, [canUseExclusive]);
 
   const update = (patch: Partial<CharacterAppearance>) => {

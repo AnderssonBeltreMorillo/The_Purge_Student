@@ -7,7 +7,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
   type MutableRefObject,
   type ReactNode,
@@ -47,6 +46,7 @@ import {
   NPC_MODELS,
   OWNER_AREA_ATTACK_ANIM_MS,
   OWNER_MAGIC_ATTACK_COOLDOWN_MS,
+  OWNER_MODEL_URL,
   PICKUP_ANIMATION_MS,
   characterModelUrl,
   getItemDefinition,
@@ -61,16 +61,13 @@ import {
   type NpcModel,
 } from "@purge/shared";
 import {
-  getCachedOwnerFbxTemplate,
   getCachedSkeletonMeta,
   getExtraFbxRevision,
   getLoadedExtraFbxAnim,
-  loadOwnerFbxTemplate,
   retargetClipToRig,
   scanExtraFbxAnimations,
   subscribeExtraFbxAnims,
   type ExtraFbxAnimKey,
-  type OwnerFbxTemplate,
 } from "../../utils/fbxAnimations";
 import { ItemModel } from "./ItemModel";
 import { applyNpcVisualVariant } from "./npcVariants";
@@ -126,8 +123,8 @@ const BOTTOM_CLOTHING_BONE_RE = /hips|upleg|leg/i;
 const HEAD_ACCESSORY_MESH_RE = /hair|eyelash|eyeleash/i;
 
 /**
- * Corrección fija post-mixer para las muñecas/antebrazos de `Andy_Von_Doom.fbx`:
- * En Mixamo FBX el eje longitudinal del brazo/muñeca es el eje **Y local** (`+Y` apunta hacia los dedos).
+ * Corrección fija post-mixer para las muñecas/antebrazos de `Andy_Von_Doom.glb`:
+ * En el rig Mixamo el eje longitudinal del brazo/muñeca es el eje **Y local** (`+Y` apunta hacia los dedos).
  * Se reparte 80° hacia adentro entre antebrazo (25°) y muñeca (55°) en ejes opuestos (+Y izq, -Y der)
  * para que las palmas apunten hacia el cuerpo sin pellizcar la malla.
  */
@@ -291,7 +288,7 @@ function tintSingleMeshByBones(
 }
 
 /**
- * Aplica las variantes exclusivas sobre la malla única `Andy_Von_Doom.fbx`:
+ * Aplica las variantes exclusivas sobre la malla única `Andy_Von_Doom.glb`:
  * - `owner_urban`: texturas originales sin alteración.
  * - `owner_emerald`: tinte verde esmeralda oscuro en ropa + acabado metálico plateado en la máscara.
  * - `owner_shadow`: ropa negro mate + brillo verde sutil en la zona de la máscara.
@@ -311,20 +308,27 @@ function buildOwnerSkinOverride(
   const isHeadBone = bones.map((b) => /head/i.test(b.name));
   const isClothBone = bones.map((b) => /spine|hips|shoulder|arm|forearm|upleg|leg|neck/i.test(b.name));
 
-  // Calcula el centro Z aproximado de los vértices de cabeza para separar la máscara frontal de la capucha.
+  // Calcula centro y profundidad Z de los vértices de cabeza (independiente de escala) para separar la máscara frontal de la capucha.
   let headZSum = 0;
+  let headZMin = Infinity;
+  let headZMax = -Infinity;
   let headCount = 0;
-  for (let i = 0; i < posAttr.count; i += 4) {
+  for (let i = 0; i < posAttr.count; i += 1) {
     let hw = 0;
     for (let k = 0; k < 4; k += 1) {
       if (isHeadBone[skinIndex.getComponent(i, k)]) hw += skinWeight.getComponent(i, k);
     }
     if (hw > 0.35) {
-      headZSum += posAttr.getZ(i);
+      const z = posAttr.getZ(i);
+      headZSum += z;
+      if (z < headZMin) headZMin = z;
+      if (z > headZMax) headZMax = z;
       headCount += 1;
     }
   }
-  const headCenterZ = headCount > 0 ? headZSum / headCount : 48.5;
+  const headCenterZ = headCount > 0 ? headZSum / headCount : 0.04;
+  const headDepthZ = headCount > 0 && Number.isFinite(headZMin) ? Math.max(0.02, headZMax - headZMin) : 0.3;
+  const maskThresholdZ = headCenterZ + headDepthZ * 0.09;
 
   // Codifica máscaras por vértice en `color`: R = máscara frontal, G = ropa/capucha, B = 0, A = 1.
   const vertexCount = posAttr.count;
@@ -340,7 +344,7 @@ function buildOwnerSkinOverride(
       if (isClothBone[idx]) clothW += w;
     }
     const z = posAttr.getZ(i);
-    const isFrontMask = headW > 0.35 && z >= headCenterZ + 1.4;
+    const isFrontMask = headW > 0.35 && z >= maskThresholdZ;
     const off = i * 4;
     zoneMask[off] = isFrontMask ? 1 : 0; // R: máscara metálica / brillo verde
     zoneMask[off + 1] = !isFrontMask && (clothW > 0.1 || headW > 0.2) ? 1 : 0; // G: ropa + capucha
@@ -357,6 +361,7 @@ function buildOwnerSkinOverride(
     map: srcPhong?.map ?? srcStd?.map ?? null,
     normalMap: srcPhong?.normalMap ?? srcStd?.normalMap ?? null,
     normalScale: srcPhong?.normalScale?.clone() ?? srcStd?.normalScale?.clone(),
+    roughnessMap: srcStd?.roughnessMap ?? null,
     roughness: skinId === "owner_shadow" ? 0.9 : 0.76,
     metalness: 0.08,
     vertexColors: true,
@@ -880,32 +885,24 @@ function GlbRig({
   );
 }
 
-/** Rig exclusivo para `/models/Andy_Von_Doom.fbx` con skins, corrección de muñecas, humo mágico y telequinesis. */
-function OwnerFbxRig({
+/** Rig exclusivo para `/models/Andy_Von_Doom.glb` con skins, corrección de muñecas, humo mágico y telequinesis. */
+function OwnerGlbRig({
   props,
   headTarget,
 }: {
   props: MixamoAvatarProps;
   headTarget: MutableRefObject<Object3D | null>;
 }) {
+  const { scene: ownerScene } = useGLTF(OWNER_MODEL_URL);
   const library = useGLTF(NPC_ANIMATIONS_URL);
   const extraRev = useSyncExternalStore(subscribeExtraFbxAnims, getExtraFbxRevision);
-  const [template, setTemplate] = useState<OwnerFbxTemplate | null>(() => getCachedOwnerFbxTemplate());
 
   useEffect(() => {
-    let active = true;
     scanExtraFbxAnimations();
-    if (!template) {
-      void loadOwnerFbxTemplate().then((loaded) => {
-        if (active) setTemplate(loaded);
-      }).catch(() => { /* fallback silencioso */ });
-    }
-    return () => { active = false; };
-  }, [template]);
+  }, []);
 
   const instance = useMemo(() => {
-    if (!template) return null;
-    const root = clone(template.scene);
+    const root = clone(ownerScene);
     root.updateMatrixWorld(true);
 
     const skeletons = new Set<Skeleton>();
@@ -925,29 +922,28 @@ function OwnerFbxRig({
       }
     });
 
-    const leftForeArm = findBone(root, ["mixamorigLeftForeArm", "LeftForeArm"], /leftforearm$/i);
-    const leftHand = findBone(root, ["mixamorigLeftHand", "LeftHand"], /lefthand$/i);
-    const rightForeArm = findBone(root, ["mixamorigRightForeArm", "RightForeArm"], /rightforearm$/i);
-    const rightHand = findBone(root, ["mixamorigRightHand", "RightHand"], /righthand$/i);
-    const hips = findBone(root, ["mixamorigHips", "Hips"], /hips$/i);
-    const head = findBone(root, ["mixamorigHead", "Head"], /(?:^|:)head$/i);
-    const spine2 = findBone(root, ["mixamorigSpine2", "Spine2", "mixamorigSpine1", "Spine1"], /spine2$/i);
+    const leftForeArm = findBone(root, ["LeftForeArm", "mixamorigLeftForeArm"], /leftforearm$/i);
+    const leftHand = findBone(root, ["LeftHand", "mixamorigLeftHand"], /lefthand$/i);
+    const rightForeArm = findBone(root, ["RightForeArm", "mixamorigRightForeArm"], /rightforearm$/i);
+    const rightHand = findBone(root, ["RightHand", "mixamorigRightHand"], /righthand$/i);
+    const hips = findBone(root, ["Hips", "mixamorigHips"], /hips$/i);
+    const head = findBone(root, ["Head", "mixamorigHead"], /(?:^|:)head$/i);
+    const spine2 = findBone(root, ["Spine2", "mixamorigSpine2", "Spine1", "mixamorigSpine1"], /spine2$/i);
 
-    const targetMeta = template.meta;
+    const targetMeta = getCachedSkeletonMeta(ownerScene);
     const glbMeta = getCachedSkeletonMeta(library.scene);
     const clips = new Map<string, AnimationClip>();
     for (const raw of library.animations) {
       clips.set(raw.name, retargetClipToRig(raw, glbMeta, targetMeta, raw.name));
     }
 
-    const handWorldScale = template.scale;
-    const spineWorldScale = template.scale;
+    const tmpScale = new Vector3();
+    const handWorldScale = rightHand ? rightHand.getWorldScale(tmpScale).x : 1;
+    const spineWorldScale = spine2 ? spine2.getWorldScale(tmpScale).x : 1;
     const mixer = new AnimationMixer(root);
 
     return {
       root,
-      scale: template.scale,
-      offset: template.offset.clone(),
       skeletons,
       meshOriginals,
       leftForeArm,
@@ -976,7 +972,7 @@ function OwnerFbxRig({
       elapsed: 0,
       headHidden: false,
     };
-  }, [template, library]);
+  }, [ownerScene, library]);
 
   // Integra animaciones `.fbx` de respaldo solo si falta algún clip en `animations.glb`.
   useEffect(() => {
@@ -1042,7 +1038,7 @@ function OwnerFbxRig({
 
     const skin = props.outfitId;
     if (skin !== "owner_emerald" && skin !== "owner_shadow") {
-      return restore; // owner_urban: texturas originales del FBX sin alteración.
+      return restore; // owner_urban: texturas originales del GLB sin alteración.
     }
 
     for (const orig of instance.meshOriginals) {
@@ -1199,8 +1195,6 @@ function OwnerFbxRig({
     }
   });
 
-  if (!instance) return null;
-
   const isDead = props.state === "dead" || props.state === "death";
   const activeItem = isDead ? "" : props.state === "heal" ? "MEDKIT" : (props.item ?? "");
   const isTelekineticWeapon = Boolean(activeItem && activeItem !== "MEDKIT" && props.state !== "seated");
@@ -1208,14 +1202,7 @@ function OwnerFbxRig({
 
   return (
     <>
-      <group rotation-y={Math.PI}>
-        <group
-          position={[instance.offset.x, instance.offset.y, instance.offset.z]}
-          scale={instance.scale}
-        >
-          <primitive object={instance.root} dispose={null} />
-        </group>
-      </group>
+      <primitive object={instance.root} rotation-y={Math.PI} dispose={null} />
 
       {/* Humo mágico verde esmeralda predominante con contraste oscuro en ambas manos */}
       <OwnerHandMagicEffects
@@ -1280,7 +1267,7 @@ export const MixamoAvatar = memo(function MixamoAvatar(props: MixamoAvatarProps)
       <MixamoModelBoundary>
         <Suspense fallback={null}>
           {ownerRig ? (
-            <OwnerFbxRig props={props} headTarget={head} />
+            <OwnerGlbRig props={props} headTarget={head} />
           ) : (
             <GlbRig props={props as MixamoAvatarProps & { readonly model: NpcModel }} headTarget={head} />
           )}
@@ -1304,6 +1291,12 @@ export function preloadMixamoAssets(): void {
   for (const url of uniqueUrls) {
     useGLTF.preload(url);
   }
+  scanExtraFbxAnimations();
+}
+
+/** Precarga el GLB exclusivo del propietario (`Andy_Von_Doom.glb`) bajo demanda (solo `ADMIN_EMAILS`). */
+export function preloadOwnerAssets(): void {
+  useGLTF.preload(OWNER_MODEL_URL);
   scanExtraFbxAnimations();
 }
 

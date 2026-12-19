@@ -1,5 +1,5 @@
 /**
- * Catálogo cerrado de personalización de personaje (Mixamo GLB + exclusivo FBX + ropa sincronizada).
+ * Catálogo cerrado de personalización de personaje (Mixamo GLB + exclusivo GLB + ropa sincronizada).
  * Fuente de verdad compartida para cliente y servidor.
  */
 
@@ -17,7 +17,7 @@ export type PlayableModelId = (typeof PLAYABLE_CHARACTER_MODELS)[number]["id"];
 
 /** Personaje exclusivo del propietario (nunca elegible al azar ni por defecto). */
 export const OWNER_MODEL_ID = "andy_von_doom" as const;
-export const OWNER_MODEL_URL = "/models/Andy_Von_Doom.fbx";
+export const OWNER_MODEL_URL = "/models/Andy_Von_Doom.glb";
 
 export const EXCLUSIVE_OWNER_SKINS = [
   {

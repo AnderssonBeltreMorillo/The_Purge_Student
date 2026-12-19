@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { AnimationMixer, Box3, PropertyBinding, Texture } from "../../apps/client/node_modules/three/build/three.module.js";
+import {
+  AnimationClip, AnimationMixer, Box3, MathUtils, PropertyBinding,
+  Quaternion, QuaternionKeyframeTrack, Texture, Vector3, VectorKeyframeTrack,
+} from "../../apps/client/node_modules/three/build/three.module.js";
 import { GLTFLoader } from "../../apps/client/node_modules/three/examples/jsm/loaders/GLTFLoader.js";
 
 const models = new URL("../../apps/client/public/models/", import.meta.url);
@@ -13,6 +16,7 @@ const heights = {
 };
 const characters = ["alex", "james", "jody", "leonard", "louise", "megan", "roth", ...Object.keys(heights)];
 const cacheOnly = process.argv.includes("--animations-only");
+const ownerOnly = process.argv.includes("--owner-only");
 const names = [
   "Idle", "Walking", "Running", "Sitting_Idle", "Jump", "Jump_Attack",
   "Melee_Attack", "Melee_Attack_2", "Hit_Reaction", "Dying", "Pick_Up", "Throw",
@@ -71,7 +75,7 @@ async function load(file) {
     assert.ok(size.every((n) => n > 0 && n <= 1024), file + ": " + size.join("×"));
     return size;
   });
-  if (file.startsWith("characters/")) {
+  if (file.startsWith("characters/") || file === "Andy_Von_Doom.glb") {
     assert.ok(sizes.length, file + ": sin texturas");
     assert.ok(data.length < 3_000_000, file + ": debe pesar menos de 3 MB");
     assert.ok(json.materials.some((m) => m.pbrMetallicRoughness?.baseColorTexture),
@@ -173,14 +177,194 @@ async function verifyCharacter(name) {
     huesos: bones.size, texturas: textures, clips: `${animations.length}/${names.length}` };
 }
 
+function canonicalBone(raw) {
+  return raw.replace(/^mixamorig\d*:?/i, "").toLowerCase();
+}
+
+const HUMANOID_JOINT_RE =
+  /^(hips|spine\d*|neck|head(top_end)?|(left|right)(shoulder|arm|forearm|hand(thumb|index|middle|ring|pinky)?\d*|upleg|leg|foot|toe_?base|toe_?end))$/i;
+
+function captureMeta(root) {
+  root.updateMatrixWorld(true);
+  const bones = new Map();
+  let hipY = 0, minY = Infinity, foundHips = false;
+  root.traverse((o) => {
+    if (o.isMesh) return;
+    const key = canonicalBone(o.name || "");
+    if (!o.isBone && !HUMANOID_JOINT_RE.test(key)) return;
+    if (!key || bones.has(key)) return;
+    const worldQuat = new Quaternion();
+    const parentWorldQuat = new Quaternion();
+    const parentWorldScale = new Vector3(1, 1, 1);
+    const wp = new Vector3();
+    o.getWorldQuaternion(worldQuat);
+    if (o.parent) {
+      o.parent.getWorldQuaternion(parentWorldQuat);
+      o.parent.getWorldScale(parentWorldScale);
+    }
+    o.getWorldPosition(wp);
+    if (wp.y < minY) minY = wp.y;
+    if (key === "hips") { hipY = wp.y; foundHips = true; }
+    bones.set(key, { actualName: o.name, worldQuat, parentWorldQuat, parentWorldScale, localRestPos: o.position.clone() });
+  });
+  return { bones, hipHeight: foundHips ? Math.max(0.05, hipY - minY) : 0.95 };
+}
+
+function retargetClip(clip, srcMeta, tgtMeta) {
+  const tracks = [];
+  const hipRatio = tgtMeta.hipHeight / Math.max(0.05, srcMeta.hipHeight);
+  const pre = new Quaternion(), post = new Quaternion(), q = new Quaternion(), v = new Vector3(), invP = new Quaternion();
+  for (const track of clip.tracks) {
+    const dot = track.name.lastIndexOf(".");
+    if (dot <= 0) continue;
+    const key = canonicalBone(track.name.slice(0, dot));
+    const prop = track.name.slice(dot + 1);
+    const tgt = tgtMeta.bones.get(key);
+    const src = srcMeta.bones.get(key);
+    if (!tgt || !src) continue;
+    if (prop === "quaternion" && track.values.length >= 4) {
+      const out = new Float32Array(track.values.length);
+      pre.copy(tgt.parentWorldQuat).invert().multiply(src.parentWorldQuat);
+      post.copy(src.worldQuat).invert().multiply(tgt.worldQuat);
+      for (let i = 0; i < track.values.length; i += 4) {
+        q.set(track.values[i], track.values[i + 1], track.values[i + 2], track.values[i + 3])
+          .premultiply(pre).multiply(post).normalize();
+        out[i] = q.x; out[i + 1] = q.y; out[i + 2] = q.z; out[i + 3] = q.w;
+      }
+      tracks.push(new QuaternionKeyframeTrack(`${tgt.actualName}.quaternion`, Float32Array.from(track.times), out));
+    } else if (prop === "position" && key === "hips" && track.values.length >= 3) {
+      const out = new Float32Array(track.values.length);
+      invP.copy(tgt.parentWorldQuat).invert();
+      for (let i = 0; i < track.values.length; i += 3) {
+        v.set(track.values[i] - src.localRestPos.x, track.values[i + 1] - src.localRestPos.y, track.values[i + 2] - src.localRestPos.z);
+        v.multiply(src.parentWorldScale).applyQuaternion(src.parentWorldQuat).multiplyScalar(hipRatio).applyQuaternion(invP);
+        out[i] = tgt.localRestPos.x + v.x / tgt.parentWorldScale.x;
+        out[i + 1] = tgt.localRestPos.y + v.y / tgt.parentWorldScale.y;
+        out[i + 2] = tgt.localRestPos.z + v.z / tgt.parentWorldScale.z;
+      }
+      tracks.push(new VectorKeyframeTrack(`${tgt.actualName}.position`, Float32Array.from(track.times), out));
+    }
+  }
+  return new AnimationClip(clip.name, clip.duration, tracks);
+}
+
+async function verifyOwnerGlb() {
+  const { scene, animations: embedded, bytes, textures } = await load("Andy_Von_Doom.glb");
+  assert.equal(embedded.length, 0, "Andy_Von_Doom.glb: no debe llevar clips embebidos");
+  const skins = [];
+  let triangles = 0;
+  const bones = new Set();
+  scene.traverse((node) => {
+    if (node.isSkinnedMesh) {
+      skins.push(node);
+      const geo = node.geometry;
+      triangles += geo.index ? geo.index.count / 3 : geo.getAttribute("position").count / 3;
+    }
+    if (node.isBone) {
+      assert.ok(node.name && !/^mixamorig/i.test(node.name), "Andy_Von_Doom.glb: prefijo Mixamo en " + node.name);
+      bones.add(node.name);
+    }
+  });
+  assert.ok(skins.length > 0 && bones.size >= 25, "Andy_Von_Doom.glb: faltan skin o huesos");
+  for (const required of ["Hips", "Head", "LeftForeArm", "LeftHand", "RightForeArm", "RightHand", "LeftFoot", "LeftToeBase"]) {
+    assert.ok(bones.has(required), "Andy_Von_Doom.glb: falta hueso " + required);
+  }
+  scene.updateMatrixWorld(true);
+  const bounds = new Box3().setFromObject(scene, true);
+  const height = bounds.max.y - bounds.min.y;
+  assert.ok(Math.abs(height - 1.76) <= 0.01, `Andy_Von_Doom.glb: altura ${height.toFixed(4)} m (esperado 1.76 m)`);
+  assert.ok(Math.abs(bounds.min.y) <= 0.01, `Andy_Von_Doom.glb: base fuera del suelo (${bounds.min.y.toFixed(4)} m)`);
+
+  const srcMeta = captureMeta(animationRig);
+  const tgtMeta = captureMeta(scene);
+  const mixer = new AnimationMixer(scene);
+  const poseChecks = [
+    "Idle", "Sitting_Idle", "Running", "Crouching Idle", "Dodging Back",
+    "Standing 1H Magic Attack 01", "Standing 2H Magic Attack 03", "Standing 2H Magic Area Attack 02",
+  ];
+  const poseReport = {};
+  for (const clipName of poseChecks) {
+    const raw = animations.find((a) => a.name === clipName);
+    assert.ok(raw, "Falta clip " + clipName);
+    const clip = retargetClip(raw, srcMeta, tgtMeta);
+    const action = mixer.clipAction(clip).reset().play();
+    mixer.update(clip.duration * 0.5);
+    scene.updateMatrixWorld(true);
+    for (const mesh of skins) {
+      mesh.skeleton.update();
+      assert.ok(mesh.skeleton.boneMatrices.every(Number.isFinite), "Andy_Von_Doom.glb: " + clipName);
+    }
+    const hipsPos = scene.getObjectByName("Hips").getWorldPosition(new Vector3());
+    const headPos = scene.getObjectByName("Head").getWorldPosition(new Vector3());
+    const footPos = scene.getObjectByName("LeftFoot").getWorldPosition(new Vector3());
+    const toePos = scene.getObjectByName("LeftToeBase").getWorldPosition(new Vector3());
+    poseReport[clipName] = {
+      hipsY: Number(hipsPos.y.toFixed(3)),
+      headY: Number(headPos.y.toFixed(3)),
+      footY: Number(footPos.y.toFixed(3)),
+      toeForward: Number((toePos.z - footPos.z).toFixed(3)),
+    };
+    assert.ok(headPos.y > hipsPos.y + 0.25, `Andy_Von_Doom.glb ${clipName}: cabeza debajo de cadera`);
+    assert.ok(toePos.z > footPos.z, `Andy_Von_Doom.glb ${clipName}: pies orientados al revés`);
+    if (clipName === "Sitting_Idle") {
+      assert.ok(hipsPos.y >= 0.45 && hipsPos.y <= 0.62, `Sitting_Idle hipsY fuera de rango: ${hipsPos.y}`);
+      assert.ok(footPos.y < 0.28, `Sitting_Idle pies muy altos: ${footPos.y}`);
+    }
+    if (clipName === "Idle") {
+      assert.ok(hipsPos.y >= 0.85 && hipsPos.y <= 1.05, `Idle hipsY fuera de rango: ${hipsPos.y}`);
+      assert.ok(headPos.y >= 1.45, `Idle headY bajo: ${headPos.y}`);
+      // Verificar corrección post-mixer de muñecas (+25°/+55° izq, -25°/-55° der sobre eje Y local).
+      const lFore = scene.getObjectByName("LeftForeArm");
+      const lHand = scene.getObjectByName("LeftHand");
+      const rFore = scene.getObjectByName("RightForeArm");
+      const rHand = scene.getObjectByName("RightHand");
+      const qBeforeL = lHand.getWorldQuaternion(new Quaternion());
+      const qBeforeR = rHand.getWorldQuaternion(new Quaternion());
+      lFore.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(25)));
+      lHand.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(55)));
+      rFore.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(-25)));
+      rHand.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), MathUtils.degToRad(-55)));
+      scene.updateMatrixWorld(true);
+      const qAfterL = lHand.getWorldQuaternion(new Quaternion());
+      const qAfterR = rHand.getWorldQuaternion(new Quaternion());
+      const degL = MathUtils.radToDeg(qBeforeL.angleTo(qAfterL));
+      const degR = MathUtils.radToDeg(qBeforeR.angleTo(qAfterR));
+      assert.ok(degL >= 75 && degL <= 85, `Muñeca izquierda rotación inesperada: ${degL.toFixed(1)}°`);
+      assert.ok(degR >= 75 && degR <= 85, `Muñeca derecha rotación inesperada: ${degR.toFixed(1)}°`);
+      poseReport.wristCorrectionDeg = { left: Number(degL.toFixed(1)), right: Number(degR.toFixed(1)) };
+    }
+    action.stop();
+  }
+  mixer.uncacheRoot(scene);
+  return {
+    modelo: "Andy_Von_Doom.glb",
+    bytes,
+    MiB: Number((bytes / (1024 * 1024)).toFixed(2)),
+    MB: Number((bytes / 1_000_000).toFixed(2)),
+    triangulos: Math.round(triangles),
+    altura_m: Number(height.toFixed(4)),
+    huesos: bones.size,
+    texturas: textures,
+    poses: poseReport,
+  };
+}
+
 process.stdout.write(`animations.glb: ${clipBytes} bytes, ${animations.length} clips, ${joints.size} huesos.\n`);
-if (cacheOnly) {
+if (ownerOnly) {
+  const ownerSummary = await verifyOwnerGlb();
+  console.log(JSON.stringify(ownerSummary, null, 2));
+  process.stdout.write("PASS: Andy_Von_Doom.glb verificado (escala, poses clave y muñecas).\n");
+} else if (cacheOnly) {
   if (existsSync(new URL("characters/alex.glb", models))) await verifyCharacter("alex");
   process.stdout.write("PASS: caché de animaciones compatible.\n");
 } else {
   const rows = [];
   for (const name of characters) rows.push(await verifyCharacter(name));
   console.table(rows);
+  if (existsSync(new URL("Andy_Von_Doom.glb", models))) {
+    const ownerSummary = await verifyOwnerGlb();
+    console.log("Andy_Von_Doom.glb:", JSON.stringify(ownerSummary));
+  }
   const renders = ["leonard", "roth", ...Object.keys(heights)];
   for (const name of renders) {
     const file = name + ".png";

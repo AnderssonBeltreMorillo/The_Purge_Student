@@ -1,9 +1,6 @@
-import { OWNER_MODEL_URL } from "@purge/shared";
 import {
   AnimationClip,
   Bone,
-  Box3,
-  Group,
   Material,
   Mesh,
   Object3D,
@@ -15,7 +12,7 @@ import {
 } from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 
-/** Altura estándar objetivo (en metros) para alinear Andy_Von_Doom.fbx con alex.glb y el resto del plantel. */
+/** Altura estándar objetivo (en metros) para alinear Andy_Von_Doom.glb con alex.glb y el resto del plantel. */
 export const OWNER_TARGET_HEIGHT_M = 1.76;
 
 /** Claves lógicas de las animaciones FBX opcionales de respaldo en `/models/animations/`. */
@@ -77,13 +74,6 @@ export interface RetargetSourceClip {
   readonly sourceMeta: SkeletonRestMeta;
 }
 
-export interface OwnerFbxTemplate {
-  readonly scene: Group;
-  readonly scale: number;
-  readonly offset: Vector3;
-  readonly meta: SkeletonRestMeta;
-}
-
 /** Normaliza nombres de huesos Mixamo (`mixamorig:Hips`, `mixamorig9Hips`, `mixamorigHips`, `Hips` -> `hips`). */
 export function canonicalBoneName(raw: string): string {
   return raw.replace(/^mixamorig\d*:?/i, "").toLowerCase();
@@ -141,7 +131,7 @@ export function captureSkeletonMeta(root: Object3D): SkeletonRestMeta {
 /**
  * Retargeting por delta de rotación en espacio mundo:
  *   q_tgt(t) = (Q_tgt_parent^-1 * Q_src_parent) * q_src(t) * (Q_src_bone^-1 * Q_tgt_bone)
- * Garantiza compatibilidad exacta entre `animations.glb`, `.fbx` externos, `Andy_Von_Doom.fbx` y los 13 GLBs.
+ * Garantiza compatibilidad exacta entre `animations.glb`, `.fbx` externos, `Andy_Von_Doom.glb` y los 13 GLBs.
  */
 export function retargetClipToRig(
   clip: AnimationClip,
@@ -230,38 +220,6 @@ function disposeTempObject(root: Object3D): void {
   });
 }
 
-let ownerTemplatePromise: Promise<OwnerFbxTemplate> | null = null;
-let ownerTemplateCache: OwnerFbxTemplate | null = null;
-
-/** Carga y cachea `/models/Andy_Von_Doom.fbx` con escala normalizada (cm -> m) y pivote al suelo. */
-export function loadOwnerFbxTemplate(): Promise<OwnerFbxTemplate> {
-  if (ownerTemplateCache) return Promise.resolve(ownerTemplateCache);
-  if (!ownerTemplatePromise) {
-    const loader = new FBXLoader();
-    ownerTemplatePromise = loader.loadAsync(OWNER_MODEL_URL).then((group) => {
-      group.updateMatrixWorld(true);
-      const box = new Box3().setFromObject(group);
-      const size = box.getSize(new Vector3());
-      const center = box.getCenter(new Vector3());
-      const height = size.y > 0.01 ? size.y : 100;
-      const scale = OWNER_TARGET_HEIGHT_M / height;
-      const offset = new Vector3(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      const meta = captureSkeletonMeta(group);
-      const tpl: OwnerFbxTemplate = { scene: group, scale, offset, meta };
-      ownerTemplateCache = tpl;
-      return tpl;
-    }).catch((err) => {
-      ownerTemplatePromise = null;
-      throw err;
-    });
-  }
-  return ownerTemplatePromise;
-}
-
-export function getCachedOwnerFbxTemplate(): OwnerFbxTemplate | null {
-  return ownerTemplateCache;
-}
-
 const glbMetaCache = new WeakMap<Object3D, SkeletonRestMeta>();
 export function getCachedSkeletonMeta(root: Object3D): SkeletonRestMeta {
   let meta = glbMetaCache.get(root);
@@ -345,9 +303,4 @@ export function scanExtraFbxAnimations(): void {
       if (loaded) notifyExtraListeners();
     });
   }
-}
-
-export function preloadOwnerFbxAssets(): void {
-  scanExtraFbxAnimations();
-  void loadOwnerFbxTemplate().catch(() => { /* fallback silencioso */ });
 }

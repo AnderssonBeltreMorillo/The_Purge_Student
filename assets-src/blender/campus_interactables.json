@@ -5,7 +5,7 @@
   "originOffsetApplied": [
     -30.661,
     -100.565,
-    0.0
+    0
   ],
   "summary": {
     "furnitureColliderCount": 394,
@@ -1101,7 +1101,7 @@
       "y": 0.45,
       "z": -26.158,
       "width": 1.65,
-      "depth": 0.0,
+      "depth": 0,
       "height": 0.74,
       "rotationY": -0.2735
     },
@@ -1112,7 +1112,7 @@
       "y": 0.45,
       "z": -25.375,
       "width": 1.65,
-      "depth": 0.0,
+      "depth": 0,
       "height": 0.74,
       "rotationY": -0.2735
     },
@@ -1122,7 +1122,7 @@
       "x": -28.637,
       "y": 0.46,
       "z": -40.84,
-      "width": 0.0,
+      "width": 0,
       "depth": 0.72,
       "height": 0.76,
       "rotationY": -0.2735
@@ -1618,7 +1618,7 @@
       "y": 0.26,
       "z": 35.022,
       "width": 1.9,
-      "depth": 0.0,
+      "depth": 0,
       "height": 0.36,
       "rotationY": -0.2735
     },
@@ -1630,7 +1630,7 @@
       "z": 8.677,
       "width": 0.52,
       "depth": 2.4,
-      "height": 2.0,
+      "height": 2,
       "rotationY": -0.2735
     },
     {
@@ -1641,7 +1641,7 @@
       "z": 9.217,
       "width": 0.52,
       "depth": 2.4,
-      "height": 2.0,
+      "height": 2,
       "rotationY": -0.2735
     },
     {
@@ -1652,7 +1652,7 @@
       "z": 9.758,
       "width": 0.52,
       "depth": 2.4,
-      "height": 2.0,
+      "height": 2,
       "rotationY": -0.2735
     },
     {
@@ -1729,7 +1729,7 @@
       "z": 27.615,
       "width": 0.52,
       "depth": 2.4,
-      "height": 2.0,
+      "height": 2,
       "rotationY": -0.2735
     },
     {
@@ -1740,7 +1740,7 @@
       "z": 28.156,
       "width": 0.52,
       "depth": 2.4,
-      "height": 2.0,
+      "height": 2,
       "rotationY": -0.2735
     },
     {
@@ -1751,7 +1751,7 @@
       "z": 28.696,
       "width": 0.52,
       "depth": 2.4,
-      "height": 2.0,
+      "height": 2,
       "rotationY": -0.2735
     },
     {
@@ -3581,706 +3581,13 @@
       "rotationY": -0.2735
     },
     {
-      "id": "FURN_RES_325",
-      "building": "Residencia_ITLA",
-      "x": 67.649,
-      "y": 0.39,
-      "z": 18.153,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_326",
-      "building": "Residencia_ITLA",
-      "x": 68.894,
-      "y": 0.46,
-      "z": 14.452,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_327",
-      "building": "Residencia_ITLA",
-      "x": 69.728,
-      "y": 0.39,
-      "z": 10.739,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_328",
-      "building": "Residencia_ITLA",
-      "x": 70.974,
-      "y": 0.46,
-      "z": 7.038,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_329",
-      "building": "Residencia_ITLA",
-      "x": 68.582,
-      "y": 0.39,
-      "z": 2.42,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_330",
-      "building": "Residencia_ITLA",
-      "x": 69.828,
-      "y": 0.46,
-      "z": -1.281,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_331",
-      "building": "Residencia_ITLA",
-      "x": 83.035,
-      "y": 0.39,
-      "z": 38.463,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_332",
-      "building": "Residencia_ITLA",
-      "x": 83.896,
-      "y": 0.46,
-      "z": 34.654,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_333",
-      "building": "Residencia_ITLA",
-      "x": 85.115,
-      "y": 0.39,
-      "z": 31.049,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_334",
-      "building": "Residencia_ITLA",
-      "x": 85.976,
-      "y": 0.46,
-      "z": 27.24,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_335",
-      "building": "Residencia_ITLA",
-      "x": 87.194,
-      "y": 0.39,
-      "z": 23.635,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_336",
-      "building": "Residencia_ITLA",
-      "x": 88.055,
-      "y": 0.46,
-      "z": 19.826,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_337",
-      "building": "Residencia_ITLA",
-      "x": 88.215,
-      "y": 0.39,
-      "z": 15.924,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_338",
-      "building": "Residencia_ITLA",
-      "x": 89.075,
-      "y": 0.46,
-      "z": 12.115,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_339",
-      "building": "Residencia_ITLA",
-      "x": 90.294,
-      "y": 0.39,
-      "z": 8.51,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_340",
-      "building": "Residencia_ITLA",
-      "x": 91.155,
-      "y": 0.46,
-      "z": 4.701,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_341",
-      "building": "Residencia_ITLA",
-      "x": 63.49,
-      "y": 3.89,
-      "z": 32.981,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_342",
-      "building": "Residencia_ITLA",
-      "x": 64.735,
-      "y": 3.96,
-      "z": 29.279,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_343",
-      "building": "Residencia_ITLA",
-      "x": 65.569,
-      "y": 3.89,
-      "z": 25.567,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_344",
-      "building": "Residencia_ITLA",
-      "x": 66.815,
-      "y": 3.96,
-      "z": 21.866,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_345",
-      "building": "Residencia_ITLA",
-      "x": 67.649,
-      "y": 3.89,
-      "z": 18.153,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_346",
-      "building": "Residencia_ITLA",
-      "x": 68.894,
-      "y": 3.96,
-      "z": 14.452,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_347",
-      "building": "Residencia_ITLA",
-      "x": 69.728,
-      "y": 3.89,
-      "z": 10.739,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_348",
-      "building": "Residencia_ITLA",
-      "x": 70.974,
-      "y": 3.96,
-      "z": 7.038,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_349",
-      "building": "Residencia_ITLA",
-      "x": 68.582,
-      "y": 3.89,
-      "z": 2.42,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_350",
-      "building": "Residencia_ITLA",
-      "x": 69.828,
-      "y": 3.96,
-      "z": -1.281,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_351",
-      "building": "Residencia_ITLA",
-      "x": 83.035,
-      "y": 3.89,
-      "z": 38.463,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_352",
-      "building": "Residencia_ITLA",
-      "x": 83.896,
-      "y": 3.96,
-      "z": 34.654,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_353",
-      "building": "Residencia_ITLA",
-      "x": 85.115,
-      "y": 3.89,
-      "z": 31.049,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_354",
-      "building": "Residencia_ITLA",
-      "x": 85.976,
-      "y": 3.96,
-      "z": 27.24,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_355",
-      "building": "Residencia_ITLA",
-      "x": 87.194,
-      "y": 3.89,
-      "z": 23.635,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_356",
-      "building": "Residencia_ITLA",
-      "x": 88.055,
-      "y": 3.96,
-      "z": 19.826,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_357",
-      "building": "Residencia_ITLA",
-      "x": 88.215,
-      "y": 3.89,
-      "z": 15.924,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_358",
-      "building": "Residencia_ITLA",
-      "x": 89.075,
-      "y": 3.96,
-      "z": 12.115,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_359",
-      "building": "Residencia_ITLA",
-      "x": 90.294,
-      "y": 3.89,
-      "z": 8.51,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_360",
-      "building": "Residencia_ITLA",
-      "x": 91.155,
-      "y": 3.96,
-      "z": 4.701,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_361",
-      "building": "Residencia_ITLA",
-      "x": 63.49,
-      "y": 7.39,
-      "z": 32.981,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_362",
-      "building": "Residencia_ITLA",
-      "x": 64.735,
-      "y": 7.46,
-      "z": 29.279,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_363",
-      "building": "Residencia_ITLA",
-      "x": 65.569,
-      "y": 7.39,
-      "z": 25.567,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_364",
-      "building": "Residencia_ITLA",
-      "x": 66.815,
-      "y": 7.46,
-      "z": 21.866,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_365",
-      "building": "Residencia_ITLA",
-      "x": 67.649,
-      "y": 7.39,
-      "z": 18.153,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_366",
-      "building": "Residencia_ITLA",
-      "x": 68.894,
-      "y": 7.46,
-      "z": 14.452,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_367",
-      "building": "Residencia_ITLA",
-      "x": 69.728,
-      "y": 7.39,
-      "z": 10.739,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_368",
-      "building": "Residencia_ITLA",
-      "x": 70.974,
-      "y": 7.46,
-      "z": 7.038,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_369",
-      "building": "Residencia_ITLA",
-      "x": 68.582,
-      "y": 7.39,
-      "z": 2.42,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_370",
-      "building": "Residencia_ITLA",
-      "x": 69.828,
-      "y": 7.46,
-      "z": -1.281,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_371",
-      "building": "Residencia_ITLA",
-      "x": 83.035,
-      "y": 7.39,
-      "z": 38.463,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_372",
-      "building": "Residencia_ITLA",
-      "x": 83.896,
-      "y": 7.46,
-      "z": 34.654,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_373",
-      "building": "Residencia_ITLA",
-      "x": 85.115,
-      "y": 7.39,
-      "z": 31.049,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_374",
-      "building": "Residencia_ITLA",
-      "x": 85.976,
-      "y": 7.46,
-      "z": 27.24,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_375",
-      "building": "Residencia_ITLA",
-      "x": 87.194,
-      "y": 7.39,
-      "z": 23.635,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_376",
-      "building": "Residencia_ITLA",
-      "x": 88.055,
-      "y": 7.46,
-      "z": 19.826,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_377",
-      "building": "Residencia_ITLA",
-      "x": 88.215,
-      "y": 7.39,
-      "z": 15.924,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_378",
-      "building": "Residencia_ITLA",
-      "x": 89.075,
-      "y": 7.46,
-      "z": 12.115,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_379",
-      "building": "Residencia_ITLA",
-      "x": 90.294,
-      "y": 7.39,
-      "z": 8.51,
-      "width": 2.0,
-      "depth": 1.05,
-      "height": 0.62,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_380",
-      "building": "Residencia_ITLA",
-      "x": 91.155,
-      "y": 7.46,
-      "z": 4.701,
-      "width": 0.72,
-      "depth": 1.35,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_381",
-      "building": "Residencia_ITLA",
-      "x": 67.336,
-      "y": 0.56,
-      "z": 45.484,
-      "width": 1.04,
-      "depth": 3.2,
-      "height": 0.96,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_382",
-      "building": "Residencia_ITLA",
-      "x": 70.038,
-      "y": 0.46,
-      "z": 40.737,
-      "width": 2.4,
-      "depth": 0.85,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_383",
-      "building": "Residencia_ITLA",
-      "x": 69.282,
-      "y": 0.46,
-      "z": 43.433,
-      "width": 2.4,
-      "depth": 0.85,
-      "height": 0.76,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_384",
-      "building": "Residencia_ITLA",
-      "x": 69.66,
-      "y": 0.3,
-      "z": 42.085,
-      "width": 1.3,
-      "depth": 0.8,
-      "height": 0.44,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_385",
-      "building": "Residencia_ITLA",
-      "x": 77.844,
-      "y": 0.42,
-      "z": 18.831,
-      "width": 3.2,
-      "depth": 6.0,
-      "height": 0.68,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_386",
-      "building": "Residencia_ITLA",
-      "x": 74.738,
-      "y": 0.32,
-      "z": 29.904,
-      "width": 2.4,
-      "depth": 0.65,
-      "height": 0.48,
-      "rotationY": -0.2735
-    },
-    {
-      "id": "FURN_RES_387",
-      "building": "Residencia_ITLA",
-      "x": 80.95,
-      "y": 0.32,
-      "z": 7.759,
-      "width": 2.4,
-      "depth": 0.65,
-      "height": 0.48,
-      "rotationY": -0.2735
-    },
-    {
       "id": "FURN_E4_LIB_COUNTER_01",
       "building": "Edificio_4",
       "x": 12.526,
       "y": 4.84,
       "z": 21.192,
       "width": 0.76,
-      "depth": 5.0,
+      "depth": 5,
       "height": 1.12,
       "rotationY": -0.2735
     },
@@ -4291,7 +3598,7 @@
       "y": 4.84,
       "z": 15.86,
       "width": 0.76,
-      "depth": 5.0,
+      "depth": 5,
       "height": 1.12,
       "rotationY": -0.2735
     },
@@ -4302,7 +3609,7 @@
       "y": 4.84,
       "z": 10.524,
       "width": 0.76,
-      "depth": 5.0,
+      "depth": 5,
       "height": 1.12,
       "rotationY": -0.2735
     },
@@ -4348,6 +3655,1315 @@
       "width": 2.4,
       "depth": 2.4,
       "height": 0.5,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_001",
+      "building": "Residencia_ITLA",
+      "x": 73.244,
+      "y": 1.13,
+      "z": 4.843,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_002",
+      "building": "Residencia_ITLA",
+      "x": 65.469,
+      "y": 0.36,
+      "z": 3.182,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_003",
+      "building": "Residencia_ITLA",
+      "x": 66.49,
+      "y": 0.36,
+      "z": 2.689,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_004",
+      "building": "Residencia_ITLA",
+      "x": 66.423,
+      "y": 0.455,
+      "z": -2.606,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_005",
+      "building": "Residencia_ITLA",
+      "x": 72.705,
+      "y": 1.13,
+      "z": 12.689,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_006",
+      "building": "Residencia_ITLA",
+      "x": 67.236,
+      "y": 0.36,
+      "z": 11.675,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_007",
+      "building": "Residencia_ITLA",
+      "x": 68.257,
+      "y": 0.36,
+      "z": 11.182,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_008",
+      "building": "Residencia_ITLA",
+      "x": 66.688,
+      "y": 0.455,
+      "z": 5.466,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_009",
+      "building": "Residencia_ITLA",
+      "x": 70.625,
+      "y": 1.13,
+      "z": 20.103,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_010",
+      "building": "Residencia_ITLA",
+      "x": 65.865,
+      "y": 0.36,
+      "z": 19.287,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_011",
+      "building": "Residencia_ITLA",
+      "x": 66.886,
+      "y": 0.36,
+      "z": 18.795,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_012",
+      "building": "Residencia_ITLA",
+      "x": 67.261,
+      "y": 0.455,
+      "z": 13.624,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_013",
+      "building": "Residencia_ITLA",
+      "x": 86.743,
+      "y": 1.13,
+      "z": 8.63,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_014",
+      "building": "Residencia_ITLA",
+      "x": 91.157,
+      "y": 0.36,
+      "z": 10.388,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_015",
+      "building": "Residencia_ITLA",
+      "x": 90.541,
+      "y": 0.36,
+      "z": 9.436,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_016",
+      "building": "Residencia_ITLA",
+      "x": 91.45,
+      "y": 0.455,
+      "z": 4.415,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_017",
+      "building": "Residencia_ITLA",
+      "x": 84.663,
+      "y": 1.13,
+      "z": 16.044,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_018",
+      "building": "Residencia_ITLA",
+      "x": 89.499,
+      "y": 0.36,
+      "z": 17.92,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_019",
+      "building": "Residencia_ITLA",
+      "x": 88.883,
+      "y": 0.36,
+      "z": 16.968,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_020",
+      "building": "Residencia_ITLA",
+      "x": 90.882,
+      "y": 0.455,
+      "z": 12.253,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_021",
+      "building": "Residencia_ITLA",
+      "x": 83.354,
+      "y": 1.13,
+      "z": 23.674,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_022",
+      "building": "Residencia_ITLA",
+      "x": 87.001,
+      "y": 0.36,
+      "z": 25.217,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_023",
+      "building": "Residencia_ITLA",
+      "x": 86.385,
+      "y": 0.36,
+      "z": 24.265,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_024",
+      "building": "Residencia_ITLA",
+      "x": 88.791,
+      "y": 0.455,
+      "z": 19.663,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_025",
+      "building": "Residencia_ITLA",
+      "x": 81.274,
+      "y": 1.13,
+      "z": 31.088,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_026",
+      "building": "Residencia_ITLA",
+      "x": 85.081,
+      "y": 0.36,
+      "z": 32.675,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_027",
+      "building": "Residencia_ITLA",
+      "x": 84.465,
+      "y": 0.36,
+      "z": 31.723,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_028",
+      "building": "Residencia_ITLA",
+      "x": 86.293,
+      "y": 0.455,
+      "z": 26.96,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_029",
+      "building": "Residencia_ITLA",
+      "x": 80.772,
+      "y": 1.13,
+      "z": 32.879,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_030",
+      "building": "Residencia_ITLA",
+      "x": 85.525,
+      "y": 0.36,
+      "z": 33.693,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_031",
+      "building": "Residencia_ITLA",
+      "x": 84.504,
+      "y": 0.36,
+      "z": 34.185,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_032",
+      "building": "Residencia_ITLA",
+      "x": 86.993,
+      "y": 0.455,
+      "z": 40.149,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_033",
+      "building": "Residencia_ITLA",
+      "x": 73.244,
+      "y": 4.63,
+      "z": 4.843,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_034",
+      "building": "Residencia_ITLA",
+      "x": 65.469,
+      "y": 3.86,
+      "z": 3.182,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_035",
+      "building": "Residencia_ITLA",
+      "x": 66.49,
+      "y": 3.86,
+      "z": 2.689,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_036",
+      "building": "Residencia_ITLA",
+      "x": 66.423,
+      "y": 3.955,
+      "z": -2.606,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_037",
+      "building": "Residencia_ITLA",
+      "x": 72.705,
+      "y": 4.63,
+      "z": 12.689,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_038",
+      "building": "Residencia_ITLA",
+      "x": 67.236,
+      "y": 3.86,
+      "z": 11.675,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_039",
+      "building": "Residencia_ITLA",
+      "x": 68.257,
+      "y": 3.86,
+      "z": 11.182,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_040",
+      "building": "Residencia_ITLA",
+      "x": 66.688,
+      "y": 3.955,
+      "z": 5.466,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_041",
+      "building": "Residencia_ITLA",
+      "x": 70.625,
+      "y": 4.63,
+      "z": 20.103,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_042",
+      "building": "Residencia_ITLA",
+      "x": 65.865,
+      "y": 3.86,
+      "z": 19.287,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_043",
+      "building": "Residencia_ITLA",
+      "x": 66.886,
+      "y": 3.86,
+      "z": 18.795,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_044",
+      "building": "Residencia_ITLA",
+      "x": 67.261,
+      "y": 3.955,
+      "z": 13.624,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_045",
+      "building": "Residencia_ITLA",
+      "x": 68.545,
+      "y": 4.63,
+      "z": 27.517,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_046",
+      "building": "Residencia_ITLA",
+      "x": 63.555,
+      "y": 3.86,
+      "z": 26.636,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_047",
+      "building": "Residencia_ITLA",
+      "x": 64.576,
+      "y": 3.86,
+      "z": 26.144,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_048",
+      "building": "Residencia_ITLA",
+      "x": 65.373,
+      "y": 3.955,
+      "z": 21.091,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_049",
+      "building": "Residencia_ITLA",
+      "x": 68.043,
+      "y": 4.63,
+      "z": 29.308,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_050",
+      "building": "Residencia_ITLA",
+      "x": 63.76,
+      "y": 3.86,
+      "z": 27.587,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_051",
+      "building": "Residencia_ITLA",
+      "x": 64.375,
+      "y": 3.86,
+      "z": 28.539,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_052",
+      "building": "Residencia_ITLA",
+      "x": 63.518,
+      "y": 3.955,
+      "z": 33.564,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_053",
+      "building": "Residencia_ITLA",
+      "x": 86.743,
+      "y": 4.63,
+      "z": 8.63,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_054",
+      "building": "Residencia_ITLA",
+      "x": 91.157,
+      "y": 3.86,
+      "z": 10.388,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_055",
+      "building": "Residencia_ITLA",
+      "x": 90.541,
+      "y": 3.86,
+      "z": 9.436,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_056",
+      "building": "Residencia_ITLA",
+      "x": 91.45,
+      "y": 3.955,
+      "z": 4.415,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_057",
+      "building": "Residencia_ITLA",
+      "x": 84.663,
+      "y": 4.63,
+      "z": 16.044,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_058",
+      "building": "Residencia_ITLA",
+      "x": 89.499,
+      "y": 3.86,
+      "z": 17.92,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_059",
+      "building": "Residencia_ITLA",
+      "x": 88.883,
+      "y": 3.86,
+      "z": 16.968,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_060",
+      "building": "Residencia_ITLA",
+      "x": 90.882,
+      "y": 3.955,
+      "z": 12.253,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_061",
+      "building": "Residencia_ITLA",
+      "x": 83.354,
+      "y": 4.63,
+      "z": 23.674,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_062",
+      "building": "Residencia_ITLA",
+      "x": 87.001,
+      "y": 3.86,
+      "z": 25.217,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_063",
+      "building": "Residencia_ITLA",
+      "x": 86.385,
+      "y": 3.86,
+      "z": 24.265,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_064",
+      "building": "Residencia_ITLA",
+      "x": 88.791,
+      "y": 3.955,
+      "z": 19.663,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_065",
+      "building": "Residencia_ITLA",
+      "x": 81.274,
+      "y": 4.63,
+      "z": 31.088,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_066",
+      "building": "Residencia_ITLA",
+      "x": 85.081,
+      "y": 3.86,
+      "z": 32.675,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_067",
+      "building": "Residencia_ITLA",
+      "x": 84.465,
+      "y": 3.86,
+      "z": 31.723,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_068",
+      "building": "Residencia_ITLA",
+      "x": 86.293,
+      "y": 3.955,
+      "z": 26.96,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_069",
+      "building": "Residencia_ITLA",
+      "x": 80.772,
+      "y": 4.63,
+      "z": 32.879,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_070",
+      "building": "Residencia_ITLA",
+      "x": 85.525,
+      "y": 3.86,
+      "z": 33.693,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_071",
+      "building": "Residencia_ITLA",
+      "x": 84.504,
+      "y": 3.86,
+      "z": 34.185,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_072",
+      "building": "Residencia_ITLA",
+      "x": 86.993,
+      "y": 3.955,
+      "z": 40.149,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_073",
+      "building": "Residencia_ITLA",
+      "x": 73.244,
+      "y": 8.13,
+      "z": 4.843,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_074",
+      "building": "Residencia_ITLA",
+      "x": 65.469,
+      "y": 7.36,
+      "z": 3.182,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_075",
+      "building": "Residencia_ITLA",
+      "x": 66.49,
+      "y": 7.36,
+      "z": 2.689,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_076",
+      "building": "Residencia_ITLA",
+      "x": 66.423,
+      "y": 7.455,
+      "z": -2.606,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_077",
+      "building": "Residencia_ITLA",
+      "x": 72.705,
+      "y": 8.13,
+      "z": 12.689,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_078",
+      "building": "Residencia_ITLA",
+      "x": 67.236,
+      "y": 7.36,
+      "z": 11.675,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_079",
+      "building": "Residencia_ITLA",
+      "x": 68.257,
+      "y": 7.36,
+      "z": 11.182,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_080",
+      "building": "Residencia_ITLA",
+      "x": 66.688,
+      "y": 7.455,
+      "z": 5.466,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_081",
+      "building": "Residencia_ITLA",
+      "x": 70.625,
+      "y": 8.13,
+      "z": 20.103,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_082",
+      "building": "Residencia_ITLA",
+      "x": 65.865,
+      "y": 7.36,
+      "z": 19.287,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_083",
+      "building": "Residencia_ITLA",
+      "x": 66.886,
+      "y": 7.36,
+      "z": 18.795,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_084",
+      "building": "Residencia_ITLA",
+      "x": 67.261,
+      "y": 7.455,
+      "z": 13.624,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_085",
+      "building": "Residencia_ITLA",
+      "x": 68.545,
+      "y": 8.13,
+      "z": 27.517,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_086",
+      "building": "Residencia_ITLA",
+      "x": 63.555,
+      "y": 7.36,
+      "z": 26.636,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_087",
+      "building": "Residencia_ITLA",
+      "x": 64.576,
+      "y": 7.36,
+      "z": 26.144,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_088",
+      "building": "Residencia_ITLA",
+      "x": 65.373,
+      "y": 7.455,
+      "z": 21.091,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_089",
+      "building": "Residencia_ITLA",
+      "x": 68.043,
+      "y": 8.13,
+      "z": 29.308,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_090",
+      "building": "Residencia_ITLA",
+      "x": 63.76,
+      "y": 7.36,
+      "z": 27.587,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_091",
+      "building": "Residencia_ITLA",
+      "x": 64.375,
+      "y": 7.36,
+      "z": 28.539,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_092",
+      "building": "Residencia_ITLA",
+      "x": 63.518,
+      "y": 7.455,
+      "z": 33.564,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_093",
+      "building": "Residencia_ITLA",
+      "x": 86.743,
+      "y": 8.13,
+      "z": 8.63,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_094",
+      "building": "Residencia_ITLA",
+      "x": 91.157,
+      "y": 7.36,
+      "z": 10.388,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_095",
+      "building": "Residencia_ITLA",
+      "x": 90.541,
+      "y": 7.36,
+      "z": 9.436,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_096",
+      "building": "Residencia_ITLA",
+      "x": 91.45,
+      "y": 7.455,
+      "z": 4.415,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_097",
+      "building": "Residencia_ITLA",
+      "x": 84.663,
+      "y": 8.13,
+      "z": 16.044,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_098",
+      "building": "Residencia_ITLA",
+      "x": 89.499,
+      "y": 7.36,
+      "z": 17.92,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_099",
+      "building": "Residencia_ITLA",
+      "x": 88.883,
+      "y": 7.36,
+      "z": 16.968,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_100",
+      "building": "Residencia_ITLA",
+      "x": 90.882,
+      "y": 7.455,
+      "z": 12.253,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_101",
+      "building": "Residencia_ITLA",
+      "x": 83.354,
+      "y": 8.13,
+      "z": 23.674,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_102",
+      "building": "Residencia_ITLA",
+      "x": 87.001,
+      "y": 7.36,
+      "z": 25.217,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_103",
+      "building": "Residencia_ITLA",
+      "x": 86.385,
+      "y": 7.36,
+      "z": 24.265,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_104",
+      "building": "Residencia_ITLA",
+      "x": 88.791,
+      "y": 7.455,
+      "z": 19.663,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_105",
+      "building": "Residencia_ITLA",
+      "x": 81.274,
+      "y": 8.13,
+      "z": 31.088,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_106",
+      "building": "Residencia_ITLA",
+      "x": 85.081,
+      "y": 7.36,
+      "z": 32.675,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_107",
+      "building": "Residencia_ITLA",
+      "x": 84.465,
+      "y": 7.36,
+      "z": 31.723,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_108",
+      "building": "Residencia_ITLA",
+      "x": 86.293,
+      "y": 7.455,
+      "z": 26.96,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_109",
+      "building": "Residencia_ITLA",
+      "x": 80.772,
+      "y": 8.13,
+      "z": 32.879,
+      "width": 0.56,
+      "depth": 1.28,
+      "height": 2.1,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_110",
+      "building": "Residencia_ITLA",
+      "x": 85.525,
+      "y": 7.36,
+      "z": 33.693,
+      "width": 0.46,
+      "depth": 0.44,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_111",
+      "building": "Residencia_ITLA",
+      "x": 84.504,
+      "y": 7.36,
+      "z": 34.185,
+      "width": 1.04,
+      "depth": 1.98,
+      "height": 0.56,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_DORM_112",
+      "building": "Residencia_ITLA",
+      "x": 86.993,
+      "y": 7.455,
+      "z": 40.149,
+      "width": 0.62,
+      "depth": 1.24,
+      "height": 0.75,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_381",
+      "building": "Residencia_ITLA",
+      "x": 67.336,
+      "y": 0.56,
+      "z": 45.484,
+      "width": 1.04,
+      "depth": 3.2,
+      "height": 0.96,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_382",
+      "building": "Residencia_ITLA",
+      "x": 70.038,
+      "y": 0.46,
+      "z": 40.737,
+      "width": 2.4,
+      "depth": 0.85,
+      "height": 0.76,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_383",
+      "building": "Residencia_ITLA",
+      "x": 69.282,
+      "y": 0.46,
+      "z": 43.433,
+      "width": 2.4,
+      "depth": 0.85,
+      "height": 0.76,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_384",
+      "building": "Residencia_ITLA",
+      "x": 69.66,
+      "y": 0.3,
+      "z": 42.085,
+      "width": 1.25,
+      "depth": 0.8,
+      "height": 0.44,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_385",
+      "building": "Residencia_ITLA",
+      "x": 77.844,
+      "y": 0.42,
+      "z": 18.831,
+      "width": 3.2,
+      "depth": 6,
+      "height": 0.68,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_386",
+      "building": "Residencia_ITLA",
+      "x": 74.738,
+      "y": 0.32,
+      "z": 29.904,
+      "width": 2.4,
+      "depth": 0.65,
+      "height": 0.48,
+      "rotationY": -0.2735
+    },
+    {
+      "id": "FURN_RES_387",
+      "building": "Residencia_ITLA",
+      "x": 80.95,
+      "y": 0.32,
+      "z": 7.759,
+      "width": 2.4,
+      "depth": 0.65,
+      "height": 0.48,
       "rotationY": -0.2735
     }
   ],
@@ -4563,7 +5179,7 @@
     {
       "id": "SEAT_E1_027",
       "zone": "Edificio_1_Piso1",
-      "x": 11.0,
+      "x": 11,
       "y": 0.54,
       "z": 72.928,
       "facingYaw": -0.2735
@@ -4819,7 +5435,7 @@
     {
       "id": "SEAT_E1_059",
       "zone": "Edificio_1_Piso2",
-      "x": 11.0,
+      "x": 11,
       "y": 4.74,
       "z": 72.928,
       "facingYaw": -0.2735
@@ -8297,230 +8913,6 @@
       "facingYaw": -0.2735
     },
     {
-      "id": "SEAT_RES_494",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 69.514,
-      "y": 0.54,
-      "z": 14.452,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_495",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 71.594,
-      "y": 0.54,
-      "z": 7.038,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_496",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 70.448,
-      "y": 0.54,
-      "z": -1.281,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_497",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 83.276,
-      "y": 0.54,
-      "z": 34.654,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_498",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 85.356,
-      "y": 0.54,
-      "z": 27.24,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_499",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 87.435,
-      "y": 0.54,
-      "z": 19.826,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_500",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 88.455,
-      "y": 0.54,
-      "z": 12.115,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_501",
-      "zone": "Residencia_ITLA_Piso1",
-      "x": 90.535,
-      "y": 0.54,
-      "z": 4.701,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_502",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 65.355,
-      "y": 4.74,
-      "z": 29.279,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_503",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 67.435,
-      "y": 4.74,
-      "z": 21.866,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_504",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 69.514,
-      "y": 4.74,
-      "z": 14.452,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_505",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 71.594,
-      "y": 4.74,
-      "z": 7.038,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_506",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 70.448,
-      "y": 4.74,
-      "z": -1.281,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_507",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 83.276,
-      "y": 4.74,
-      "z": 34.654,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_508",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 85.356,
-      "y": 4.74,
-      "z": 27.24,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_509",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 87.435,
-      "y": 4.74,
-      "z": 19.826,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_510",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 88.455,
-      "y": 4.74,
-      "z": 12.115,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_511",
-      "zone": "Residencia_ITLA_Piso2",
-      "x": 90.535,
-      "y": 4.74,
-      "z": 4.701,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_512",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 65.355,
-      "y": 7.54,
-      "z": 29.279,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_513",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 67.435,
-      "y": 7.54,
-      "z": 21.866,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_514",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 69.514,
-      "y": 7.54,
-      "z": 14.452,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_515",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 71.594,
-      "y": 7.54,
-      "z": 7.038,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_516",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 70.448,
-      "y": 7.54,
-      "z": -1.281,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_517",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 83.276,
-      "y": 7.54,
-      "z": 34.654,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_518",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 85.356,
-      "y": 7.54,
-      "z": 27.24,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_519",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 87.435,
-      "y": 7.54,
-      "z": 19.826,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_520",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 88.455,
-      "y": 7.54,
-      "z": 12.115,
-      "facingYaw": -0.2735
-    },
-    {
-      "id": "SEAT_RES_521",
-      "zone": "Residencia_ITLA_Piso3",
-      "x": 90.535,
-      "y": 7.54,
-      "z": 4.701,
-      "facingYaw": -0.2735
-    },
-    {
       "id": "SEAT_XBENCH_01",
       "zone": "Corredor_E1_E2_BancoX",
       "x": -34.502,
@@ -9684,7 +10076,7 @@
       "id": "SEAT_ANFI_T4_025",
       "zone": "Anfiteatro_Gradas",
       "x": -0.087,
-      "y": 0.0,
+      "y": 0,
       "z": -35.87,
       "facingYaw": -2.8889
     },
@@ -9692,7 +10084,7 @@
       "id": "SEAT_ANFI_T4_026",
       "zone": "Anfiteatro_Gradas",
       "x": -2.017,
-      "y": 0.0,
+      "y": 0,
       "z": -35.621,
       "facingYaw": -2.6276
     },
@@ -9700,7 +10092,7 @@
       "id": "SEAT_ANFI_T4_027",
       "zone": "Anfiteatro_Gradas",
       "x": -3.776,
-      "y": 0.0,
+      "y": 0,
       "z": -34.789,
       "facingYaw": -2.378
     },
@@ -9708,7 +10100,7 @@
       "id": "SEAT_ANFI_T4_028",
       "zone": "Anfiteatro_Gradas",
       "x": -5.056,
-      "y": 0.0,
+      "y": 0,
       "z": -33.623,
       "facingYaw": -2.1624
     },
@@ -9716,7 +10108,7 @@
       "id": "SEAT_ANFI_T4_029",
       "zone": "Anfiteatro_Gradas",
       "x": -6.422,
-      "y": 0.0,
+      "y": 0,
       "z": -28.751,
       "facingYaw": -1.5261
     },
@@ -9724,7 +10116,7 @@
       "id": "SEAT_ANFI_T4_030",
       "zone": "Anfiteatro_Gradas",
       "x": -5.935,
-      "y": 0.0,
+      "y": 0,
       "z": -27.09,
       "facingYaw": -1.3105
     },
@@ -9732,7 +10124,7 @@
       "id": "SEAT_ANFI_T4_031",
       "zone": "Anfiteatro_Gradas",
       "x": -4.866,
-      "y": 0.0,
+      "y": 0,
       "z": -25.464,
       "facingYaw": -1.0609
     },
@@ -9740,9 +10132,457 @@
       "id": "SEAT_ANFI_T4_032",
       "zone": "Anfiteatro_Gradas",
       "x": -3.346,
-      "y": 0.0,
+      "y": 0,
       "z": -24.248,
       "facingYaw": -0.7996
+    },
+    {
+      "id": "SEAT_RES_DORM_001",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 66.779,
+      "y": 0.54,
+      "z": 2.77,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_002",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 67.202,
+      "y": 0.54,
+      "z": -2.533,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_003",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 68.546,
+      "y": 0.54,
+      "z": 11.263,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_004",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 67.467,
+      "y": 0.54,
+      "z": 5.539,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_005",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 67.175,
+      "y": 0.54,
+      "z": 18.876,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_006",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 68.041,
+      "y": 0.54,
+      "z": 13.697,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_007",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 90.253,
+      "y": 0.54,
+      "z": 9.355,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_008",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 90.747,
+      "y": 0.54,
+      "z": 4.072,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_009",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 88.595,
+      "y": 0.54,
+      "z": 16.887,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_010",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 90.178,
+      "y": 0.54,
+      "z": 11.91,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_011",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 86.097,
+      "y": 0.54,
+      "z": 24.184,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_012",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 88.087,
+      "y": 0.54,
+      "z": 19.321,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_013",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 84.177,
+      "y": 0.54,
+      "z": 31.642,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_014",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 85.589,
+      "y": 0.54,
+      "z": 26.617,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_015",
+      "zone": "Residencia_ITLA_Cama_Piso1",
+      "x": 84.215,
+      "y": 0.54,
+      "z": 34.104,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_016",
+      "zone": "Residencia_ITLA_Piso1",
+      "x": 86.29,
+      "y": 0.54,
+      "z": 39.807,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_017",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 66.779,
+      "y": 4.04,
+      "z": 2.77,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_018",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 67.202,
+      "y": 4.04,
+      "z": -2.533,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_019",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 68.546,
+      "y": 4.04,
+      "z": 11.263,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_020",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 67.467,
+      "y": 4.04,
+      "z": 5.539,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_021",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 67.175,
+      "y": 4.04,
+      "z": 18.876,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_022",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 68.041,
+      "y": 4.04,
+      "z": 13.697,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_023",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 64.865,
+      "y": 4.04,
+      "z": 26.225,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_024",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 66.152,
+      "y": 4.04,
+      "z": 21.164,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_025",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 64.664,
+      "y": 4.04,
+      "z": 28.62,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_026",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 64.297,
+      "y": 4.04,
+      "z": 33.637,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_027",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 90.253,
+      "y": 4.04,
+      "z": 9.355,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_028",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 90.747,
+      "y": 4.04,
+      "z": 4.072,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_029",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 88.595,
+      "y": 4.04,
+      "z": 16.887,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_030",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 90.178,
+      "y": 4.04,
+      "z": 11.91,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_031",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 86.097,
+      "y": 4.04,
+      "z": 24.184,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_032",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 88.087,
+      "y": 4.04,
+      "z": 19.321,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_033",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 84.177,
+      "y": 4.04,
+      "z": 31.642,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_034",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 85.589,
+      "y": 4.04,
+      "z": 26.617,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_035",
+      "zone": "Residencia_ITLA_Cama_Piso2",
+      "x": 84.215,
+      "y": 4.04,
+      "z": 34.104,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_036",
+      "zone": "Residencia_ITLA_Piso2",
+      "x": 86.29,
+      "y": 4.04,
+      "z": 39.807,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_037",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 66.779,
+      "y": 7.54,
+      "z": 2.77,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_038",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 67.202,
+      "y": 7.54,
+      "z": -2.533,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_039",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 68.546,
+      "y": 7.54,
+      "z": 11.263,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_040",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 67.467,
+      "y": 7.54,
+      "z": 5.539,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_041",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 67.175,
+      "y": 7.54,
+      "z": 18.876,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_042",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 68.041,
+      "y": 7.54,
+      "z": 13.697,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_043",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 64.865,
+      "y": 7.54,
+      "z": 26.225,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_044",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 66.152,
+      "y": 7.54,
+      "z": 21.164,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_045",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 64.664,
+      "y": 7.54,
+      "z": 28.62,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_046",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 64.297,
+      "y": 7.54,
+      "z": 33.637,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_047",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 90.253,
+      "y": 7.54,
+      "z": 9.355,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_048",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 90.747,
+      "y": 7.54,
+      "z": 4.072,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_049",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 88.595,
+      "y": 7.54,
+      "z": 16.887,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_050",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 90.178,
+      "y": 7.54,
+      "z": 11.91,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_051",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 86.097,
+      "y": 7.54,
+      "z": 24.184,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_052",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 88.087,
+      "y": 7.54,
+      "z": 19.321,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_053",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 84.177,
+      "y": 7.54,
+      "z": 31.642,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_054",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 85.589,
+      "y": 7.54,
+      "z": 26.617,
+      "facingYaw": -1.8443
+    },
+    {
+      "id": "SEAT_RES_DORM_055",
+      "zone": "Residencia_ITLA_Cama_Piso3",
+      "x": 84.215,
+      "y": 7.54,
+      "z": 34.104,
+      "facingYaw": 1.2973
+    },
+    {
+      "id": "SEAT_RES_DORM_056",
+      "zone": "Residencia_ITLA_Piso3",
+      "x": 86.29,
+      "y": 7.54,
+      "z": 39.807,
+      "facingYaw": -1.8443
     }
   ]
 }

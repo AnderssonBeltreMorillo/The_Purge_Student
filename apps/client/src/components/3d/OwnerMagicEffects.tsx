@@ -354,15 +354,15 @@ export function TelekineticWeapon({
     if (rootRef.current) {
       const bob = Math.sin(t * 3.1) * 0.065;
       rootRef.current.position.set(
-        0.30 * (1 - surge * 0.75),
-        1.34 + bob * (1 - surge * 0.5),
-        -0.66 - surge * 1.75,
+        0.28 * (1 - surge * 0.75),
+        1.12 + bob * (1 - surge * 0.5),
+        -0.56 - surge * 1.75,
       );
     }
 
     if (itemWrapRef.current) {
       itemWrapRef.current.rotation.set(
-        0.25 + surge * 1.15,
+        0.45 + surge * 1.0,
         t * 1.45 + surge * Math.PI * 2,
         Math.sin(t * 2.1) * 0.16,
       );
@@ -388,7 +388,7 @@ export function TelekineticWeapon({
   });
 
   return (
-    <group ref={rootRef} position={[0.30, 1.34, -0.66]} name="OWNER_TELEKINETIC_WEAPON">
+    <group ref={rootRef} position={[0.28, 1.12, -0.56]} name="OWNER_TELEKINETIC_WEAPON">
       <group ref={itemWrapRef} scale={0.9}>
         <ItemModel itemId={itemId} variant="telekinesis" />
       </group>

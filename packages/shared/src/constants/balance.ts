@@ -235,18 +235,32 @@ export const XP_TEAM_FORMED = 30;
 export const XP_REVIVE = 40;
 export const XP_VICTORY = 100;
 
-export const BUS_TRANSIT_DURATION_MS = 6_000;
-/** Tiempo de recorrido del autobús ITLA hasta detenerse y abrir `Door_Front` en `Bus_Stop_Plaza` (ms). */
-export const BUS_DRIVE_DURATION_MS = 4_600;
+export const BUS_DRIVE_DURATION_MS = 3_800;
+/** Tiempo de apertura hidráulica de `Door_Front` al detenerse en `Bus_Stop_Plaza` (ms). */
+export const BUS_DOOR_OPEN_DURATION_MS = 400;
 /** Intervalo escalonado entre la bajada de cada pasajero humano del autobús (0.5 s). */
 export const BUS_DISEMBARK_STEP_MS = 500;
 /** Duración de caminata de cada jugador humano desde su asiento hasta `Bus_Stop_Plaza` (ms). */
-export const BUS_DISEMBARK_WALK_MS = 1_400;
+export const BUS_DISEMBARK_WALK_MS = 1_800;
+/** Margen final en la explanada tras bajar el último pasajero antes de entrar a Pre-Purga (ms). */
+export const BUS_DISEMBARK_SETTLE_MARGIN_MS = 400;
 
-/** Duración total autoritativa de `BUS_TRANSIT` (recorrido + desembarque uno a uno de humanos). */
+export const BUS_TRANSIT_DURATION_MS =
+  BUS_DRIVE_DURATION_MS +
+  BUS_DOOR_OPEN_DURATION_MS +
+  BUS_DISEMBARK_WALK_MS +
+  BUS_DISEMBARK_SETTLE_MARGIN_MS;
+
+/** Duración total autoritativa de `BUS_TRANSIT` (recorrido + apertura puerta + desembarque uno a uno + margen). */
 export function getBusTransitDurationMs(humanCount: number): number {
   const safeHumans = Number.isFinite(humanCount) ? Math.max(1, Math.floor(humanCount)) : 1;
-  return BUS_DRIVE_DURATION_MS + (safeHumans - 1) * BUS_DISEMBARK_STEP_MS + BUS_DISEMBARK_WALK_MS;
+  return (
+    BUS_DRIVE_DURATION_MS +
+    BUS_DOOR_OPEN_DURATION_MS +
+    (safeHumans - 1) * BUS_DISEMBARK_STEP_MS +
+    BUS_DISEMBARK_WALK_MS +
+    BUS_DISEMBARK_SETTLE_MARGIN_MS
+  );
 }
 
 /** Distancia máxima (m) para interactuar y sentarse en un `SEAT_POINT` del campus. */
@@ -255,6 +269,10 @@ export const SEAT_INTERACT_MAX_DISTANCE_M = 2.2;
 export const SEAT_MAX_FLOOR_DIFF_M = 1.25;
 /** Altura estándar del asiento respecto al piso donde apoyan los pies del avatar sentado (m). */
 export const SEAT_CUSHION_HEIGHT_M = 0.46;
+/** Altura de contrahuella por escalón de las gradas de la Cancha ITLA (m). */
+export const SEAT_CANCHA_BLEACHER_HEIGHT_M = 0.44;
+/** Altura de contrahuella por escalón de las gradas del Anfiteatro ITLA (m). */
+export const SEAT_ANFI_BLEACHER_HEIGHT_M = 0.40;
 
 /** Altura máxima de escalón que puede subir un jugador en gradas y escaleras (m, >= 0.70 m). */
 export const WALKABLE_MAX_STEP_UP_M = 0.92;

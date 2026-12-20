@@ -8,6 +8,7 @@ import {
   findNearestSeatPoint,
   getSeatFloorY,
   resolveCampusCollisions,
+  resolveWalkableGroundY,
   type AnimState,
   type SeatPoint,
 } from "@purge/shared";
@@ -64,12 +65,14 @@ export function standUpFromSeat(
     const fx = -Math.sin(yaw);
     const fz = -Math.cos(yaw);
     const baseY = seat ? getSeatFloorY(seat) : player.y;
-    const desiredX = player.x + fx * 0.55;
-    const desiredZ = player.z + fz * 0.55;
+    const isBleacher = Boolean(seat && seat.zone.endsWith("_Gradas"));
+    const stepForward = isBleacher ? 0.55 : 0.68;
+    const desiredX = player.x + fx * stepForward;
+    const desiredZ = player.z + fz * stepForward;
     const resolved = resolveCampusCollisions(desiredX, baseY, desiredZ, PLAYER_RADIUS, PLAYER_HEIGHT);
     const bounded = clampToMapBounds(resolved.x, resolved.z);
     player.x = bounded.x;
-    player.y = baseY;
+    player.y = isBleacher ? resolveWalkableGroundY(bounded.x, baseY + 0.15, bounded.z) : baseY;
     player.z = bounded.z;
     player.velocityY = 0;
     player.grounded = true;

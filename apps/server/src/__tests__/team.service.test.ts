@@ -78,7 +78,7 @@ describe("Reclutamiento de NPC", () => {
     expect(state.players.get("prof")!.teamId).toBe("");
   });
 
-  it.each(["LOBBY_BUS", "BUS_TRANSIT", "PURGE_ACTIVE", "PURGE_PAUSE", "MATCH_END"] as const)(
+  it.each(["LOBBY_BUS", "BUS_TRANSIT", "PURGE_ACTIVE", "MATCH_END"] as const)(
     "bloquea NPC con nombre y docentes en %s", (phase) => {
       const state = setup();
       for (const targetSessionId of ["rosy", "prof"]) {
@@ -89,7 +89,40 @@ describe("Reclutamiento de NPC", () => {
     },
   );
 
-  it("mantiene el voto de cada humano y evita que la votación cruce el cierre de Pre-Purga", () => {
+  it("permite reclutar NPC solo o por votación en PURGE_PAUSE incluso si viene de team_npcs tras una purga", () => {
+    const state = setup2v2();
+    state.players.set("libre1", makePlayer("libre1", { npcModel: "jody", teamId: "team_npcs" }));
+    state.players.set("libre2", makePlayer("libre2", { npcModel: "megan", teamId: "team_npcs" }));
+    state.players.set("libre3", makePlayer("libre3", { npcModel: "alex", teamId: "team_npcs" }));
+    state.players.set("libre4", makePlayer("libre4", { npcModel: "james", teamId: "team_npcs" }));
+    state.teams.set("team_npcs", {
+      id: "team_npcs",
+      teamNumber: 0,
+      name: "Docentes Libres",
+      points: 0,
+      memberSessionIds: ["libre1", "libre2", "libre3", "libre4"],
+    });
+
+    const req = createMergeProposal({
+      ...state,
+      phase: "PURGE_PAUSE",
+      requesterSessionId: "A",
+      targetSessionId: "libre1",
+      now: 100,
+    });
+    expect(req.ok).toBe(true);
+    const prop = req.value!;
+    expect(prop.pendingVoterIds).toEqual(["B"]);
+    expect(voteMergeProposal({ ...state, proposalId: prop.id, voterSessionId: "B", accept: true, now: 101, phase: "PURGE_PAUSE" }).ok).toBe(true);
+    const res = resolveMergeProposal({ ...state, proposal: prop, now: 102, phase: "PURGE_PAUSE" });
+    expect(res.mergedTeamId).toBe("team_1");
+    expect(state.players.get("libre1")!.teamId).toBe("team_1");
+    // Solo se reclutó a libre1; los demás siguen agrupados sin contaminar team_1.
+    expect(state.teams.get("team_1")!.memberSessionIds).toEqual(["A", "B", "libre1"]);
+    expect(state.teams.get("team_npcs")!.memberSessionIds).toEqual(["libre2", "libre3", "libre4"]);
+  });
+
+  it("mantiene el voto de cada humano y evita que la votación cruce hacia PURGE_ACTIVE", () => {
     const state = setup2v2();
     state.players.set("prof", makePlayer("prof", { npcModel: "roth" }));
     state.players.set("libre1", makePlayer("libre1", { npcModel: "jody" }));
@@ -102,9 +135,9 @@ describe("Reclutamiento de NPC", () => {
     expect(proposal.pendingVoterIds).toEqual(["B"]);
     expect(resolveMergeProposal({ ...state, proposal, phase: "PURGE_ACTIVE", now: proposal.expiresAt }).mergedTeamId).toBeNull();
     expect(state.players.get("B")!.teamId).toBe("team_1");
-    expect(voteMergeProposal({ ...vote, phase: "PRE_PURGE" }).ok).toBe(true);
-    expect(resolveMergeProposal({ ...state, proposal, phase: "PURGE_PAUSE", now: 2 }).mergedTeamId).toBeNull();
-    expect(state.players.get("prof")!.teamId).toBe("");
+    expect(voteMergeProposal({ ...vote, phase: "PURGE_PAUSE" }).ok).toBe(true);
+    expect(resolveMergeProposal({ ...state, proposal, phase: "PURGE_PAUSE", now: 2 }).mergedTeamId).toBe("team_1");
+    expect(state.players.get("prof")!.teamId).toBe("team_1");
     expect(state.teams.size).toBe(2);
   });
 
@@ -130,14 +163,15 @@ describe("Reclutamiento de NPC", () => {
     expect(blocked.reason).toBe("Deben quedar al menos 2 NPCs libres en el campus.");
   });
 
-  it("no permite fusiones indirectas con NPC tras la Pre-Purga ni que un NPC lidere", () => {
+  it("no permite fusiones indirectas con NPC en PURGE_ACTIVE ni que un NPC lidere", () => {
     const state = setup();
     state.players.get("rosy")!.teamId = "team_1";
     state.players.get("ana")!.teamId = "team_1";
     state.teams.set("team_1", makeTeam("team_1", 1, ["rosy", "ana"]));
     const request = { ...state, requesterSessionId: "ana", targetSessionId: "bea", now: 0 };
     expect(createMergeProposal({ ...request, phase: "PURGE_ACTIVE" }).ok).toBe(false);
-    expect(createMergeProposal({ ...request, phase: "PURGE_PAUSE", requesterSessionId: "bea", targetSessionId: "ana" }).ok).toBe(false);
+    expect(createMergeProposal({ ...request, phase: "PURGE_PAUSE", requesterSessionId: "bea", targetSessionId: "ana" }).ok).toBe(true);
+    state.proposals.clear();
     expect(createMergeProposal({ ...request, phase: "PRE_PURGE", requesterSessionId: "rosy" }).ok).toBe(false);
     const proposal = createMergeProposal({ ...request, phase: "PRE_PURGE" }).value!;
     expect(proposal.acceptedIds).toEqual(["ana", "rosy"]);

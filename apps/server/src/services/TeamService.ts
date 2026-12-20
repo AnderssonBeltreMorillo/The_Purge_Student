@@ -55,8 +55,21 @@ export interface NpcRecruitVoteStatus {
 
 export interface TeamServiceResult<T = undefined> { ok: boolean; reason?: string; value?: T }
 
-const RECRUITMENT_CLOSED = "Solo se puede formar equipo con NPC durante la Pre-Purga.";
+const RECRUITMENT_CLOSED = "Solo se puede reclutar NPC durante la Pre-Purga o la Pausa.";
 const MIN_FREE_NPCS_REASON = `Deben quedar al menos ${MIN_FREE_NPCS} NPCs libres en el campus.`;
+
+function isNpcRecruitmentPhase(phase?: GamePhase): boolean {
+  return phase === "PRE_PURGE" || phase === "PURGE_PAUSE";
+}
+
+function removeMemberFromFreeNpcPool(teams: Map<string, TeamLike>, sessionId: string): void {
+  const freeTeam = teams.get(FREE_NPC_TEAM_ID);
+  if (!freeTeam) return;
+  freeTeam.memberSessionIds = freeTeam.memberSessionIds.filter((id) => id !== sessionId);
+  if (freeTeam.memberSessionIds.length === 0) {
+    teams.delete(FREE_NPC_TEAM_ID);
+  }
+}
 
 export function isNpcRecruitProposal(
   proposal: Pick<MergeProposalLike, "kind" | "targetSessionId">,
@@ -277,11 +290,11 @@ export function createMergeProposal(params: {
       return { ok: false, reason: "Solo el líder del equipo puede proponer una fusión." };
     }
   }
-  const sideB = getSideMemberIds(teams, target);
+  const sideB = isDirectNpcRecruit ? [target.sessionId] : getSideMemberIds(teams, target);
   const unique = new Set([...sideA, ...sideB]);
   const bots = [...unique].filter((id) => players.get(id)?.npcModel);
   // Incluye fusiones indirectas: apuntar al humano de un equipo mixto no evita el cierre.
-  if (bots.length && params.phase !== "PRE_PURGE") return { ok: false, reason: RECRUITMENT_CLOSED };
+  if (bots.length && !isNpcRecruitmentPhase(params.phase)) return { ok: false, reason: RECRUITMENT_CLOSED };
   const newlyRecruitedNpcs = bots.filter((id) => {
     const bot = players.get(id);
     return bot?.isAlive && !isNpcRecruited(bot.teamId);
@@ -328,7 +341,7 @@ export function voteMergeProposal(params: {
 }): TeamServiceResult<MergeProposalLike> {
   const proposal = params.proposals.get(params.proposalId);
   if (!proposal) return { ok: false, reason: "La propuesta ya no existe." };
-  if (params.phase !== "PRE_PURGE" && proposalHasNpc(proposal, params.players)) {
+  if (!isNpcRecruitmentPhase(params.phase) && proposalHasNpc(proposal, params.players)) {
     return { ok: false, reason: RECRUITMENT_CLOSED };
   }
   if (params.now >= proposal.expiresAt) return { ok: false, reason: "La propuesta ha caducado." };
@@ -359,10 +372,9 @@ export function resolveMergeProposal(params: {
 }): { mergedTeamId: string | null; affectedIds: string[] } {
   const { teams, players, proposal, now, phase } = params;
   const requester = players.get(proposal.requesterSessionId);
-  // Una propuesta de Pre-Purga nunca se puede consolidar en la fase siguiente,
-  // ni por expiración ni por la desconexión del último votante.
+  // Una propuesta con NPC nunca se puede consolidar tras cerrarse Pre-Purga o Pausa (ej. al entrar en Purga Activa).
   if (!requester || requester.npcModel || !proposal.acceptedIds.includes(requester.sessionId) ||
-      (phase !== "PRE_PURGE" && proposalHasNpc(proposal, players))) {
+      (!isNpcRecruitmentPhase(phase) && proposalHasNpc(proposal, players))) {
     return { mergedTeamId: null, affectedIds: [] };
   }
 
@@ -394,6 +406,9 @@ export function resolveMergeProposal(params: {
       if (existingTeam.memberSessionIds.length + 1 > MAX_TEAM_SIZE) {
         return { mergedTeamId: null, affectedIds: [] };
       }
+      if (isFreeNpcTeamId(npc.teamId)) {
+        removeMemberFromFreeNpcPool(teams, npc.sessionId);
+      }
       if (!existingTeam.memberSessionIds.includes(npc.sessionId)) {
         existingTeam.memberSessionIds.push(npc.sessionId);
       }
@@ -402,6 +417,9 @@ export function resolveMergeProposal(params: {
       return { mergedTeamId: existingTeam.id, affectedIds: [...existingTeam.memberSessionIds] };
     }
 
+    if (isFreeNpcTeamId(npc.teamId)) {
+      removeMemberFromFreeNpcPool(teams, npc.sessionId);
+    }
     const reserved = params.reservedTeamNumber ?? nextTeamNumber(teams);
     const members = [requester.sessionId, npc.sessionId];
     const team = createTeam(teams, members, reserved);

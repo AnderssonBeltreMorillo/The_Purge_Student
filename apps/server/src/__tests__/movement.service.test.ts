@@ -20,6 +20,7 @@ import {
   ZONE_INFIRMARY_ED2,
   circleIntersectsAABB,
   circleIntersectsOBB,
+  getSeatFloorY,
   resolveCampusCollisions,
   resolveWalkableGroundY,
 } from "@purge/shared";
@@ -131,13 +132,30 @@ describe("MovementService", () => {
     expect(Number.isFinite(result.z)).toBe(true);
   });
 
-  it("integra las 394 cajas orientadas de muebles sin bloquear otros pisos", () => {
-    expect(FURNITURE_COLLIDERS).toHaveLength(394);
+  it("integra las cajas orientadas de muebles (incluidos bancos exteriores y mostrador E4) sin bloquear otros pisos", () => {
+    expect(FURNITURE_COLLIDERS.length).toBeGreaterThanOrEqual(430);
     expect(SEAT_POINTS.length).toBeGreaterThan(600);
     expect(WALL_COLLIDERS.length).toBeGreaterThan(500);
     expect(WALKABLE_SURFACES.length).toBeGreaterThan(50);
     expect(BUS_ROUTE.entry.length).toBeGreaterThan(5);
     expect(Object.keys(ITEM_MODEL_URLS)).toHaveLength(ITEM_IDS.length);
+
+    // Edificio 4 Piso 2: puerta de Sala de Estudios y pasillo junto al mostrador curvo despejados (>= 1.4 m) y puertas sin vidrio cruzado.
+    expect(resolveCampusCollisions(10.35, 4.28, 13.85, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+    expect(resolveCampusCollisions(12.20, 4.28, 14.50, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+    expect(resolveCampusCollisions(8.42, 4.28, -9.20, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+    expect(resolveCampusCollisions(12.50, 4.28, -17.80, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+
+    // Bancos exteriores de madera/concreto (ENV_Benches) bloquean atravesarlos, pero permiten acercarse por el frente para [E].
+    const extBenches = FURNITURE_COLLIDERS.filter((f) => /^FURN_ENV_(BENCH|CONC_E1E2|GARDEN)_/.test(f.id));
+    expect(extBenches.length).toBeGreaterThanOrEqual(35);
+    for (const bench of extBenches) {
+      const hitCenter = simulateMovementTick(
+        makePlayer({ x: bench.x, y: 0, z: bench.z, rotY: 0 }),
+        { moveX: 0, moveZ: 0, yaw: 0, sprint: false, jump: false, seq: 1 },
+      );
+      expect(hitCenter.collided).toBe(true);
+    }
 
     // Toma un mueble real de Piso 1 y comprueba que empuja fuera a un jugador en y=0,
     // pero un jugador en Piso 2 (y=4.28) no queda bloqueado por muebles de Piso 1.
@@ -277,6 +295,36 @@ describe("MovementService", () => {
       expect(p.z).toBeLessThan(MAP_BOUNDS.max.z);
       expect(CAMPUS_COLLIDERS.some((b) => circleIntersectsAABB(p.x, p.z, PLAYER_RADIUS, b))).toBe(false);
       expect(f1Oriented.some((o) => circleIntersectsOBB(p.x, p.z, PLAYER_RADIUS, o))).toBe(false);
+    }
+  });
+
+  it("equipa Residencia_ITLA (pisos 1, 2 y 3) con mobiliario de dormitorio filtrado por piso sin bloquear escaleras", () => {
+    const resFurn = FURNITURE_COLLIDERS.filter((f) => f.building === "Residencia_ITLA");
+    const dormFurn = resFurn.filter((f) => f.id.startsWith("FURN_RES_DORM_"));
+    expect(dormFurn).toHaveLength(112); // 28 habitaciones x 4 muebles (clóset, mesita, cama, escritorio)
+
+    // Piso 1 (8 habs = 32 + 7 lobby/patio = 39), Piso 2 (10 habs = 40), Piso 3 (10 habs = 40)
+    expect(resFurn.filter((f) => f.y < 3.4)).toHaveLength(39);
+    expect(resFurn.filter((f) => f.y >= 3.4 && f.y < 6.9)).toHaveLength(40);
+    expect(resFurn.filter((f) => f.y >= 6.9)).toHaveLength(40);
+
+    // Filtrado vertical por piso: una habitación de Piso 2 (sobre el lobby abierto de Piso 1) bloquea en 3.58 y no en 0.08 ni en 12.0
+    const f2Sample = dormFurn.find((f) => f.id === "FURN_RES_DORM_045")!;
+    expect(f2Sample).toBeDefined();
+    expect(resolveCampusCollisions(f2Sample.x, 0.08, f2Sample.z, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+    expect(resolveCampusCollisions(f2Sample.x, 3.58, f2Sample.z, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(true);
+    expect(resolveCampusCollisions(f2Sample.x, 12.0, f2Sample.z, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+
+    // 56 puntos de asiento en dormitorios (28 sillas de estudio + 28 bordes de cama) sobre suelo transitable exacto
+    const dormSeats = SEAT_POINTS.filter((s) => s.id.startsWith("SEAT_RES_DORM_"));
+    expect(dormSeats).toHaveLength(56);
+    expect(dormSeats.filter((s) => s.zone.startsWith("Residencia_ITLA_Piso"))).toHaveLength(28);
+    expect(dormSeats.filter((s) => s.zone.startsWith("Residencia_ITLA_Cama_Piso"))).toHaveLength(28);
+
+    for (const s of dormSeats) {
+      const floorY = getSeatFloorY(s);
+      const expectedWalkableY = floorY < 1 ? 0 : floorY;
+      expect(resolveWalkableGroundY(s.x, floorY + 0.2, s.z)).toBeCloseTo(expectedWalkableY, 2);
     }
   });
 });

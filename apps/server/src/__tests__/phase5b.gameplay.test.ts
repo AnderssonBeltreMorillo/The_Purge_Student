@@ -1,14 +1,20 @@
 import {
   BUS_DISEMBARK_STEP_MS,
+  BUS_DOOR_OPEN_DURATION_MS,
   BUS_DRIVE_DURATION_MS,
+  BUS_ROUTE,
   CHAIR_SPAWN_MIN_COUNT,
   CLIENT_MESSAGES,
   MOVEMENT_TICK_MS,
   NPC_MODELS,
+  PLAYER_HEIGHT,
+  PLAYER_RADIUS,
+  SEAT_INTERACT_MAX_DISTANCE_M,
   SEAT_POINTS,
   SERVER_MESSAGES,
   getMatchChairCount,
   getSeatFloorY,
+  resolveCampusCollisions,
 } from "@purge/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildDisembarkPlan, getTransitTotalDurationMs } from "../services/BusLobbyService.js";
@@ -27,7 +33,7 @@ import {
   type MedkitPlayerLike,
 } from "../services/MedkitService.js";
 import { NpcAiService, type NpcActor } from "../services/NpcAiService.js";
-import { toggleSeat } from "../services/SeatService.js";
+import { standUpFromSeat, toggleSeat } from "../services/SeatService.js";
 import { WorldItemState } from "../rooms/schema/WorldItemState.js";
 import { roomHarness } from "./roomHarness.js";
 
@@ -39,7 +45,7 @@ describe("Fase 5B: desembarque uno a uno, asientos del campus, sillas CHAIR y re
   it("planifica desembarque secuencial uno a uno solo para humanos y excluye docentes del bus", async () => {
     vi.useFakeTimers();
 
-    // 1) Servicio puro: filtra NPCs y escalona humanos cada BUS_DISEMBARK_STEP_MS (500 ms).
+    // 1) Servicio puro: filtra NPCs y escalona humanos cada BUS_DISEMBARK_STEP_MS (500 ms) tras recorrido + apertura Door_Front.
     const plan = buildDisembarkPlan([
       { sessionId: "npc:alex", teamId: "", seatId: "SEAT_R_01", npcModel: "alex" },
       { sessionId: "h3", teamId: "", seatId: "SEAT_L_05" },
@@ -49,9 +55,14 @@ describe("Fase 5B: desembarque uno a uno, asientos del campus, sillas CHAIR y re
     expect(plan).toHaveLength(3);
     expect(plan.map((e) => e.sessionId)).toEqual(["h1", "h2", "h3"]);
     expect(plan.map((e) => e.order)).toEqual([0, 1, 2]);
-    expect(plan[0].startOffsetMs).toBe(BUS_DRIVE_DURATION_MS);
+    expect(plan[0].startOffsetMs).toBe(BUS_DRIVE_DURATION_MS + BUS_DOOR_OPEN_DURATION_MS);
     expect(plan[1].startOffsetMs - plan[0].startOffsetMs).toBe(BUS_DISEMBARK_STEP_MS);
     expect(plan[2].startOffsetMs - plan[1].startOffsetMs).toBe(BUS_DISEMBARK_STEP_MS);
+
+    // Ruta del bus sin recortar por la isla de Primera Rotonda (-55.108, 146.974, radio isla ~13.65 m).
+    for (const pt of BUS_ROUTE.entry.slice(7)) {
+      expect(Math.hypot(pt.x - (-55.108), pt.z - 146.974)).toBeGreaterThanOrEqual(14.0);
+    }
 
     // 2) Integración en PurgeRoom: durante LOBBY_BUS y BUS_TRANSIT no hay NPCs; solo humanos bajan del bus.
     const { room, send } = await roomHarness(["ana", "bea", "cam"]);
@@ -196,6 +207,78 @@ describe("Fase 5B: desembarque uno a uno, asientos del campus, sillas CHAIR y re
     });
     expect(wrongFloor.ok).toBe(false);
     expect(wrongFloor.code).toBe("SEAT_TOO_FAR");
+
+    // 8) Gradas Cancha (35) y Anfiteatro (32) calibradas sin hundir pies en el escalón inferior y bancos exteriores sentables desde el frente.
+    const canchaSeat = SEAT_POINTS.find((s) => s.id === "SEAT_CANCHA_T5_035")!;
+    expect(canchaSeat.y).toBeCloseTo(2.26, 2);
+    expect(getSeatFloorY(canchaSeat)).toBeCloseTo(1.82, 2);
+    const anfiSeat = SEAT_POINTS.find((s) => s.id === "SEAT_ANFI_T1_001")!;
+    expect(anfiSeat.y).toBeCloseTo(-1.2, 2);
+    expect(getSeatFloorY(anfiSeat)).toBeCloseTo(-1.6, 2);
+
+    const extBenchSeat = SEAT_POINTS.find((s) => s.zone === "Campus_Pasillos")!;
+    const fxFront = -Math.sin(extBenchSeat.facingYaw);
+    const fzFront = -Math.cos(extBenchSeat.facingYaw);
+    const frontStandX = extBenchSeat.x + fxFront * 0.75;
+    const frontStandZ = extBenchSeat.z + fzFront * 0.75;
+    expect(resolveCampusCollisions(frontStandX, 0, frontStandZ, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+    expect(Math.hypot(frontStandX - extBenchSeat.x, frontStandZ - extBenchSeat.z)).toBeLessThanOrEqual(SEAT_INTERACT_MAX_DISTANCE_M);
+    const benchSit = toggleSeat({
+      player: {
+        sessionId: "p_bench",
+        x: frontStandX,
+        y: 0,
+        z: frontStandZ,
+        rotY: 0,
+        velocityY: 0,
+        grounded: true,
+        isAlive: true,
+        healingUntil: 0,
+        crouch: false,
+        dodge: false,
+        seatedSeatId: "",
+        animState: "idle",
+      },
+      occupiedSeats: new Map(),
+      requestedSeatId: extBenchSeat.id,
+    });
+    expect(benchSit.ok).toBe(true);
+    expect(benchSit.action).toBe("SIT");
+
+    // 9) Todos los asientos de dormitorios de Residencia_ITLA (sillas de estudio y bordes de cama en Piso 1, 2 y 3) permiten sentarse y levantarse libres.
+    const dormSeats = SEAT_POINTS.filter((s) => s.id.startsWith("SEAT_RES_DORM_"));
+    expect(dormSeats).toHaveLength(56);
+    for (const dSeat of dormSeats) {
+      const baseFloorY = getSeatFloorY(dSeat);
+      const seatPlayer = {
+        sessionId: "dorm_tester",
+        x: dSeat.x,
+        y: baseFloorY,
+        z: dSeat.z,
+        rotY: 0,
+        velocityY: 0,
+        grounded: true,
+        isAlive: true,
+        healingUntil: 0,
+        crouch: false,
+        dodge: false,
+        seatedSeatId: "",
+        animState: "idle" as const,
+      };
+      const occ = new Map<string, string>();
+      const sitRes = toggleSeat({ player: seatPlayer, occupiedSeats: occ, requestedSeatId: dSeat.id });
+      expect(sitRes.ok).toBe(true);
+      expect(standUpFromSeat(seatPlayer, occ, { nudgeForward: true })).toBe(true);
+      expect(seatPlayer.y).toBeCloseTo(baseFloorY, 2);
+      if (dSeat.zone.startsWith("Residencia_ITLA_Cama_")) {
+        expect(resolveCampusCollisions(seatPlayer.x, seatPlayer.y, seatPlayer.z, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+      } else {
+        // Silla de estudio mira hacia el escritorio; retroceder hacia el pasillo de la habitación debe quedar completamente libre
+        const backX = dSeat.x + Math.sin(dSeat.facingYaw) * 0.45;
+        const backZ = dSeat.z + Math.cos(dSeat.facingYaw) * 0.45;
+        expect(resolveCampusCollisions(backX, baseFloorY, backZ, PLAYER_RADIUS, PLAYER_HEIGHT).collided).toBe(false);
+      }
+    }
   });
 
   it("escala dinámicamente la cantidad de sillas CHAIR según jugadores humanos + docentes activos", async () => {

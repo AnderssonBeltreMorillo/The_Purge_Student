@@ -23,11 +23,11 @@ const DESK_BASE_W = 1.5;
 const DESK_BASE_H = 0.75;
 const DESK_BASE_D = 0.7;
 
-const CLASSROOM_CHAIR_ZONE_RE = /^(Edificio_\d+_Piso|E3_Lab_Electronica|E4_Biblioteca_Estudios|Residencia_ITLA_Piso)/;
+const CLASSROOM_CHAIR_ZONE_RE = /^(Edificio_\d+_Piso|E3_Lab_Electronica|E4_Biblioteca_Estudios)/;
 
 const DESK_INSTANCES: readonly PropInstanceTransform[] = FURNITURE_COLLIDERS.filter(
   (f) =>
-    (f.building.startsWith("Edificio_") || f.building.startsWith("Residencia_")) &&
+    f.building.startsWith("Edificio_") &&
     f.width >= 1.1 &&
     f.width <= 2.0 &&
     f.depth >= 0.52 &&

@@ -13,10 +13,10 @@ import {
 import {
   BUS_DISEMBARK_STEP_MS,
   BUS_DISEMBARK_WALK_MS,
+  BUS_DOOR_OPEN_DURATION_MS,
   BUS_DRIVE_DURATION_MS,
   BUS_ROUTE,
   BUS_SEATS,
-  BUS_TRANSIT_DURATION_MS,
   ITLA_BUS_MODEL_URL,
   type BusSeatDefinition,
 } from "@purge/shared";
@@ -172,7 +172,7 @@ const DisembarkingPassenger = memo(function DisembarkingPassenger({
   const tmpPos = useMemo(() => new Vector3(), []);
 
   const order = player.disembarkOrder >= 0 ? player.disembarkOrder : fallbackOrder;
-  const startOffsetMs = BUS_DRIVE_DURATION_MS + order * BUS_DISEMBARK_STEP_MS;
+  const startOffsetMs = BUS_DRIVE_DURATION_MS + BUS_DOOR_OPEN_DURATION_MS + order * BUS_DISEMBARK_STEP_MS;
   const finishOffsetMs = startOffsetMs + BUS_DISEMBARK_WALK_MS;
 
   // Polilínea fija en espacio local de `itla_bus.glb`:
@@ -257,8 +257,6 @@ export function BusLobbyScene(): React.JSX.Element {
   const players = useGameStore((s) => s.players);
   const sessionId = useGameStore((s) => s.sessionId);
   const transit = useGameStore((s) => s.phase === "BUS_TRANSIT");
-  const ends = useGameStore((s) => s.phaseEndsAt);
-  const transitStartedAt = useGameStore((s) => s.busTransitStartedAt);
 
   // Únicamente jugadores humanos viajan y desembarcan del bus (nunca NPCs).
   const humanPlayers = useMemo(() => players.filter((p) => !p.npcModel), [players]);
@@ -277,6 +275,7 @@ export function BusLobbyScene(): React.JSX.Element {
   });
   const prevBusPos = useRef(new Vector3());
   const hasPrevPos = useRef(false);
+  const wasTransitRef = useRef(false);
   const wheelSpin = useRef(0);
   const doorOpenBlend = useRef(0);
   const elapsedMsRef = useRef(0);
@@ -287,6 +286,7 @@ export function BusLobbyScene(): React.JSX.Element {
   const startYaw = useMemo(() => Math.atan2(-curveStartTan.x, -curveStartTan.z), [curveStartTan]);
   const curveStopTan = useMemo(() => curve.getTangentAt(0.999).normalize(), [curve]);
   const stopYaw = useMemo(() => Math.atan2(-curveStopTan.x, -curveStopTan.z), [curveStopTan]);
+  const smoothedYawRef = useRef(startYaw);
 
   const tmpPos = useMemo(() => new Vector3(), []);
   const tmpTan = useMemo(() => new Vector3(), []);
@@ -305,6 +305,7 @@ export function BusLobbyScene(): React.JSX.Element {
 
   useLayoutEffect(() => {
     if (!(camera instanceof PerspectiveCamera)) return;
+    camera.near = 0.05;
     camera.fov = transit ? (portrait ? 62 : 46) : (portrait ? 72 : 56);
     camera.updateProjectionMatrix();
   }, [camera, transit, portrait]);
@@ -316,7 +317,9 @@ export function BusLobbyScene(): React.JSX.Element {
     const { wheels, doorFront, doorClosedRotY } = partsRef.current;
 
     if (!transit) {
+      wasTransitRef.current = false;
       elapsedMsRef.current = 0;
+      smoothedYawRef.current = startYaw;
       bus.position.copy(curveStartPos);
       bus.rotation.set(0, startYaw, 0);
       setShadowTargetXZ(bus.position.x, bus.position.z);
@@ -339,23 +342,27 @@ export function BusLobbyScene(): React.JSX.Element {
       return;
     }
 
-    const now = Date.now() + useGameStore.getState().clockOffsetMs;
-    const totalDuration = transitStartedAt > 0 && ends > transitStartedAt
-      ? ends - transitStartedAt
-      : BUS_TRANSIT_DURATION_MS;
-    const elapsedMs = transitStartedAt > 0
-      ? Math.max(0, now - transitStartedAt)
-      : Math.max(0, totalDuration - (ends - now));
-    elapsedMsRef.current = elapsedMs;
+    // Temporizador local independiente del reloj de red para garantizar la animación de bajada siempre visible.
+    if (!wasTransitRef.current) {
+      wasTransitRef.current = true;
+      elapsedMsRef.current = 0;
+      smoothedYawRef.current = startYaw;
+    } else {
+      elapsedMsRef.current += Math.min(delta, 0.1) * 1000;
+    }
+    const elapsedMs = elapsedMsRef.current;
 
-    // Fase A: recorrido Calle ITLA.001 -> Primera Rotonda -> Parada mirando ONO (Door_Front hacia Bus_Stop_Plaza).
+    // Fase A: recorrido Calle ITLA.001 -> Primera Rotonda -> Parada en Bus_Stop_Plaza (Door_Front hacia la acera).
     const driveProgress = MathUtils.clamp(elapsedMs / BUS_DRIVE_DURATION_MS, 0, 1);
     const easedT = MathUtils.smoothstep(driveProgress, 0, 1);
 
     curve.getPointAt(easedT, tmpPos);
     curve.getTangentAt(Math.min(0.999, easedT), tmpTan).normalize();
 
-    const busYaw = Math.atan2(-tmpTan.x, -tmpTan.z);
+    const targetYaw = Math.atan2(-tmpTan.x, -tmpTan.z);
+    const yawDiff = Math.atan2(Math.sin(targetYaw - smoothedYawRef.current), Math.cos(targetYaw - smoothedYawRef.current));
+    smoothedYawRef.current += yawDiff * Math.min(1, 1 - Math.exp(-16 * dt));
+    const busYaw = smoothedYawRef.current;
     bus.position.copy(tmpPos);
     bus.rotation.set(0, busYaw, 0);
     setShadowTargetXZ(tmpPos.x, tmpPos.z);
@@ -371,16 +378,24 @@ export function BusLobbyScene(): React.JSX.Element {
     prevBusPos.current.copy(tmpPos);
     hasPrevPos.current = true;
 
-    // Fase B: apertura hacia afuera (+Y) de Door_Front al frenar en Bus_Stop_Plaza.
-    const doorTarget = elapsedMs >= BUS_DRIVE_DURATION_MS - 350 ? 1 : 0;
-    doorOpenBlend.current = MathUtils.lerp(doorOpenBlend.current, doorTarget, 1 - Math.exp(-7 * dt));
+    // Fase B: apertura hacia afuera (+Y) de Door_Front durante 0.4 s justo al llegar a Bus_Stop_Plaza.
+    const doorOpenProgress = MathUtils.clamp(
+      (elapsedMs - (BUS_DRIVE_DURATION_MS - 80)) / Math.max(1, BUS_DOOR_OPEN_DURATION_MS),
+      0,
+      1,
+    );
+    doorOpenBlend.current = MathUtils.lerp(doorOpenBlend.current, doorOpenProgress, 1 - Math.exp(-18 * dt));
     if (doorFront) {
       doorFront.rotation.y = doorClosedRotY + doorOpenBlend.current * 1.35;
     }
 
     // Cámara: acompaña el trayecto y al frenar encuadra directamente Door_Front (+X) y la bajada a Bus_Stop_Plaza.
     bus.updateMatrixWorld();
-    const disembarkBlend = MathUtils.smoothstep(elapsedMs, BUS_DRIVE_DURATION_MS - 650, BUS_DRIVE_DURATION_MS + 350);
+    const disembarkBlend = MathUtils.smoothstep(
+      elapsedMs,
+      BUS_DRIVE_DURATION_MS - 500,
+      BUS_DRIVE_DURATION_MS + BUS_DOOR_OPEN_DURATION_MS * 0.75,
+    );
     const orbit = 0.65 + driveProgress * 1.25;
     const driveDist = portrait ? 16.5 : 13.5;
     const driveHeight = 3.2 + driveProgress * driveProgress * 4.6;
@@ -391,12 +406,12 @@ export function BusLobbyScene(): React.JSX.Element {
       tmpPos.z + Math.cos(worldAngle) * driveDist,
     );
 
-    // Vista 3/4 desde el lado derecho (+X, lado de Door_Front y Bus_Stop_Plaza)
-    tmpLocal.set(portrait ? 9.6 : 8.2, 3.8, -8.2);
+    // Vista 3/4 enfocando Door_Front (+X, -Z) y la plataforma de bajada durante todo el desembarque.
+    tmpLocal.set(portrait ? 9.4 : 8.4, 3.2, -8.2);
     tmpDoorCamPos.copy(tmpLocal).applyMatrix4(bus.matrixWorld);
     camera.position.lerpVectors(tmpCamPos, tmpDoorCamPos, disembarkBlend);
 
-    tmpLocal.set(2.4 * disembarkBlend, 1.35, -4.6 * disembarkBlend);
+    tmpLocal.set(2.3 * disembarkBlend, 1.18, -4.4 * disembarkBlend);
     tmpLookAt.copy(tmpLocal).applyMatrix4(bus.matrixWorld);
     camera.lookAt(tmpLookAt);
   });

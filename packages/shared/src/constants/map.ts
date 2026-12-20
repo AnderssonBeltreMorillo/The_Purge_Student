@@ -8,6 +8,8 @@
 import layoutJson from "./campus-layout.json" with { type: "json" };
 import interactablesJson from "./campus-interactables.json" with { type: "json" };
 import {
+  SEAT_ANFI_BLEACHER_HEIGHT_M,
+  SEAT_CANCHA_BLEACHER_HEIGHT_M,
   SEAT_CUSHION_HEIGHT_M,
   SEAT_INTERACT_MAX_DISTANCE_M,
   SEAT_MAX_FLOOR_DIFF_M,
@@ -256,9 +258,16 @@ export const SEAT_POINTS_BY_ID: Readonly<Record<string, SeatPoint>> = Object.fre
   Object.fromEntries(SEAT_POINTS.map((s) => [s.id, s])),
 );
 
+/** Calcula la altura de asiento respecto al escalón o piso inferior según la zona. */
+export function getSeatHeightOffsetM(seat: Pick<SeatPoint, "y"> & { readonly zone?: string }): number {
+  if (seat.zone === "Anfiteatro_Gradas") return SEAT_ANFI_BLEACHER_HEIGHT_M;
+  if (seat.zone === "Cancha_ITLA_Gradas") return SEAT_CANCHA_BLEACHER_HEIGHT_M;
+  return SEAT_CUSHION_HEIGHT_M;
+}
+
 /** Calcula la altura de suelo base (raíz del avatar) para un punto de asiento del campus. */
-export function getSeatFloorY(seat: Pick<SeatPoint, "y">): number {
-  return Number((seat.y - SEAT_CUSHION_HEIGHT_M).toFixed(3));
+export function getSeatFloorY(seat: Pick<SeatPoint, "y"> & { readonly zone?: string }): number {
+  return Number((seat.y - getSeatHeightOffsetM(seat)).toFixed(3));
 }
 
 /**
@@ -277,7 +286,7 @@ export function findNearestSeatPoint(
   for (let i = 0; i < SEAT_POINTS.length; i += 1) {
     const seat = SEAT_POINTS[i];
     if (occupiedSeatIds?.has(seat.id)) continue;
-    const seatFloorY = seat.y - SEAT_CUSHION_HEIGHT_M;
+    const seatFloorY = getSeatFloorY(seat);
     if (Math.abs(y - seatFloorY) > SEAT_MAX_FLOOR_DIFF_M) continue;
     const dx = seat.x - x;
     const dz = seat.z - z;

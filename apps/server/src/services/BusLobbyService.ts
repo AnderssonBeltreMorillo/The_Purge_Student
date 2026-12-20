@@ -1,6 +1,7 @@
 import {
   BUS_DISEMBARK_STEP_MS,
   BUS_DISEMBARK_WALK_MS,
+  BUS_DOOR_OPEN_DURATION_MS,
   BUS_DRIVE_DURATION_MS,
   BUS_FIRST_READY_WAIT_MS,
   BUS_SEATS_BY_ID,
@@ -246,7 +247,7 @@ export function buildDisembarkPlan(
   });
 
   return ordered.map((player, order) => {
-    const startOffsetMs = BUS_DRIVE_DURATION_MS + order * BUS_DISEMBARK_STEP_MS;
+    const startOffsetMs = BUS_DRIVE_DURATION_MS + BUS_DOOR_OPEN_DURATION_MS + order * BUS_DISEMBARK_STEP_MS;
     return {
       sessionId: player.sessionId,
       seatId: player.seatId ?? "",

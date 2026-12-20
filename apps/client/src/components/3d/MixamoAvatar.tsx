@@ -48,6 +48,7 @@ import {
   OWNER_MAGIC_ATTACK_COOLDOWN_MS,
   OWNER_MODEL_URL,
   PICKUP_ANIMATION_MS,
+  SEAT_POINTS_BY_ID,
   characterModelUrl,
   getItemDefinition,
   getNpcVisualVariant,
@@ -99,6 +100,7 @@ export interface MixamoAvatarProps {
   readonly lastPickupAt?: number;
   readonly outfitId?: string;
   readonly clothingColor?: string;
+  readonly seatId?: string;
   readonly disableClothingTint?: boolean;
   readonly firstPerson?: boolean;
   readonly firstPersonRef?: RefObject<boolean>;
@@ -847,6 +849,14 @@ function GlbRig({
       hips.position.x = 0;
       hips.position.y = 0;
       if (props.grounded === false) hips.position.z = instance.hipRest;
+      if (effectiveState === "seated" && props.seatId) {
+        const seatZone = SEAT_POINTS_BY_ID[props.seatId]?.zone;
+        const bleacherDropM = seatZone === "Anfiteatro_Gradas" ? 0.06 : seatZone === "Cancha_ITLA_Gradas" ? 0.02 : 0;
+        if (bleacherDropM > 0) {
+          const dropUnits = bleacherDropM * (Math.abs(instance.hipRest) > 10 ? 100 : 1);
+          hips.position.z += (instance.hipRest < 0 ? 1 : -1) * dropUnits;
+        }
+      }
     }
     // Respaldo procedural de postura sentado sobre cadera/muslos/rodillas si faltara el clip `Sitting_Idle`.
     const hasSittingClip = Boolean(
@@ -1214,6 +1224,11 @@ function OwnerGlbRig({
       hips.position.x = instance.hipRestX;
       hips.position.z = instance.hipRestZ;
       if (props.grounded === false) hips.position.y = instance.hipRestY;
+      if (effectiveState === "seated" && props.seatId) {
+        const seatZone = SEAT_POINTS_BY_ID[props.seatId]?.zone;
+        const bleacherDropM = seatZone === "Anfiteatro_Gradas" ? 0.06 : seatZone === "Cancha_ITLA_Gradas" ? 0.02 : 0;
+        if (bleacherDropM > 0) hips.position.y -= bleacherDropM;
+      }
     }
 
     // Respaldo procedural de postura sentado si faltara el clip `Sitting_Idle`.

@@ -2,6 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import {
   Group,
+  PerspectiveCamera,
   Vector3,
   type Camera,
 } from "three";
@@ -28,7 +29,7 @@ function npcStatus(
     return myTeamId && player.teamId === myTeamId ? "Aliado" : "Rival";
   }
   if (player.npcModel.startsWith("chofer") && !player.teamId) return "Chofer";
-  if (phase === "PRE_PURGE") return "Reclutable";
+  if (phase === "PRE_PURGE" || phase === "PURGE_PAUSE") return "Reclutable";
   return "Hostil";
 }
 
@@ -82,6 +83,7 @@ function Avatar({
     lastPickupAt={player.lastPickupAt}
     outfitId={player.outfitId}
     clothingColor={player.clothingColor}
+    seatId={player.seatedSeatId}
     firstPersonRef={firstPersonRef}
   />;
 }
@@ -180,8 +182,8 @@ export function CharacterController(): React.JSX.Element {
   const arm = useRef(1);
   const previousFocus = useRef<string | null>(null);
   const vectors = useMemo(() => ({
-    target: new Vector3(), pivot: new Vector3(), eye: new Vector3(),
-    aim: new Vector3(), orbitAim: new Vector3(), rayDir: new Vector3(), visible: new Vector3(),
+    target: new Vector3(), pivot: new Vector3(), shoulderOrigin: new Vector3(), eye: new Vector3(),
+    aim: new Vector3(), orbitAim: new Vector3(), rayDir: new Vector3(), lateralDir: new Vector3(), visible: new Vector3(),
   }), []);
 
   useEffect(() => {
@@ -330,7 +332,11 @@ export function CharacterController(): React.JSX.Element {
 
   useFrame((_, delta) => {
     if (!focus || phase === "MATCH_END") return;
-    const { visible, target, pivot, eye, aim, orbitAim, rayDir } = vectors;
+    const { visible, target, pivot, shoulderOrigin, eye, aim, orbitAim, rayDir, lateralDir } = vectors;
+    if (camera instanceof PerspectiveCamera && Math.abs(camera.near - 0.05) > 1e-4) {
+      camera.near = 0.05;
+      camera.updateProjectionMatrix();
+    }
     const switched = previousFocus.current !== focus.sessionId;
     if (switched) {
       previousFocus.current = focus.sessionId;
@@ -466,40 +472,55 @@ export function CharacterController(): React.JSX.Element {
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     pivot.copy(visible);
     pivot.y += pivotHeight.current;
+    const freeRay = (from: Vector3, to: Vector3) => {
+      let frac = campusSegmentFraction(from, to, 0.2);
+      rayDir.subVectors(to, from);
+      const len = rayDir.length();
+      if (len > 0.22) {
+        rayDir.divideScalar(len);
+        const hit = raycastCampusCameraWalls(from, rayDir, len);
+        if (hit !== null) {
+          frac = Math.min(frac, clamp((hit - 0.26) / len, 0.04, 1));
+        }
+      }
+      return frac;
+    };
+
     const baseShoulder = gl.domElement.clientWidth < gl.domElement.clientHeight ? 0.68 : 0.94;
     const shoulder = baseShoulder * (1 - freeBlend.current);
     const distance = 3.35 * Math.cos(pitch.current);
-    eye.set(
-      pivot.x + sin * distance + cos * shoulder,
-      Math.max(visible.y + 0.34, pivot.y + Math.sin(pitch.current) * 3.35),
-      pivot.z + cos * distance - sin * shoulder,
-    );
+    const eyeY = Math.max(visible.y + 0.34, pivot.y + Math.sin(pitch.current) * 3.35);
 
-    // Colisión combinada de cámara: AABBs + muros/muebles OBB + Raycast 3D contra mallas *_Shell / ENV_*.
-    let free = campusSegmentFraction(pivot, eye, 0.2);
-    rayDir.subVectors(eye, pivot);
-    const rayLen = rayDir.length();
-    if (rayLen > 0.25) {
-      rayDir.divideScalar(rayLen);
-      const hitDist = raycastCampusCameraWalls(pivot, rayDir, rayLen);
-      if (hitDist !== null) {
-        const hitFrac = clamp((hitDist - 0.26) / rayLen, 0.08, 1);
-        if (hitFrac < free) free = hitFrac;
-      }
+    // Prueba inicial hacia atrás; si una pared empuja la cámara cerca en interiores, desplazamos lateralmente sobre el hombro derecho.
+    eye.set(pivot.x + sin * distance + cos * shoulder, eyeY, pivot.z + cos * distance - sin * shoulder);
+    const rawFree = freeRay(pivot, eye);
+    const rearCompression = freeBlend.current > 0.25 ? 0 : clamp((0.62 - rawFree) / 0.52, 0, 1);
+    const desiredLateral = shoulder + rearCompression * 0.38;
+
+    lateralDir.set(cos, 0, -sin);
+    shoulderOrigin.copy(pivot).addScaledVector(lateralDir, desiredLateral);
+    if (desiredLateral > 0.02) {
+      const sideFree = freeRay(pivot, shoulderOrigin);
+      shoulderOrigin.lerpVectors(pivot, shoulderOrigin, sideFree);
     }
+
+    eye.set(shoulderOrigin.x + sin * distance, eyeY, shoulderOrigin.z + cos * distance);
+    const free = freeRay(shoulderOrigin, eye);
 
     // Recortar de inmediato delante del muro y amortiguar al recuperar distancia.
     arm.current = Math.min(free, arm.current + (free - arm.current) * (1 - Math.exp(-8 * delta)));
-    camera.position.lerpVectors(pivot, eye, arm.current);
-    aim.set(pivot.x - sin * 4, pivot.y - Math.tan(pitch.current) * 4, pivot.z - cos * 4);
+    camera.position.lerpVectors(shoulderOrigin, eye, arm.current);
+    aim.set(shoulderOrigin.x - sin * 4, shoulderOrigin.y - Math.tan(pitch.current) * 4, shoulderOrigin.z - cos * 4);
     orbitAim.set(pivot.x, pivot.y - 0.12, pivot.z);
     aim.lerp(orbitAim, freeBlend.current);
     camera.lookAt(aim);
-    firstPersonRef.current = freeBlend.current > 0.15 ? arm.current <= 0.30 : arm.current <= 0.55;
+
+    const camHeadDist = camera.position.distanceTo(pivot);
+    firstPersonRef.current = camHeadDist <= 0.22;
     if (local.current) {
       local.current.position.copy(visible);
       local.current.rotation.y = me?.seatedSeatId ? me.rotY : yaw.current;
-      local.current.visible = arm.current > 0.22;
+      local.current.visible = camHeadDist > 0.14;
     }
     const { feedback, clockOffsetMs } = useGameStore.getState();
     if (feedback?.kind === "damage") {

@@ -24,6 +24,10 @@ interface ItemVisualConfig {
   readonly handRotation: readonly [number, number, number];
   /** Escala al levitar por telequinesis. */
   readonly telekinesisScale: number;
+  /** Desplazamiento de pivote opcional al levitar por telequinesis. */
+  readonly telekinesisOffset?: readonly [number, number, number];
+  /** Rotación inicial opcional al levitar por telequinesis. */
+  readonly telekinesisRotation?: readonly [number, number, number];
 }
 
 /**
@@ -73,10 +77,12 @@ const ITEM_VISUALS: Readonly<Record<ItemId, ItemVisualConfig>> = {
   MECHATRONICS_TOOLS: {
     bottomY: -0.16,
     worldScale: 1.15,
-    handScale: 0.98,
-    handOffset: [0, 0.05, 0],
-    handRotation: [0, 0, 0],
-    telekinesisScale: 1.1,
+    handScale: 0.95,
+    handOffset: [0, 0.015, 0.01],
+    handRotation: [0, Math.PI / 2, 0],
+    telekinesisScale: 1.05,
+    telekinesisOffset: [0, -0.029, 0],
+    telekinesisRotation: [0.35, 0, 0.25],
   },
   MEDKIT: {
     bottomY: -0.123,
@@ -146,9 +152,10 @@ const ITEM_VISUALS: Readonly<Record<ItemId, ItemVisualConfig>> = {
     bottomY: -0.004,
     worldScale: 0.78,
     handScale: 0.72,
-    handOffset: [0, 0.12, 0.06],
-    handRotation: [0.3, Math.PI, 0],
+    handOffset: [0.02, 0.06, -0.08],
+    handRotation: [-0.25, 0, 0],
     telekinesisScale: 0.78,
+    telekinesisOffset: [0, -0.42, 0],
   },
 };
 
@@ -241,7 +248,11 @@ const PropGlbMesh = memo(function PropGlbMesh({
 
   if (variant === "telekinesis") {
     return (
-      <group scale={cfg.telekinesisScale}>
+      <group
+        position={(cfg.telekinesisOffset ?? [0, 0, 0]) as [number, number, number]}
+        rotation={(cfg.telekinesisRotation ?? [0, 0, 0]) as [number, number, number]}
+        scale={cfg.telekinesisScale}
+      >
         <primitive object={cloned} dispose={null} />
       </group>
     );

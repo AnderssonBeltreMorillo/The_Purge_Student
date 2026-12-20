@@ -265,6 +265,7 @@ describe("PurgeRoom: integración del combate y de los equipos", () => {
       // Aleja ligeramente a ana (dentro de allyLeashM) para no interferir con la separación ni el aggro de james.
       ana.x = -3; ana.z = 1;
       // Coloca al rival DETRÁS de alex (+Z) para verificar que tickNpcs alinea yaw antes del cono.
+      alex.handItemId = "BROOM";
       james.handItemId = "STONE";
       james.x = 0; james.z = 2.2;
       const startHp = james.hp;

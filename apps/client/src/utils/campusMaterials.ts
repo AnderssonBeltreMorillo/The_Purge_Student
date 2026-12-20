@@ -207,10 +207,20 @@ function resolveMaterialRule(matName: string, objName: string): MaterialRule | n
   }
   if (
     m === "MAT_ITLA_Wood_Dark" || m === "MAT_ITLA_Wood_Desk" || m === "MAT_E4_Wood_Slat_Dark" ||
-    m === "MAT_E4_Armrest_Wood" || m === "MAT_E4_Shelf_DarkWood" || m === "MAT_ENV_Bench_Wood"
+    m === "MAT_E4_Armrest_Wood" || m === "MAT_E4_Shelf_DarkWood" || m === "MAT_ENV_Bench_Wood" ||
+    m === "MAT_RES_Dorm_Wood" || m === "MAT_RES_Closet_Wood" || m === "MAT_RES_Nightstand_Wood"
   ) {
-    const dark = m !== "MAT_ENV_Bench_Wood" && m !== "MAT_ITLA_Wood_Desk";
-    return { pbr: "wood", tileMeters: 1.6, roughness: 0.72, metalness: 0.02, envMapIntensity: 0.6, normalScale: 0.8, tint: dark ? "#6b4a33" : "#c49a6c" };
+    const tint =
+      m === "MAT_ENV_Bench_Wood" || m === "MAT_ITLA_Wood_Desk"
+        ? "#c49a6c"
+        : m === "MAT_RES_Dorm_Wood"
+          ? "#c79766"
+          : m === "MAT_RES_Nightstand_Wood"
+            ? "#ab7b4e"
+            : m === "MAT_RES_Closet_Wood"
+              ? "#7a5134"
+              : "#6b4a33";
+    return { pbr: "wood", tileMeters: 1.6, roughness: 0.68, metalness: 0.02, envMapIntensity: 0.6, normalScale: 0.7, tint };
   }
   if (m === "MAT_ITLA_Ceiling_Dark" || m === "MAT_ITLA_Ceiling_Slat") {
     return {
@@ -270,6 +280,19 @@ function tuneFallbackMaterial(mat: MeshStandardMaterial, objName: string): void 
     mat.roughness = 0.92;
     mat.metalness = 0;
     registerEnvMaterial(mat, 0.45);
+  } else if (
+    m === "MAT_RES_Mattress_White" || m === "MAT_RES_Pillow_White" ||
+    m === "MAT_RES_Blanket_Blue" || m === "MAT_RES_Chair_Fabric" || m === "MAT_RES_Sofa_Slate"
+  ) {
+    mat.roughness = 0.88;
+    mat.metalness = 0;
+    registerEnvMaterial(mat, 0.45);
+  } else if (m === "MAT_RES_Lamp_Shade") {
+    mat.roughness = 0.72;
+    mat.metalness = 0;
+    mat.emissive = new Color("#ffdca3");
+    mat.emissiveIntensity = 0.35;
+    registerEnvMaterial(mat, 0.55);
   } else if (m.includes("Carpet") || m.includes("Curtain")) {
     mat.roughness = Math.max(mat.roughness, 0.8);
     registerEnvMaterial(mat, 0.55);
@@ -312,7 +335,7 @@ export function enhanceCampusScene(root: Object3D): void {
     const meshName = node.name || "";
     const parentName = node.parent?.name || "";
     const objName = meshName || parentName;
-    const inProps = meshName.includes("_Props") || parentName.includes("_Props");
+    const inProps = (meshName.includes("_Props") || parentName.includes("_Props")) && !objName.startsWith("RES_");
 
     const mats: Material[] = Array.isArray(node.material) ? node.material : node.material ? [node.material] : [];
 

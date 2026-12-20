@@ -40,10 +40,12 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   const freeNpcsCount = players.filter((p) => p.isAlive && p.npcModel && !isNpcRecruited(p.teamId)).length;
   const npcRecruitLimitReached = freeNpcsCount <= MIN_FREE_NPCS;
 
+  const recruitPhase = phase === "PRE_PURGE" || phase === "PURGE_PAUSE";
+
   const invitee = closest.find((p) => {
     const isFreeNpc = Boolean(p.npcModel && !isNpcRecruited(p.teamId));
     if (isFreeNpc) {
-      if (!canRecruitNpc || phase !== "PRE_PURGE" || npcRecruitLimitReached) return false;
+      if (!canRecruitNpc || !recruitPhase || npcRecruitLimitReached) return false;
       if ([...mine, p].length > MAX_TEAM_SIZE) return false;
       return campusSegmentFraction(me, p) === 1;
     }
@@ -51,7 +53,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
     if (p.teamId && ((p.npcModel && isNpcRecruited(p.teamId)) || p.teamId === me.teamId)) return false;
     const participants = [...mine, ...side(p)];
     if (participants.length > MAX_TEAM_SIZE) return false;
-    if (phase !== "PRE_PURGE" && participants.some((q) => q.npcModel)) return false;
+    if (!recruitPhase && participants.some((q) => q.npcModel)) return false;
     return campusSegmentFraction(me, p) === 1;
   });
 
@@ -61,8 +63,8 @@ export function Interactions({ me, players, canInvite, now, revive }: {
   if (nearbyNpc) {
     if (isNpcRecruited(nearbyNpc.teamId)) {
       npcBlockedReason = "Ya reclutado por otro equipo";
-    } else if (phase !== "PRE_PURGE") {
-      npcBlockedReason = "No reclutable fuera de Pre-Purga";
+    } else if (!recruitPhase) {
+      npcBlockedReason = "Solo reclutable en Pre-Purga o Pausa";
     } else if (npcRecruitLimitReached) {
       npcBlockedReason = `Deben quedar al menos ${MIN_FREE_NPCS} NPCs libres en el campus.`;
     } else if (!canRecruitNpc) {

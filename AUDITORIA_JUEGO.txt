@@ -1,0 +1,384 @@
+================================================================================
+AUDITORÍA TÉCNICA Y JUGABLE COMPLETA — THE PURGE STUDENT ITLA
+================================================================================
+Fecha de auditoría : 2026-12-20
+Alcance            : Auditoría estática/código completa (packages/shared, apps/server, apps/client, assets y render.yaml) sin modificar código fuente.
+Base de pruebas    : Última ejecución completa de referencia en el repositorio: pnpm --filter @purge/shared build (OK), pnpm run typecheck (OK), pnpm --filter @purge/server test (21 archivos / 165 tests pasando, aunque bloque2.combat.test.ts presenta intermitencia aleatoria cuando npc:alex rueda un arma pesada dentro de su avance temporal de 11 s), pnpm --filter @purge/client build (OK).
+
+--------------------------------------------------------------------------------
+1. RESUMEN EJECUTIVO
+--------------------------------------------------------------------------------
+Estado general del proyecto:
+El monorepo cuenta con una arquitectura bien modularizada (fuente de verdad en `@purge/shared`, servidor autoritativo en Colyseus, persistencia Firestore/InMemory, suite de 165 tests y campus 3D exportado en `.glb` con Draco). El sistema base de autenticación OTP `@itla.edu.do`, la autorización estricta de propietario (`ADMIN_EMAILS`), las colisiones horizontales compartidas (`projectMotion`), el sistema de gradas (`CANCHA_Bleachers`, `ANFI_Bleachers`) y escaleras (`E1`-`E7`, `RES`) funcionan de forma coherente en los casos felices.
+
+No obstante, la auditoría integral detecta brechas importantes al pasar al uso real multijugador, en edificios de varios pisos, en dispositivos móviles y en condiciones adversas de red/seguridad:
+- En **cliente 3D y red** destacan 4 fallos críticos: pérdida inmediata del mensaje de error al regresar a `LoginScreen`, desembarque a ~125 m fuera del autobús si `itla_bus.glb` carga de forma asíncrona tras moverse la ruta, deformación de cráneo / tinte facial erróneo en `Camila Almonte` y `Roberto Alcántara`, y fuga continua de geometrías/materiales/entries de entorno sin `.dispose()`.
+- En **jugabilidad y física multi-piso**, `MedkitService`, `InventoryService`, `CombatService` (`magic_area`), `NpcAiService` y `campusSegmentFraction` mantienen supuestos heredados de mapa plano en `y = 0` o sin losas horizontales de Piso 2/3 (impidiendo curarse en pisos elevados/gradas, dejando caer loot al Piso 1, y permitiendo ataques/detección a través de techos). También hay obstrucciones de mapa concretas (`WALL_ED3_F2_17` bloqueando Piso 2 de E3, escritorios `E5`/`E6`/`E7` mal orientados omitidos en cliente y bloqueando 8 asientos, y huecos en `RES_F2_SLAB`/`RES_F3_SLAB` + ausencia de `E4_Auditorio_4` en `WALKABLE_SURFACES`).
+- En **UI, controles y audio** resaltan conflictos con atajos del navegador (`Ctrl+W`, `Alt+Flechas`), activación forzada de `touchMode` en PC con pantalla táctil, soft-lock en `BusHUD` si todos entran al mismo equipo, colisiones de layout móvil y bucles Web Audio activos tras silenciar (`disable()`).
+- En **seguridad y persistencia** destacan la desreferencia de `Object.prototype` / `NaN` en `SeatService` (`SEAT_POINTS_BY_ID[trimmedId]`), evasión de kick/ban/mantenimiento en reconexión de 30 s, aceptación de `/` en correos con impacto directo en rutas Firestore, IDOR en `GET /api/users/:userId`, ausencia de rate-limit por IP + TOCTOU en OTP y escrituras no transaccionales en `FirestoreUserRepository`.
+
+Conteo exacto de hallazgos (Total: 48):
+- CRÍTICO : 4   (AUD-001 a AUD-004)
+- ALTO    : 23  (AUD-005 a AUD-027)
+- MEDIO   : 15  (AUD-028 a AUD-042)
+- BAJO    : 6   (AUD-043 a AUD-048)
+
+--------------------------------------------------------------------------------
+2. HALLAZGOS DETALLADOS POR SEVERIDAD
+--------------------------------------------------------------------------------
+
+================================================================================
+SEVERIDAD: CRÍTICO (4)
+================================================================================
+
+[AUD-001] CRÍTICO — UI/Red: `PhaseCleanup` borra inmediatamente el mensaje de error tras kick, ban o mantenimiento
+- Archivo/línea: `apps/client/src/App.tsx:64-70`; `apps/client/src/store/useGameStore.ts:386-388, 405-413, 436-451`.
+- Problema concreto: Al ser expulsado (`onKicked`), desconectado por ban/mantenimiento o perder conexión en campus (`PRE_PURGE`, `PURGE_ACTIVE`, `PURGE_PAUSE`, `MATCH_END`), `useGameStore` asigna `phase: INITIAL_GAME_PHASE` (`"LOBBY_BUS"`), `hasJoinedBus: false` y `error: msg`. En el siguiente render, `PhaseCleanup` detecta el cambio de `phase` a `"LOBBY_BUS"` e invoca `clearToasts()`, lo que sobrescribe `error: null`.
+- Impacto en el jugador: El jugador es devuelto a `LoginScreen` sin ver el motivo de expulsión, baneo, mantenimiento o caída de red porque el error desaparece en el primer frame.
+- Solución técnica propuesta: Evitar que `clearToasts()` limpie `error` cuando `status !== "CONNECTED"` / `hasJoinedBus === false`, o ejecutar `clearToasts()` dentro de `PhaseCleanup` únicamente mientras `status === "CONNECTED"` y `hasJoinedBus === true`.
+
+[AUD-002] CRÍTICO — Física/3D: `ItlaBusModel` mide `Door_Front` en coordenadas de mundo si `itla_bus.glb` resuelve tras moverse el bus
+- Archivo/línea: `apps/client/src/components/3d/BusLobbyScene.tsx:78-90, 195-214, 345-355` (`ItlaBusModel`, `DisembarkingPassenger`).
+- Problema concreto: `ItlaBusModel` vive dentro de `<Suspense fallback={null}>` bajo `<group ref={busGroupRef}>`. Si `itla_bus.glb` descarga de forma asíncrona, el `useFrame` padre (`L345-L347`) ya movió `busGroupRef` a `curveStartPos` (`-153.979, 0.03, 118.531`) antes de que monte `ItlaBusModel`. Al resolverse `Suspense`, `new Box3().setFromObject(foundDoor)` usa `worldMatrix` del padre y guarda `doorCenterX/Z` en coordenadas mundiales (`~ -151.9, +122.4`) en vez de locales (`1.24, -4.52`), corrompiendo `exitPath` cuando `order` pasa de `-1` a `0..N` al iniciar `BUS_TRANSIT`.
+- Impacto en el jugador: En cargas frías (sin caché previa de `itla_bus.glb`), todos los jugadores humanos caminan ~125 m fuera del autobús hacia el vacío durante el desembarque en lugar de bajar por `Door_Front`.
+- Solución técnica propuesta: Transformar el centro de `foundDoor` al espacio local de `scene` (`scene.worldToLocal(...)` / `busGroupRef.current.worldToLocal(...)` o `box` computado sobre la malla en origen antes de adjuntarla al padre) o usar coordenadas locales fijas de `Door_Front`.
+
+[AUD-003] CRÍTICO — Cliente 3D: Variantes `Camila Almonte` (`rosy_alt`) y `Roberto Alcántara` (`genao_bald`) mezclan coordenadas de mundo y pose bind local
+- Archivo/línea: `apps/client/src/components/3d/npcVariants.ts:271-289, 319-320, 406-429, 440-456`; `apps/client/src/components/3d/MixamoAvatar.tsx:669-684`; `apps/client/src/components/3d/CorpsesLayer.tsx:11`.
+- Problema concreto: `applyRosyAltVariant` y `applyGenaoBaldVariant` se ejecutan en `useEffect` tras el montaje en R3F y calculan `headBone.getWorldPosition(headPos)`, mientras comparan y modifican `posAttr` (`position` de vértices) que está en espacio local en pose bind (`y ∈ [0..1.75]`). Además de la rotación `Math.PI` del `<primitive>`, en cadáveres de `CorpsesLayer` (`position={[c.x, c.y, c.z]}`) `headPos` queda en coordenadas de mundo (ej. `(40, 1.51, 76)`). En `genao_bald`, `posAttr.setXYZ` atrae los vértices del cráneo hacia `skullCenter` mundial; en `rosy_alt`, `relZ = vz - headPos.z` resulta negativo en todo el rostro.
+- Impacto en el jugador: El cráneo de `Roberto Alcántara` se estira/deforma varios metros en el mapa al morir (o según transform padre) y el rostro/ojos de `Camila Almonte` se tiñen del color cobrizo del cabello.
+- Solución técnica propuesta: Calcular `headPos` en el espacio local de la malla clonada sin transformaciones de instancia padre (convirtiendo `headBone.getWorldPosition(headPos)` con `orig.mesh.worldToLocal(headPos)` tras actualizar la matriz del esqueleto en pose bind).
+
+[AUD-004] CRÍTICO — Cliente 3D/Memoria: Fuga masiva de geometrías, materiales y entradas de `envBinding.ts` sin `.dispose()`
+- Archivo/línea: `apps/client/src/utils/envBinding.ts:9-31`; `apps/client/src/components/3d/CampusScene.tsx:65-80`; `apps/client/src/utils/campusMaterials.ts:307-408`; `apps/client/src/components/3d/ItemModel.tsx:182-220`; `apps/client/src/components/3d/BusLobbyScene.tsx:52-88`.
+- Problema concreto: `enhanceCampusScene` clona 68 geometrías (`318,775` vértices) y >150 materiales, registrándolos en el `Set` global de `envBinding.ts` y montando `<primitive dispose={null} />` sin ningún `useEffect` de limpieza. Lo mismo ocurre en `ItlaBusModel` (16 materiales registrados sin `unregisterEnvMaterial`) y `ItemModel` (`PropGlbMesh` clona materiales con `outline=true` sin liberar; además si cambia `variant` manteniendo `outline=true`, vuelve a clonar un material ya clonado).
+- Impacto en el jugador: Al transicionar `BUS_TRANSIT -> PRE_PURGE` o jugar varias rondas/partidas, se duplican en GPU cientos de miles de vértices y programas WebGL retenidos en memoria hasta degradar FPS o provocar cierre por falta de VRAM en móvil/navegador.
+- Solución técnica propuesta: Rastrear las geometrías/materiales clonados en `enhanceCampusScene`, `ItlaBusModel` e `ItemModel`, ejecutar `geometry.dispose()`, `material.dispose()` y `unregisterEnvMaterial()` en el cleanup de `useEffect`, y compartir materiales de contorno/base cuando corresponda.
+
+================================================================================
+SEVERIDAD: ALTO (23)
+================================================================================
+
+[AUD-005] ALTO — Jugabilidad/Servidor: Botiquines bloqueados en Pisos 2, 3, gradas y escaleras (`player.y > 0`) y salto sin cancelar en el foso (`y < 0`)
+- Archivo/línea: `apps/server/src/services/MedkitService.ts:79-92, 100-115`; `apps/server/src/rooms/PurgeRoom.ts:1577-1604` (`toMedkitPlayer`, `applyMedkitPlayer`).
+- Problema concreto: `startMedkitUse` (`L81`) y `tickMedkitHealing` (`L107`) usan `player.y > 0` para asumir que el jugador está en el aire. Con el campus multi-nivel (`Piso 2 = 4.28 / 3.58 m`, `Piso 3 = 7.08 m`, gradas `0.40..3.11 m`, escaleras), cualquier punto elevado falla con `"Debes estar en el suelo para curarte."`. En sentido opuesto, en el foso del Anfiteatro (`y = -1.60 m`) saltar mantiene `y < 0` y no cancela la canalización.
+- Impacto en el jugador: Es imposible curarse con botiquín en el 2.º o 3.º piso de cualquier edificio, escaleras o gradas; además se puede saltar mientras se cura dentro del Anfiteatro.
+- Solución técnica propuesta: Incorporar `grounded?: boolean` y `healingStartY: number` en `MedkitPlayerLike`, `PlayerState` y mappers de `PurgeRoom.ts`. Validar `player.grounded === false` en `startMedkitUse` y cancelar en `tickMedkitHealing` cuando `player.grounded === false || Math.abs(player.y - player.healingStartY) > 0.05 || distanceXZ(...) > 0.05`.
+
+[AUD-006] ALTO — Jugabilidad/Inventario: Drops, proyectiles y botín al morir ignoran altura `Y` y permiten recoger objetos entre pisos
+- Archivo/línea: `apps/server/src/services/InventoryService.ts:71-85` (`canPickupDistance`, `dropPosition`); `apps/server/src/services/CombatService.ts:301-306, 449-458`; `apps/client/src/components/3d/WorldItemsLayer.tsx:55-65`.
+- Problema concreto: `dropPosition` proyecta colisiones a la altura fija `y = LOOT_MIN_Y` (`0.35 m`), descartando `origin.y`, y fija `y: LOOT_MIN_Y`. Paralelamente, `canPickupDistance` y `WorldItemsLayer` solo calculan `Math.hypot(dx, dz)` sin comprobar diferencia vertical en `Y`.
+- Impacto en el jugador: Al soltar un objeto, lanzar una piedra o morir en Piso 2/3 o gradas, el ítem atraviesa la losa y cae en Piso 1 (`y = 0.35`), y en el foso (`y = -1.60`) queda flotando a `1.95 m`. A la inversa, permite recoger ítems a través del techo entre Piso 1 y Piso 2.
+- Solución técnica propuesta: Pasar `origin: Vec3` completo a `dropPosition`, probar `campusSegmentFraction` a la altura `origin.y + LOOT_MIN_Y`, calcular la altura de apoyo con `resolveWalkableGroundY(x, origin.y, z) + LOOT_MIN_Y` y exigir `Math.abs((player.y + LOOT_MIN_Y) - item.y) <= 1.5` en `canPickupDistance` y `WorldItemsLayer`.
+
+[AUD-007] ALTO — Jugabilidad/Ciclo Ranked: Abandono durante `BUS_TRANSIT` en partida Ranked deja a 1 humano jugando con `ranked = true`
+- Archivo/línea: `apps/server/src/rooms/PurgeRoom.ts:452-454, 749-750, 1939-1960`; `apps/server/src/services/BusLobbyService.ts:190-199` (`evaluateBusStart`).
+- Problema concreto: Si 2 rivales inician partida Ranked (`this.state.ranked = true`) y uno abandona durante `BUS_TRANSIT`, `evaluateBusStart` devuelve `{ ok: true, ranked: false, mode: "PRACTICE" }` para el jugador restante, por lo que `PurgeRoom.ts:452` no llama a `resetMatchToLobby()`, pero tampoco actualiza `this.state.ranked = false`.
+- Impacto en el jugador: El jugador solitario entra a `PURGE_ACTIVE` con `ranked = true`; en cuanto muere o elimina a algún bando de NPC (`aliveSides <= 1`), `checkVictoryCondition()` le otorga victoria Ranked (`wins += 1`, `+100 XP`, registro en `MatchRepository`) sin oponentes humanos.
+- Solución técnica propuesta: En `onLeave` durante `BUS_TRANSIT`, si la partida era `ranked === true` y `!canStartMatch(...).ok`, llamar a `resetMatchToLobby()` (o degradar `this.state.ranked = false` explícitamente, avisar al jugador del cambio a Práctica y reajustar `disembarkOrder`).
+
+[AUD-008] ALTO — Jugabilidad/Ranking: Jugadores eliminados que salen antes de `MATCH_END` evaden muertes y pierden XP/kills/puntos Ranked
+- Archivo/línea: `apps/server/src/rooms/PurgeRoom.ts:431, 1954-1965, 2074-2141` (`onLeave`, `persistMatchEnd`).
+- Problema concreto: Si un jugador eliminado sale antes de que concluya la partida (o expira su ventana de reconexión), `onLeave` (`L431`) elimina su entrada de `this.state.players`. Cuando finalmente ocurre `MATCH_END`, `persistMatchEnd()` (`L2079`) solo lee `this.humanPlayers()` presentes en ese instante.
+- Impacto en el jugador: Exploit del ranking (donde el 3.er criterio de desempate es menor número de muertes): un jugador muerto puede desconectarse antes de `MATCH_END` para no sumar `totalDeaths` ni `matchesPlayed` en Firestore; a su vez, quien muere tras hacer bajas pierde su `xpGained`, `kills` y `pointsEarned`.
+- Solución técnica propuesta: Registrar un mapa `matchParticipants` al entrar a partida (`BUS_TRANSIT -> PRE_PURGE`) que conserve el snapshot de estadísticas de todo humano que abandone en `onLeave` e integrarlo en `persistMatchEnd()` y `MatchSummary`.
+
+[AUD-009] ALTO — Jugabilidad/Equipos: Cancelación de propuestas con NPC al iniciar `PURGE_ACTIVE` deja equipos huérfanos de 1 jugador
+- Archivo/línea: `apps/server/src/rooms/PurgeRoom.ts:1612-1622` (`groupFreeNpcsForPurge`); `apps/server/src/services/TeamService.ts:161-174, 358-360` (`pruneIncompleteTeams`, `voteMergeProposal`).
+- Problema concreto: Si durante una votación `MERGE` que involucra un equipo con NPC uno de los votantes rechaza (`detachPlayer` lo saca dejando al iniciador solo en `team_X`) y justo comienza `PURGE_ACTIVE`, `groupFreeNpcsForPurge()` elimina las propuestas con NPC sin llamar después a `pruneIncompleteTeams(teams, players, proposals)`.
+- Impacto en el jugador: El jugador restante queda atrapado en un equipo de 1 miembro durante la Purga, ganando +3 puntos por baja en lugar de +6 en solitario.
+- Solución técnica propuesta: En `groupFreeNpcsForPurge()`, construir `proposals` tras limpiar las propuestas con NPC y ejecutar `pruneIncompleteTeams(teams, players, proposals)` antes de sincronizar el esquema.
+
+[AUD-010] ALTO — Jugabilidad/Combate: Onda expansiva exclusiva (`magic_area`) atraviesa paredes sólidas y pisos entre plantas
+- Archivo/línea: `apps/server/src/services/CombatService.ts:375-379` (`performOwnerAreaAttack`).
+- Problema concreto: Solo valida distancia euclídea 3D `<= 5.0 m` (`OWNER_AREA_ATTACK_RADIUS_M`) sin verificar `campusSegmentFraction` ni altura de piso. Dado que entre Piso 1 (`0 m`) y Piso 2 (`4.28 m` / `3.58 m`) hay menos de 5 m y `CAMPUS_COLLIDERS` no modela losas horizontales, el impacto alcanza a jugadores tras muros o en otra planta.
+- Impacto en el jugador: El administrador con skin exclusiva daña (15 HP) y empuja rivales a través de paredes cerradas y techos/pisos.
+- Solución técnica propuesta: Exigir `Math.abs(target.y - attacker.y) <= 2.2` y `campusSegmentFraction({ x: attacker.x, y: attacker.y + 1.15, z: attacker.z }, { x: target.x, y: target.y + 1.15, z: target.z }) === 1` antes de aplicar daño y empuje.
+
+[AUD-011] ALTO — Física/Combate: Esquive (`dodge`) omite gravedad/suelo, permite atacar siendo invulnerable y choca con `SEAT_TOGGLE`
+- Archivo/línea: `apps/server/src/rooms/PurgeRoom.ts:949-968, 1204-1226`; `apps/server/src/services/CombatService.ts:251-257, 343-362`; `apps/server/src/services/SeatService.ts:169`.
+- Problema concreto: (1) En la rama `if (dodging)` (`PurgeRoom.ts:949-968`), el servidor solo resuelve colisiones horizontales XZ sin aplicar gravedad ni `resolveWalkableGroundY`, permitiendo flotar tras saltar desde Piso 2/gradas o introducirse bajo escalones desde `y = 0`; (2) `performAttack` y `performOwnerAreaAttack` no prohíben atacar mientras `(attacker.dodgeUntil ?? 0) > now`; (3) `toggleSeat` limpia `player.dodge = false` pero omite `player.dodgeUntil = 0`, haciendo que el jugador sea levantado y desplazado en el tick siguiente.
+- Impacto en el jugador: Exploit de golpear siendo inmune al daño durante 350 ms, flotación/atrapamiento bajo gradas y escaleras al esquivar con `Q`, y expulsión automática al sentarse justo tras esquivar.
+- Solución técnica propuesta: Exigir `player.grounded` en `handleDodgeIntent` o ejecutar `resolveWalkableGroundY` + gravedad dentro de la rama `dodging`; rechazar `performAttack` y `performOwnerAreaAttack` si `(attacker.dodgeUntil ?? 0) > now`; resetear `player.dodgeUntil = 0` dentro de `toggleSeat`.
+
+[AUD-012] ALTO — Mapa/Colisiones: Muro `WALL_ED3_F2_17` bloquea completamente el pasillo del Piso 2 en Edificio 3
+- Archivo/línea: `packages/shared/src/constants/campus-layout.json:4386-4395` (`WALL_ED3_F2_17`).
+- Problema concreto: `WALL_ED3_F2_17` (`x: -31.199, y: 6.2, z: -11.079, width: 5.218, depth: 0.28, rotationY: -2.2377`) atraviesa de lado a lado el corredor de `ED3_F2` inmediatamente al sur de la escalera (`E3_Stairs_S1_HI`), mientras en `ED3_F1` ese paso es abierto.
+- Impacto en el jugador: El jugador no puede cruzar hacia el ala sur de Edificio 3 en Piso 2 ni acceder a sus 19 asientos (`SEAT_E3_158..176`).
+- Solución técnica propuesta: Eliminar o recortar `WALL_ED3_F2_17` en `campus-layout.json` para coincidir con el corredor abierto de `ED3_F1` y añadir un test de conectividad BFS por planta.
+
+[AUD-013] ALTO — Mapa/Interactables/3D: Muebles y 192 asientos de `Edificio_5`, `Edificio_6` y `Edificio_7` mal orientados/dimensionados
+- Archivo/línea: `packages/shared/src/constants/campus-interactables.json:2001-3580` (`FURN_E5_*`, `FURN_E6_*`, `FURN_E7_*`) y `7865-9400` (`SEAT_E5_*`, `SEAT_E6_*`, `SEAT_E7_*`); `apps/client/src/components/3d/InstancedClassroomFurniture.tsx:27-44`.
+- Problema concreto: Los 144 `FURNITURE_COLLIDERS` de E5, E6 y E7 conservan `rotationY: -0.2735` con dimensiones invertidas (`width: ~0.97`, `depth: ~1.65`), en lugar de rotarse hacia `-X` (`~1.2973`) como el edificio. Eso provoca que: (a) en el aula oeste de `E6` Piso 1 (`FURN_E6_230..234`), el paso caiga por debajo de `0.70 m` bloqueando 8 asientos (`SEAT_E6_366, 367, 370, 371, 374, 375, 378, 379`); (b) los 192 asientos de E5-E7 tengan `facingYaw: -0.2735` mirando de lado respecto a los escritorios; (c) `DESK_INSTANCES` (`width >= 1.1 && depth <= 0.95`) omita el 100 % de los 144 escritorios de E5, E6 y E7 en cliente.
+- Impacto en el jugador: 8 asientos inaccesibles en E6 Piso 1, 192 sillas giradas de costado y ausencia visual de todos los escritorios instanciados en E5, E6 y E7.
+- Solución técnica propuesta: Regenerar/corregir `width`/`depth` (`~1.65 × 0.68`) y `rotationY` (`~1.2973` / `-1.8443`) de `FURN_E5/E6/E7` y orientar `facingYaw` de `SEAT_E5/E6/E7` hacia `-X` en `campus-interactables.json`.
+
+[AUD-014] ALTO — Física/Mapa: Divergencia vertical cliente/servidor (`E4_Auditorio_4` faltante, huecos en `RES_F2/F3` y `Bus_Stop_*`)
+- Archivo/línea: `apps/client/src/components/3d/CharacterController.tsx:414-423`; `apps/client/src/components/3d/campusPhysics.ts:11-26, 131-162`; `packages/shared/src/constants/map.ts:879-941`; `packages/shared/src/constants/movement.ts:187-209`; `packages/shared/src/constants/campus-interactables.json:7369-7761` (`SEAT_E4_240..289`); `packages/shared/src/constants/campus-layout.json:13177-13245, 13815-13880`.
+- Problema concreto: (1) `E4_Auditorio_4` tiene 5 gradas escalonadas (`floorY: 0.47..1.11 m`) presentes en la malla `E4_Floor1` pero ausentes de `WALKABLE_SURFACES`: al levantarse de `SEAT_E4_240..289`, el servidor deja caer al jugador hasta `y = 0` (`y - groundY > 0.45`) mientras el cliente lo dibuja arriba; (2) En el corredor este de `RES` Pisos 2 y 3 (`x ≈ 82..84.5, z ≈ 8..15`), las losas de `WALKABLE_SURFACES` dejan huecos donde el servidor hace caer al jugador 3.5 m al Piso 1 mientras la malla cliente es continua; (3) `WALKABLE_PREFIXES` (`campusPhysics.ts:19`) incluye todo prefijo `Bus_Stop_`, tratando bancas/bordillos como superficie caminable solo en cliente.
+- Impacto en el jugador: Caídas inesperadas entre pisos en Residencia 2/3, desincronización visual/física en Auditorio 4 y al subirse a bancas de la parada del bus.
+- Solución técnica propuesta: Añadir las 5 plataformas escalonadas de `E4_Auditorio_4` y rellenar los huecos de `RES_F2_SLAB_*` / `RES_F3_SLAB_*` en `campus-layout.json`; acotar `WALKABLE_PREFIXES` en `campusPhysics.ts` exclusivamente a la plataforma base (`Bus_Stop_Plaza`, `Bus_Stop_Pad_`).
+
+[AUD-015] ALTO — Física/Asientos: `SeatService` permite sentarse atravesando muros, `nudgeForward` empuja dentro de mesas/bancas y difiere con cliente
+- Archivo/línea: `apps/server/src/services/SeatService.ts:55-78, 135-140`; `packages/shared/src/constants/map.ts:281-304` (`findNearestSeatPoint`); `apps/server/src/rooms/PurgeRoom.ts:929-941`; `apps/client/src/components/3d/CharacterController.tsx:408-412`.
+- Problema concreto: (1) Ni `findNearestSeatPoint` ni `toggleSeat` comprueban `campusSegmentFraction(player, seat) === 1`, permitiendo sentarse al otro lado de muros de `0.28 m`; (2) `standUpFromSeat(..., { nudgeForward: true })` da un paso frontal de `0.68 m` incluso en sillas que miran hacia su escritorio (ej. `SEAT_E3_201..216`, `SEAT_RES_DORM_*`) o frente a bancas (`SEAT_CAMPUS_BENCH_048` cruza `FURN_ENV_BENCH_24`); (3) Para no-gradas asigna `player.y = baseY` (`0.08` o `0.47..1.11`) sin pasar por `resolveWalkableGroundY`; (4) Cuando el jugador sentado intenta moverse o saltar, `PurgeRoom.ts:932` ejecuta `releasePlayerSeat(player, true)` y además entra en `simulateMovementTick` en el mismo tick, mientras `CharacterController` ignora `jump` en `isSeatedQuiet` si no hay movimiento XZ.
+- Impacto en el jugador: Posibilidad de traspasar paredes usando asientos pegados a muros, rebotes contra escritorios al levantarse con `E` y tirones de reconciliación al levantarse en movimiento.
+- Solución técnica propuesta: Validar `campusSegmentFraction === 1` en `findNearestSeatPoint` y `toggleSeat`; calcular salida segura detrás/al costado cuando el frente choca contra un `FURNITURE_COLLIDER`; normalizar `player.y` con `resolveWalkableGroundY` y ejecutar `continue` tras `releasePlayerSeat` por movimiento en `PurgeRoom.ts`.
+
+[AUD-016] ALTO — Física/IA: `campusSegmentFraction` atraviesa techos/losas de Piso 2/3 y `NpcAiService` navega solo con colliders/altura de Piso 1
+- Archivo/línea: `packages/shared/src/constants/map.ts:669-734` (`campusSegmentFraction`); `apps/server/src/services/NpcAiService.ts:32-76, 162, 221, 286-303`.
+- Problema concreto: (1) `CAMPUS_COLLIDERS` y `WALL_COLLIDERS` no incluyen las losas horizontales de Piso 2 y Piso 3, por lo que `campusSegmentFraction` devuelve `1` en vertical atravesando pisos/techos (`TEAM_MERGE_DISTANCE_M = 5 m`, detección NPC `10-18 m`, lanzamientos); (2) `NpcAiService` construye `blocked` filtrando `min.y <= 1.6 && max.y >= 0.1` (solo Piso 1), fija `y = 0.6` en `canWalk`/`formationSlot`/`applySeparation` y evalúa `pursue()` en 2D XZ.
+- Impacto en el jugador: Docentes en Piso 1 detectan o bloquean a jugadores del Piso 2 a través del techo, y los NPCs aliados que suben al Piso 2/3 esquivan muros inexistentes del Piso 1 mientras chocan contra los reales del nivel superior.
+- Solución técnica propuesta: Incorporar volúmenes horizontales de losa (`SLAB_*` excluyendo `STAIR_SHAFTS`) en `campusSegmentFraction`, filtrar por piso/delta `Y` en `pursue` y `Interactions`, y hacer que la rejilla/colisiones de `NpcAiService` evalúen el nivel `y` real del NPC.
+
+[AUD-017] ALTO — Cliente 3D/Cámara: Zona muerta en raycast de cámara (`near = 0.16`, `len <= 0.22`) y salto lateral hasta `1.32 m` en interiores
+- Archivo/línea: `apps/client/src/components/3d/campusPhysics.ts:182`; `apps/client/src/components/3d/CharacterController.tsx:478-524`.
+- Problema concreto: `raycastCampusCameraWalls` fija `camRaycaster.near = 0.16` y `freeRay` omite ese raycast cuando `len <= 0.22`. Al retroceder contra una pared trasera (`rawFree < 0.62`), `desiredLateral = shoulder + rearCompression * 0.38` empuja el hombro derecho de golpe hasta `1.32 m` manteniendo `camHeadDist >= 0.68 m`, de modo que `firstPersonRef.current = camHeadDist <= 0.22` casi nunca se activa al pegarse a una pared.
+- Impacto en el jugador: La cámara atraviesa tabiques cuando el origen del rayo queda a `< 0.16 m` del muro, o da un salto lateral brusco en interiores estrechos sin transicionar suavemente a primera persona.
+- Solución técnica propuesta: Fijar `camRaycaster.near = 0.01`, habilitar `raycastCampusCameraWalls` desde `len > 0.02`, colapsar `desiredLateral` hacia `0` proporcionalmente a `rawFree` con amortiguación exponencial y elevar el umbral `firstPersonRef` (~`0.35 m`).
+
+[AUD-018] ALTO — Cliente 3D/Assets: 19 peticiones 404 a `/models/animations/*.fbx` inexistentes y clip `"Victory"` faltante en `animations.glb`
+- Archivo/línea: `apps/client/src/utils/fbxAnimations.ts:13, 39-57, 265-306`; `apps/client/src/components/3d/MixamoAvatar.tsx:640-650, 928, 1047-1064, 1343-1358`.
+- Problema concreto: La carpeta `apps/client/public/models/animations/` no existe en el repositorio, pero `scanExtraFbxAnimations()` intenta descargar 17 claves (19 URLs contando candidatos alternos), produciendo 19 errores 404 en consola/red por sesión e incluyendo `FBXLoader` en el bundle JS. Adicionalmente, `animations.glb` contiene 24 clips pero carece de `"Victory"`, cayendo a `"Idle"`.
+- Impacto en el jugador: Tráfico fallido al entrar al juego, mayor tamaño de bundle JS y postura estática (`Idle`) en lugar de animación de victoria al ganar.
+- Solución técnica propuesta: Añadir el clip `Victory` a `animations.glb` y eliminar `scanExtraFbxAnimations()` / dependencia en tiempo de ejecución de `FBXLoader`.
+
+[AUD-019] ALTO — Rendimiento/Red: Precarga de 35.91 MiB antes del login y re-descarga de HDRI/campus al salir del autobús
+- Archivo/línea: `apps/client/src/App.tsx:14-35, 92-108`; `apps/client/src/components/3d/BusLobbyScene.tsx:300-304`; `apps/client/src/components/3d/SceneEnvironment.tsx:67-110`; `apps/client/src/utils/gltfLoader.ts:29-43`; `apps/client/src/components/3d/MixamoAvatar.tsx:1343-1351`; `apps/client/vite.config.ts:12-29`.
+- Problema concreto: `<Canvas>` y `BusLobbyScene` se montan inmediatamente detrás de `LoginScreen` y ejecutan `preloadCampusAndPropGlbs()` + `preloadMixamoAssets()`, descargando 77 archivos (`35.91 MiB`, incluyendo 13 personajes `.glb` sin compresión Draco = `17.78 MiB` y 36 texturas = `12.91 MiB`) antes de autenticar. Al pasar `BUS_TRANSIT -> PRE_PURGE`, `SceneRouter` desmonta y vuelve a montar `<SceneEnvironment>` y `<CampusModels>`, recargando `/hdris/campus_day.hdr` (`1.30 MiB`), recompilando PMREM y re-proyectando UVs en `318k` vértices. Además `vite.config.ts` deja `sourcemap: true` (`7.02 MiB` en `dist/assets/`) e `index-*.js` alcanza `600.8 KiB`.
+- Impacto en el jugador: Carga inicial muy pesada en conexiones móviles, consumo innecesario en pantalla de login y tirón notable al entrar al campus tras bajar del bus.
+- Solución técnica propuesta: Retrasar `<Canvas>` y la precarga masiva hasta completar login/ingreso al lobby, mantener `<SceneEnvironment>` y `<CampusModels>` montados fuera de la rama `if (isBus)` en `SceneRouter`, comprimir con Draco + WebP/KTX2 los `.glb` de personajes y desactivar sourcemaps públicos en build de producción.
+
+[AUD-020] ALTO — Cliente 3D/Rendimiento: Re-renders a 20 Hz, barras de vida duplicadas sobre NPCs, raycasts sin BVH y 413 draw calls del campus
+- Archivo/línea: `apps/client/src/components/3d/CharacterController.tsx:44-103, 144-150, 533-538`; `apps/client/src/components/3d/WorldItemsLayer.tsx:31, 84-89`; `apps/client/src/components/3d/campusPhysics.ts:132-205`; `apps/client/src/components/3d/CampusScene.tsx:105-128`; `apps/client/src/components/3d/OwnerMagicEffects.tsx:53-170, 264-275, 388-395, 532-546`; `apps/client/src/components/3d/NpcAvatar.tsx:46-50`.
+- Problema concreto: (1) `CharacterController` se suscribe al arreglo completo `players`, re-renderizando sin `React.memo` 20 veces/segundo toda la lista de avatares; además `RemoteAvatar` renderiza 2 `<planeGeometry>` propios por NPC duplicando la barra que ya dibuja `NpcAvatar`; (2) `WorldItemsLayer` crea un `new Set<string>()` y recorre los 702 `SEAT_POINTS` en cada frame (`60-144 FPS`); (3) `campusPhysics.ts` lanza hasta 4 raycasts/frame contra mallas sin BVH; (4) Los 4 GLBs del campus emiten 413 draw calls (+ sombra ≈ 800 draw calls) y `OwnerMagicEffects` usa hasta 64 `<sprite>` separados.
+- Impacto en el jugador: Caídas de FPS, tirones por GC y saturación de CPU/driver WebGL en portátiles y dispositivos móviles.
+- Solución técnica propuesta: Suscribir `CharacterController` solo a los IDs vivos leyendo transformaciones en `useFrame` + `memo`; omitir la barra duplicada de `RemoteAvatar` cuando `player.npcModel !== ""`; indexar `campusPhysics` con `three-mesh-bvh`; reutilizar el `Set` y reducir muestreo de asientos cuando no haya movimiento; agrupar partículas mágicas en `Points`/`InstancedMesh` y fusionar mallas estáticas por material en campus GLBs.
+
+[AUD-021] ALTO — UI/Controles: `touchMode` forzado en PC con pantalla táctil y atajos fatales del navegador activos (`Ctrl+W`, `Alt+Flechas`)
+- Archivo/línea: `apps/client/src/components/Hud.tsx:103-105` vs `apps/client/src/store/useGameStore.ts:192`; `apps/client/src/components/3d/CharacterController.tsx:41-47, 215-265`; `apps/client/src/components/3d/WorldItemsLayer.tsx:99-119`.
+- Problema concreto: (1) `Hud.tsx:104` sobrescribe `touchMode` al montar usando `|| navigator.maxTouchPoints > 0` (disparándose en portátiles Windows/Linux con pantalla táctil o driver virtual aunque `useGameStore` exigiera `pointer: coarse && maxTouchPoints > 0`); (2) `CharacterController` permite procesar `WASD`/flechas mientras `ctrlKey` o `altKey` están pulsados (agacharse con `Ctrl` / cámara 360° con `Alt`) sin `event.preventDefault()`, y `WorldItemsLayer` no filtra modificadores.
+- Impacto en el jugador: Usuarios de portátil con pantalla táctil quedan atrapados con controles móviles y sin guías de teclado; en PC pulsar `Ctrl+W` al agacharse y avanzar cierra la pestaña del navegador y `Alt+Flecha` retrocede en el historial sacando al jugador de la partida.
+- Solución técnica propuesta: Eliminar la sobrescritura con `||` en `Hud.tsx:104` respetando la detección `&&` y la preferencia manual; llamar `event.preventDefault()` para `GAME_MODIFIER_KEYS` cuando `ctrlKey`/`altKey` estén activos, filtrar modificadores en `WorldItemsLayer` y priorizar `C` (evitando sugerir `Ctrl+W`) en navegador estándar.
+
+[AUD-022] ALTO — UI/Móvil: Joysticks atascados sin `onPointerUp`/`onPointerCancel` y solapamientos graves de HUD en móvil
+- Archivo/línea: `apps/client/src/components/ui/MobileTouchControls.tsx:50-55, 79-86`; `apps/client/src/components/hud/hud.css:227-258, 334-404, 445-486`.
+- Problema concreto: `.stick-pad` y `.look-pad` omiten `onPointerUp` y `onPointerCancel` y llaman a `setPointerCapture` sin `try/catch`. En `hud.css`, en móvil vertical (`<= 640 px`) `.touch-actions` invade `.interaction-stack`, `.stance-pills` queda detrás del joystick izquierdo, `.practice-banner` tapa `.vitals`, `.rivalry-card` solapa `.kill-feed`, `.npc-vote-card` cubre métricas vitales y `.hotbar` de 5 ranuras carece de `overflow-x: auto`. En horizontal (`max-height: 560 px`), `.touch-actions` choca contra `.tactical-radar` y `.kill-feed`.
+- Impacto en el jugador: El stick táctil puede quedarse bloqueado caminando solo tras un gesto cancelado, y en pantallas móviles varios botones de acción/votación y barras quedan solapados o inusables.
+- Solución técnica propuesta: Envolver `setPointerCapture` en `try/catch`, añadir `onPointerUp` y `onPointerCancel` limpiando el puntero activo, apilar zonas del HUD móvil mediante contenedores flex relativos y dotar de `overflow-x: auto` a `.hotbar`.
+
+[AUD-023] ALTO — UI/Lobby: Soft-lock en `BusHUD` / `BusRoster` si todos los jugadores en lobby forman un mismo equipo
+- Archivo/línea: `apps/client/src/components/hud/BusHUD.tsx:68-95, 107-136`.
+- Problema concreto: Cuando 2 o más humanos aceptan hacer equipo dentro de `LOBBY_BUS` quedando en un solo bando (`sides < MIN_STARTING_SIDES`), ni `BusHUD` ni `BusRoster` ofrecen botón o mensaje de servidor para salir del equipo o disolverlo.
+- Impacto en el jugador: Incluso si todos marcan `"Listo"`, el autobús jamás inicia (`"Se necesitan 2 bandos rivales para salir"`) quedando bloqueados hasta que alguien abandone la sala o entre otro jugador.
+- Solución técnica propuesta: Añadir intención `TEAM_LEAVE` en servidor durante `LOBBY_BUS` y botón `"Salir del equipo"` en `BusHUD`/`BusRoster` cuando el jugador pertenezca a un equipo en el lobby.
+
+[AUD-024] ALTO — Red/Reconexión: Diálogo de reconexión en `Hud.tsx` inalcanzable y race condition en `disconnect()` durante conexión/reconexión
+- Archivo/línea: `apps/client/src/components/Hud.tsx:401-406`; `apps/client/src/store/useGameStore.ts:386-388`; `apps/client/src/App.tsx:108`; `apps/client/src/network/ColyseusClient.ts:492-549`.
+- Problema concreto: Al desconectarse, `useGameStore` fija `hasJoinedBus: false`, desmontando `<Hud />` (`App.tsx:108`) y haciendo inalcanzable el diálogo `"Conexión interrumpida / Reconectar"` de `Hud.tsx:401-406` (además `ColyseusClient` omite `onError` si cae en `LOBBY_BUS` o `BUS_TRANSIT`). Por otra parte, si `disconnect()`/`logout()` ocurre mientras `connect()` (`joinOrCreate`) o `attemptTemporaryReconnect()` está pendiente, la sala resuelta llama `attachRoom()` sobrescribiendo `leavingIntentionally = false` o deja sesión fantasma activa 30 s en servidor.
+- Impacto en el jugador: Caídas en lobby regresan silenciosamente al login y cancelaciones rápidas de login dejan al usuario bloqueado 30 s por `"Esta cuenta institucional ya está conectada"`.
+- Solución técnica propuesta: Emitir error al caer inesperadamente en lobby, eliminar o separar la UI de reconexión fuera de `<Hud />`, e introducir un contador `connectGeneration` en `ColyseusRoomClient` que aborte y llame `room.leave(true)` si `disconnect()` ocurrió mientras resolvía la promesa.
+
+[AUD-025] ALTO — Audio: `disable()` no detiene loops activos, cues descartados si `AudioContext` está `suspended` y carrera con `LoginScreen`
+- Archivo/línea: `apps/client/src/audio/AudioZoneManager.ts:109-150, 242-246`; `apps/client/src/components/LoginScreen.tsx:331-335`; `apps/client/src/App.tsx:48-52`.
+- Problema concreto: (1) `AudioZoneManager.disable()` baja `master.gain` a `0` pero no detiene ni libera `this.currentSound` (buffers del bus y osciladores siguen corriendo en `LoginScreen` o estando silenciado) ni comprueba `this.enabled` al completar `loadBuffer`; (2) En `play()`, si `ctx.state === "suspended"` (común en iOS/Android), inicia `ctx.resume()` pero descarta el cue inmediatamente (`if (ctx.state !== "running") return;`); (3) En `LoginScreen`, `audioZoneManager.enable().then(...)` compite con `AudioBridge` (`!joined -> disable()`).
+- Impacto en el jugador: Consumo de CPU/batería en segundo plano cuando el audio está apagado y pérdida de timbres/sirenas de fase en móvil si el contexto quedó suspendido.
+- Solución técnica propuesta: Detener `this.currentSound` en `disable()` y verificar `this.enabled` al resolver `loadBuffer`; inicializar/reanudar `AudioContext` síncronamente en el gesto de `onClick`; diferir reproducción breve tras `ctx.resume()` para cues críticos de fase.
+
+[AUD-026] ALTO — Seguridad: Desreferencia `Object.prototype`/`NaN` en `SeatService` y evasión de ban/kick/mantenimiento en reconexión 30 s
+- Archivo/línea: `packages/shared/src/constants/map.ts:227-242` (`SEAT_POINTS_BY_ID`); `apps/server/src/services/SeatService.ts:119-156`; `apps/server/src/rooms/PurgeRoom.ts:389-427, 495-525`.
+- Problema concreto: (1) `SEAT_POINTS_BY_ID` hereda de `Object.prototype` y `SeatService.toggleSeat` (`L127`) accede sin `Object.hasOwn`. Enviar `{ seatId: "toString" }` o `"constructor"` obtiene una función truthy, produciendo `NaN` en `getSeatFloorY` y `distXZ`/`diffY` (`NaN > X === false`), pasando el chequeo y corrompiendo `PlayerState` con `undefined`/`NaN`; (2) Al desconectarse un usuario no consentidamente (`onLeave`, ventana de 30 s), sale de `this.clients` pero permanece en `humanPlayers()`. `kickClient` y `disconnectNonAdmins` omiten agregar a `kickedSessionIds` si `client` no está en `this.clients`, y tras `allowReconnection` no se revalidan `kickedSessionIds`, `profile.banned` ni `gameEnabled`.
+- Impacto en el jugador: DoS/fallo de serialización de sala por jugador malicioso (`NaN`), y evasión de baneo, expulsión o cierre por mantenimiento mediante desconexión temporal.
+- Solución técnica propuesta: Usar `Object.hasOwn(SEAT_POINTS_BY_ID, trimmedId)` (o `Map`/`Object.create(null)`) y validar `Number.isFinite`; marcar `kickedSessionIds` sobre `humanPlayers()` aunque estén desconectados y revalidar ban/kick/mantenimiento inmediatamente tras `allowReconnection`.
+
+[AUD-027] ALTO — Seguridad: Inyección de `/` en correo/Firestore, IDOR en `/api/users/:userId` y ausencia de rate-limit IP + TOCTOU en OTP
+- Archivo/línea: `packages/shared/src/constants/auth.ts:21-33`; `apps/server/src/repositories/UserRepository.ts:432, 476..649`; `apps/server/src/httpApp.ts:59-97, 130-152`; `apps/server/src/services/AuthService.ts:89-91, 175-307`; `apps/server/src/services/MailService.ts:183-190`.
+- Problema concreto: (1) `EMAIL_FORMAT_RE` (`/^[^\s@]+@[^\s@]+\.[^\s@]+$/`) acepta `/`, `<`, `>`, bytes de control y `..`, usados directamente como ID de documento en Firestore (`col().doc(email)`) o `RCPT TO:<...>`, permitiendo provocar errores 500 o escribir en subcolecciones ocultas invisibles al ranking/baneo (también sin validar `:userId` en `/api/users/:userId`); (2) `GET /api/users/:userId` expone el `UserProfileRecord` completo (stats, `banned`, `banReason`) de cualquier usuario/admin a cualquier alumno autenticado; (3) `/api/auth/request-code` y `verify-code` carecen de rate-limit por IP, `lastSentByEmail` sufre TOCTOU (se registra tras `await sendOtpEmail`), `otpStore` no purga entradas vencidas y se expone `isExistingUser` y `banReason` sin validar propiedad del OTP.
+- Impacto en el jugador/operación: Cuota de correo bombardeada y crecimiento ilimitado de RAM, errores 500 o cuentas ocultas a baneo/leaderboard, y filtración de sanciones/estadísticas privadas de terceros.
+- Solución técnica propuesta: Restringir `EMAIL_FORMAT_RE` a caracteres ASCII válidos de email prohibiendo `/\<>;"` y caracteres de control; validar `:userId` y exigir `propio || isAdmin` en `/api/users/:userId`; aplicar rate-limit por IP, bloquear `lastSentByEmail` antes del envío, limpiar `otpStore` periódicamente y omitir `isExistingUser`/`banReason` antes de verificar OTP.
+
+================================================================================
+SEVERIDAD: MEDIO (15)
+================================================================================
+
+[AUD-028] MEDIO — Jugabilidad/Equipos: En fusiones `MERGE`, jugadores caídos entran como votantes y son expulsados del equipo por timeout
+- Archivo/línea: `apps/server/src/services/TeamService.ts:312-317, 447-450`.
+- Problema concreto: `createMergeProposal` para `"MERGE"` solo filtra `!npcModel` sin filtrar `member.isAlive`, por lo que compañeros muertos en el bando iniciador pasan a `pendingVoterIds`; si no votan en 10 s, `resolveMergeProposal` ejecuta `detachPlayer(...)` y los expulsa de su equipo.
+- Impacto en el jugador: Un compañero muerto queda huérfano sin equipo y no puede ser revivido en la Enfermería del Edificio 2.
+- Solución técnica propuesta: Excluir jugadores con `!member.isAlive` de `pendingVoterIds` en `MERGE` igual que hace `NPC_RECRUIT`.
+
+[AUD-029] MEDIO — Jugabilidad/Balance: Rotación de armas asigna armas pesadas (`CHAIR`, `MONITOR`, `ROBOT_ARM`) a NPCs rompiendo el TTK >= 10 s
+- Archivo/línea: `packages/shared/src/constants/npcs.ts:48-76, 250-283`.
+- Problema concreto: `NPC_ROTATABLE_WEAPONS` incluye todas las armas del catálogo salvo `BACKPACK` y `MEDKIT`. Si `rector_jimmy` (`1.50x`) recibe `CHAIR` (44 dmg), inflige `66` HP cada `6.63 s` (mata en 2 golpes / `6.63 s`, por debajo de los `>= 10 s` documentados); con `ROBOT_ARM`, `coordinator`/`teacher` y `rector_jimmy` también bajan de 10 s (`~7.99 s`).
+- Impacto en el jugador: Partidas con desbalance aleatorio extremo donde un docente elimina al jugador en < 7 segundos.
+- Solución técnica propuesta: Limitar `NPC_ROTATABLE_WEAPONS` a armas de daño moderado/calibrado (`damage <= 25`) o escalar el multiplicador de cooldown según el daño base del arma rotada.
+
+[AUD-030] MEDIO — Jugabilidad/Enfermería: Revivir a un NPC aliado reinicia su vida máxima a `100` (`BASE_HEALTH`)
+- Archivo/línea: `apps/server/src/services/ReviveService.ts:69-70`; `apps/server/src/rooms/PurgeRoom.ts:2041-2046`.
+- Problema concreto: `applyRevive` asigna `target.hp = BASE_HEALTH; target.maxHp = BASE_HEALTH;` sin revisar si el objetivo tiene `npcModel`.
+- Impacto en el jugador: Tras pagar 7 puntos para revivir a `Rosy Navarro` (220 HP), `Camila`/`Roberto` (170 HP) o un encargado (150 HP), regresan con solo 100 HP.
+- Solución técnica propuesta: Propagar `npcModel` en `RevivePlayerLike` y restaurar `npcStats(target.npcModel, target.teamId).hp`.
+
+[AUD-031] MEDIO — Jugabilidad/Combate: `crosshairTarget` sin filtro de aliado/rango bloquea golpes cercanos y lanzamientos
+- Archivo/línea: `apps/client/src/components/3d/CharacterController.tsx:137-152`; `apps/server/src/services/CombatService.ts:199-202, 268-277`.
+- Problema concreto: La retícula selecciona cualquier jugador vivo cercano al centro de pantalla sin verificar `teamId`, rango ni obstáculos; si apunta a un aliado detrás o un rival a > 8 m al lanzar `STONE`, el servidor rechaza la acción completa.
+- Impacto en el jugador: Golpes fallidos estando frente a un rival cuerpo a cuerpo o imposibilidad de lanzar piedras al frente cuando el puntero cruza a otro jugador lejano.
+- Solución técnica propuesta: Excluir compañeros del mismo `teamId`, objetivos fuera de rango efectivo y obstruidos por `campusSegmentFraction` al calcular `crosshairTarget` en cliente (y permitir lanzar `throwStone` al frente si el target quedó fuera de alcance).
+
+[AUD-032] MEDIO — Jugabilidad/Contenido: Los 3 docentes nuevos (`La_Rusa.fbx`, `Doñe.fbx`, `Teofilo.fbx`) no están integrados
+- Archivo/línea: `packages/shared/src/constants/npcs.ts:116-156`; `assets-src/mixamo/characters/{La_Rusa,Doñe,Teofilo}.fbx`; `apps/client/public/models/characters/`.
+- Problema concreto: Aunque los 3 `.fbx` existen en `assets-src/mixamo/characters/`, no han sido compilados a `.glb` (`la_rusa.glb`, `done.glb`, `teofilo.glb`) ni registrados en `NPC_CATALOG` ni en `npcVariants.ts`.
+- Impacto en el jugador: El plantel efectivo en campus sigue en 20 NPCs sin los 3 docentes adicionales.
+- Solución técnica propuesta: Validar rig/texturas con Blender, compilar los 3 `.glb` en `apps/client/public/models/characters/` y registrarlos en `npcs.ts` (y ajustar tests de conteo si aplica).
+
+[AUD-033] MEDIO — Física/Red: `latestInputs` sobreescribe múltiples inputs por tick y `projectMotion` colisiona antes de actualizar altura `Y`
+- Archivo/línea: `apps/server/src/rooms/PurgeRoom.ts:591-598`; `apps/client/src/components/3d/CharacterController.tsx:408-412`; `packages/shared/src/constants/movement.ts:170-188`.
+- Problema concreto: El cliente predice cada input de su cola acumulada, pero el servidor sobreescribe un solo `latestInputs` por jugador cada 50 ms (perdiendo el primer paso si llegan 2 paquetes juntos o repitiendo movimiento ante jitter hasta 250 ms). Además, `projectMotion` evalúa `resolveCampusCollisions` con la altura `Y` previa antes de actualizar `Y` con `resolveWalkableGroundY`.
+- Impacto en el jugador: Tirones (*rubber-banding*) leves en variaciones de FPS/latencia y 1 tick puntual de solapamiento horizontal al cambiar de altura sobre muebles.
+- Solución técnica propuesta: Procesar en servidor una cola acotada por secuencia (o acumulador equivalente) y re-evaluar colisión horizontal con la nueva altura `Y` al cambiar de cota.
+
+[AUD-034] MEDIO — Física/Bus: Desincronización de `elapsedMsRef`, teletransporte tras `BUS_TRANSIT -> PRE_PURGE` y `driverExit` duplicado
+- Archivo/línea: `apps/client/src/components/3d/BusLobbyScene.tsx:29, 195-214, 368-378`; `apps/server/src/rooms/PurgeRoom.ts:647, 660-681`; `packages/shared/src/constants/npcs.ts:261`; `packages/shared/src/constants/map.ts:327`.
+- Problema concreto: `BusLobbyScene` usa un temporizador local capado a `100 ms/frame` ignorando `busTransitStartedAt`; `exitPath` deja a los pasajeros en `Bus_Stop_Plaza` pero `beginPrePurge` reubica con `SPAWN_PLAYER_POINTS` (saltos de 5 a 20 m); además `NPC_AI.driverExit` (`{-56, 0, 129.8}`) y `DEFAULT_BUS_ROUTE.driverExit` difieren de `campus-layout.json` (`{-50.45, 0, 127.93}`), y `BUS_INTERIOR_FLOOR_Y = 0.77` está duplicado fuera de `shared`.
+- Impacto en el jugador: Salto visual de posición al entrar a Pre-Purga y corte de bajada si cae el framerate o se cambia de pestaña durante el tránsito.
+- Solución técnica propuesta: Sincronizar `elapsedMs` contra `busTransitStartedAt`, alinear los `SPAWN_PLAYER_POINTS` iniciales con el punto final sobre `Bus_Stop_Plaza` y unificar `driverExit`/`BUS_INTERIOR_FLOOR_Y` en `@purge/shared`.
+
+[AUD-035] MEDIO — Mapa/Colisiones: 8 asientos en `Jardin_E3_E4` (`SEAT_GARDEN_E3E4_550..557`) solapan muros duplicados de `1.5 m`
+- Archivo/línea: `packages/shared/src/constants/campus-layout.json:10733-10774` (`WALL_GARDEN_E3E4_27..30`); `packages/shared/src/constants/campus-interactables.json:4102-4143, 9625-9688` (`FURN_ENV_GARDEN_01..04`, `SEAT_GARDEN_E3E4_550..557`).
+- Problema concreto: Los muros `WALL_GARDEN_E3E4_27..30` (`height: 1.5`) están colocados exactamente encima de las bancas bajas `FURN_ENV_GARDEN_01..04` (`height: 0.87`) y sus 8 puntos de asiento.
+- Impacto en el jugador: Al sentarse el jugador queda superpuesto al muro de 1.5 m y las líneas de visión (`1.15 m`) quedan bloqueadas por encima de una banca de 0.87 m.
+- Solución técnica propuesta: Eliminar los 4 muros redundantes `WALL_GARDEN_E3E4_27..30` manteniendo los colliders de mobiliario `FURN_ENV_GARDEN_01..04`.
+
+[AUD-036] MEDIO — Cliente 3D: Colisión de cámara con gradas/escaleras, cuña en cuello en 1.ª persona y `MEDKIT`/arma en `Andy_Von_Doom.glb`
+- Archivo/línea: `apps/client/src/components/3d/campusPhysics.ts:192-203`; `apps/client/src/components/3d/CharacterController.tsx:491`; `apps/client/src/components/3d/MixamoAvatar.tsx:134-137, 788-792, 872, 1117-1120, 1245-1259, 1287-1292`.
+- Problema concreto: (1) `raycastCampusCameraWalls` golpea peldaños traseros de `Bleachers`/`_Stairs` al mirar arriba y losas superiores al mirar abajo; (2) Escalar el hueso `Head` a `0.0001` en mallas únicas (`alex`, `james`, `Andy_Von_Doom`) estira vértices compartidos del cuello frente a la cámara; (3) En `OwnerGlbRig`, el `MEDKIT` en mano no compensa los `-80°` Y de corrección de muñeca, y las armas equipadas desaparecen completamente mientras `Andy_Von_Doom` está sentado (`props.state === "seated"`).
+- Impacto en el jugador: Tirones de cámara en escaleras/gradas, artefactos geométricos si se entra en 1.ª persona con malla única, botiquín girado y arma invisible sentado en el dueño.
+- Solución técnica propuesta: Ignorar impactos horizontales cercanos de losas/escalones del propio apoyo en `raycastCampusCameraWalls`; ocultar la malla propia completa o usar máscara alpha en 1.ª persona; compensar la rotación Y del `MEDKIT` y mantener arma en mano al sentarse.
+
+[AUD-037] MEDIO — Cliente 3D/Rendimiento: Retraso de 1 frame en sombras + texel-snap en mundo, textura `facade_plaster/albedo.jpg` inútil y `AnimationMixer` vivo en cadáveres
+- Archivo/línea: `apps/client/src/components/3d/SceneEnvironment.tsx:122-161`; `apps/client/src/App.tsx:29-31`; `apps/client/src/utils/pbrTextures.ts:81-103`; `apps/client/src/utils/campusMaterials.ts:165-198, 374`; `apps/client/src/components/3d/CorpsesLayer.tsx:11-31`; `apps/client/src/components/3d/MixamoAvatar.tsx:788-799, 1117-1169`.
+- Problema concreto: (1) `PlayerFollowingSunLight` corre antes que `CharacterController` (1 frame de retraso) y hace snapping en XZ del mundo en lugar de ejes locales de la luz (shimmering diagonal); (2) `facade_plaster/albedo.jpg` (`241.7 KiB`) se descarga y sube a VRAM aunque siempre es sustituida por `getCleanWhitePlasterMap()`; (3) Los cadáveres persistentes siguen corriendo `AnimationMixer`, `Nameplate` (`getWorldPosition`/`distanceTo`) cada frame, y `OwnerGlbRig` recrea `resolveClip`/`play` dentro de `useFrame`.
+- Impacto en el jugador: Parpadeo sutil en sombras, 242 KiB extra de VRAM y pérdida gradual de FPS al acumularse muchos cadáveres en partida.
+- Solución técnica propuesta: Actualizar el `sun.target` con prioridad posterior al controlador en ejes locales de la cámara de sombra; añadir flag `skipAlbedo` para `facade_plaster`; congelar el mixer de cadáveres tras concluir el clip `death` y sacar `resolveClip`/`play` fuera de `useFrame`.
+
+[AUD-038] MEDIO — UI/Controles: Atajos bloqueados bajo `Ctrl`/`Alt`, conflicto `<kbd>R</kbd>`, `crouchToggled` residual, tabla/marcador incompletos y `AdminPanel` sobrescribiendo texto
+- Archivo/línea: `apps/client/src/components/hud/Interactions.tsx:84, 89-91, 136-142`; `apps/client/src/components/hud/InventoryHUD.tsx:23`; `apps/client/src/components/Hud.tsx:118, 141-144`; `apps/client/src/components/3d/CharacterController.tsx:221-237, 339`; `apps/client/src/components/AdminPanel.tsx:60-61, 93-99`; `apps/client/src/components/LeaderboardTable.tsx:67, 82-92`; `apps/client/src/components/hud/TacticalHUD.tsx:105-146`; `apps/client/src/components/3d/BusLobbyScene.tsx:440-462`; `apps/client/src/components/ui/MobileTouchControls.tsx:66, 99-105`.
+- Problema concreto: (1) Listeners de HUD retornan si `ctrlKey || altKey`, impidiendo curar (`H`), soltar (`G`), cambiar ranura (`2-5`) o votar (`Y/N`) mientras se mantiene `Ctrl` o `Alt`; (2) `Interactions.tsx` sigue mostrando `<kbd>R</kbd>` aunque `Onda Expansiva` capture `R`; (3) Pulsar `C` sentado activa `crouchToggled` y `Q` se envía sin comprobar cooldown; (4) En móvil, `.stick-pad` al 80% fuerza sprint levantando abruptamente al jugador agachado y volviéndolo a agachar al centrar; (5) `AdminPanel` sobrescribe `#admin-maint-msg` cada 5 s mientras se escribe; (6) `LeaderboardTable` omite la columna `Muertes` (3.er criterio de desempate), `Scoreboard` (`Tab`) recorta al Top 10 incluyendo los 20 NPCs, y `BusLobbyScene` deja clicables los asientos de ventana o con equipo.
+- Impacto en el jugador: UX confusa y acciones bloqueadas en combate/agachado/mantenimiento/ranking.
+- Solución técnica propuesta: Permitir atajos de HUD bajo `Ctrl`/`Alt`; ocultar `<kbd>R</kbd>` cuando `ownerWaveKeyR` esté activo; ignorar `C` sentado y chequear cooldown local en `Q`; deshabilitar auto-sprint móvil si `crouch` está activo; no sobrescribir `maintenanceInput` mientras tiene foco; añadir columna `Muertes` a `LeaderboardTable`, listar humanos completos en `Scoreboard` y deshabilitar asientos inválidos en `BusLobbyScene`.
+
+[AUD-039] MEDIO — Audio/Estado UI: Solapamiento `school-bell` + `round-start`, doble SFX al atacar/caminar y timers sin limpiar en `useGameStore`
+- Archivo/línea: `apps/client/src/audio/useAudioEvents.ts:59-62, 104-127, 138-151`; `apps/client/src/store/useGameStore.ts:138-140, 415-429, 468-493`.
+- Problema concreto: En `PURGE_ACTIVE`, `useAudioEvents` dispara simultáneamente `school-bell` y la sirena `round-start`; la ventana fija de `150 ms` produce doble sonido (`hit` + `swing`) si el snapshot llega desfasado; alternar `walk`/`walk_back` dispara pasos sin cooldown mínimo; y `useGameStore` nunca cancela `notificationTimer`, `errorTimer` ni `announcementTimer` al limpiar/desconectar (ni limpia `announcement: null` en `disconnect()`).
+- Impacto en el jugador: Mezcla de audio sucia en inicio de Purga/golpes y anuncios antiguos o desaparición prematura de alertas tras desconectarse.
+- Solución técnica propuesta: Usar solo `school-bell` en `PURGE_ACTIVE`, ligar supresión de `swing` al timestamp/cooldown, aplicar debounce mínimo en pasos y centralizar limpieza de timers + `announcement: null` en `disconnect()`/`logout()`/`clearToasts()`.
+
+[AUD-040] MEDIO — Seguridad/Persistencia: CORS permisivo por defecto, fallback silencioso a `InMemory` en producción y escrituras Firestore no transaccionales
+- Archivo/línea: `apps/server/src/httpApp.ts:26-34`; `apps/server/src/index.ts:22-25`; `apps/server/src/config/firebase.ts:32-62`; `apps/server/src/repositories/UserRepository.ts:426-547`; `apps/server/src/services/AdminService.ts:62-102`; `apps/server/src/rooms/PurgeRoom.ts:2092-2142`.
+- Problema concreto: (1) Si `CORS_ORIGIN` y `CLIENT_ORIGIN` están vacíos, `httpApp.ts:28` activa `cors({ origin: true, credentials: true })` incluso en producción; (2) Si Firebase falla al iniciar, `firebase.ts` degrada en silencio a repositorios `InMemory` aun con `NODE_ENV=production`; (3) `FirestoreUserRepository.getOrCreateByEmail` y `setBanStatus` hacen lectura seguida de escritura (`set(..., { merge: true })`) fuera de `db.runTransaction` (pudiendo pisar XP o baneos concurrentes), `FirestoreGameStateRepository` cachea sin TTL y `persistMatchEnd` no es atómico ni idempotente por `matchId`.
+- Impacto en el jugador/operación: Riesgo de pérdida silenciosa de cuentas/estadísticas en reinicios de Render, corrupción de XP/baneos por concurrencia y CORS abierto por omisión de entorno.
+- Solución técnica propuesta: Exigir `corsOrigins.length > 0` y Firebase inicializado en `NODE_ENV === "production"`, envolver `getOrCreateByEmail`/`setBanStatus` en `db.runTransaction`, añadir caché con TTL en `FirestoreGameStateRepository` y guardar marca de `matchId` procesado para idempotencia.
+
+[AUD-041] MEDIO — Seguridad/Escala: Escaneo completo de colección en `leaderboard` (incluye baneados y emails), doble sesión en `onJoin` y spam de escrituras de apariencia
+- Archivo/línea: `apps/server/src/repositories/UserRepository.ts:360-366, 498-509, 627-638`; `packages/shared/src/types/profile.ts:135-174`; `apps/server/src/rooms/PurgeRoom.ts:130-139, 173-197, 272-307`; `apps/server/src/services/RoomAccessService.ts:6-27`.
+- Problema concreto: (1) `FirestoreUserRepository.getLeaderboard` ejecuta `col().get()` descargando **todos** los usuarios en cada request, sin filtrar `banned === true` y retornando el `email` completo (exponiendo correos personales de `ADMIN_EMAILS`/`ALLOWED_EXTRA_EMAILS`); (2) En `onJoin`, la comprobación `duplicate` corre antes del `await updateDisplayName` y el registro en `state.players` ocurre después, permitiendo doble conexión concurrente de la misma cuenta; (3) `UPDATE_CHARACTER_APPEARANCE` permite hasta 6 escrituras/s por jugador directamente a Firestore sin verificar si la apariencia cambió ni aplicar cuota global de mensajes por cliente.
+- Impacto en el jugador/operación: Costes/latencia elevados en Firestore, tramposos baneados visibles en tabla, correos privados expuestos y posibles sesiones duplicadas en sala.
+- Solución técnica propuesta: Usar consulta ordenada con índice (`where("banned", "==", false)`) y caché TTL corto en leaderboard ocultando correos completos; reservar el email en un `Set` síncrono al inicio de `onJoin`; persistir apariencia solo cuando difiera del valor actual (o al confirmar/iniciar partida) y añadir cuota global en `RoomAccessService`.
+
+[AUD-042] MEDIO — Seguridad: Fuga de errores internos HTTP/SMTP/Brevo, revocación volátil en RAM, `DEV_FALLBACK_SECRET` estático y `ALLOW_DEBUG_COMMANDS` abierto
+- Archivo/línea: `apps/server/src/httpApp.ts:54-95, 118-286`; `apps/server/src/services/AuthService.ts:24, 91, 132-146, 207-212, 358-387`; `apps/server/src/services/MailService.ts:206, 231, 305`; `apps/server/src/services/RoomAccessService.ts:29-35`; `apps/server/src/rooms/PurgeRoom.ts:134, 1547-1561`.
+- Problema concreto: (1) Todos los `catch` en `httpApp.ts` responden `error.message` (en `request-code` exponen host/puerto SMTP o respuestas de Brevo) y falta middleware de error JSON para `SyntaxError` de `express.json()`; (2) `revokedTokens` vive solo en memoria (`Map`), por lo que reiniciar Render reactiva tokens cerrados de 30 días (y ban/unban no revoca tokens previos); (3) `DEV_FALLBACK_SECRET` es un literal fijo público si `NODE_ENV` no es exactamente `"production"`; (4) `ALLOW_DEBUG_COMMANDS=true` habilita `debug_start_purge`/`debug_skip_phase` a cualquier estudiante conectado sin verificar `isOwnerAdmin`.
+- Impacto en seguridad: Reconocimiento de proveedor SMTP/infraestructura, reuso de sesiones tras logout/reinicio y potencial salto de fases por usuarios normales si `ALLOW_DEBUG_COMMANDS` queda activo.
+- Solución técnica propuesta: Devolver errores HTTP genéricos manteniendo detalle en log y añadir middleware de error Express JSON; persistir revocaciones/`tokensValidAfter` en Firestore; generar secreto efímero `randomBytes(32)` fuera de `"production"` exigiendo `AUTH_SECRET` en todo entorno distinto de `development`/`test`; restringir comandos debug a `isOwnerAdmin` y `NODE_ENV !== "production"`.
+
+================================================================================
+SEVERIDAD: BAJO (6)
+================================================================================
+
+[AUD-043] BAJO — Documentación/Estado Servidor: Divergencias en `AGENTS.md`/JSDoc, conteo `playersCount` con NPCs, feedback de esquive y reset de `attackStyle`
+- Archivo/línea: `AGENTS.md`; `packages/shared/src/constants/balance.ts:12, 55-64`; `packages/shared/src/constants/npcs.ts:328`; `apps/server/src/rooms/schema/GameState.ts:20`; `apps/server/src/rooms/PurgeRoom.ts:866, 897-911, 1062, 1666-1688, 2063`; `apps/server/src/services/NpcAiService.ts:414`.
+- Problema concreto: `AGENTS.md` cita Purga de `300000 ms` y regla de mochilas `getBackpackCount` (el código vigente usa `180_000 ms` y `getMatchBackpackCount`), JSDoc de `selectDynamicNpcSpawns` aún menciona `"13 NPCs"`, `syncPlayersCount()` cuenta los 20 NPCs dentro de `GameState.playersCount`, esquivar a un NPC no envía `"¡Esquivado!"` al jugador, las bajas realizadas por NPCs aliados no suman puntos vía `awardKill`, `resetMatchToLobby` no limpia `p.attackStyle = "melee"`, y el comportamiento de salida del bus en `"chofer"` (`NpcAiService:414`) casi nunca se cumple tras spawns dinámicos.
+- Impacto: Confusión documental/telemetría, contador de jugadores inflado durante gameplay y ausencia menor de feedback al esquivar ataques de NPCs.
+- Solución técnica propuesta: Actualizar `AGENTS.md`/comentarios a los valores actuales, contar solo humanos en `playersCount`, enviar feedback de esquive en `tickNpcs`, decidir/unificar criterio de kills de aliados y restablecer `attackStyle` al volver al lobby.
+
+[AUD-044] BAJO — Mapa/Física: 4 `FURNITURE_COLLIDERS` de espesor cero y exclusión de terreno exterior en cámara
+- Archivo/línea: `packages/shared/src/constants/campus-interactables.json:1099-1131, 1616-1626` (`FURN_E3_099..101`, `FURN_E4_146`); `apps/client/src/components/3d/campusPhysics.ts:186-199`.
+- Problema concreto: Cuatro entradas en E3/E4 Piso 1 tienen `depth: 0` o `width: 0` (excluidas de OBB útil y del instanciado en cliente); además `raycastCampusCameraWalls` ignora `Ground_Terrain` y `Walkways_Concrete` ante pendientes fuertes mirando hacia arriba.
+- Impacto: 3 pupitres no instanciados en E3 y recorte puntual de cámara bajo el césped en bordes/foso al mirar hacia arriba.
+- Solución técnica propuesta: Corregir las dimensiones (`>= 0.5 m`) de `FURN_E3_099..101` y `FURN_E4_146` en `campus-interactables.json`, añadir aserción `> 0` en tests e incluir terreno/caminos cuando el rayo apunte hacia superficie descendente.
+
+[AUD-045] BAJO — Cliente 3D: Código y assets legacy huérfanos y `bottomY` desajustado en `MONITOR`/`ROBOT_ARM`
+- Archivo/línea: `apps/client/src/components/3d/{CampusBuilding.tsx,LowPoly.tsx,StreetProps.ts,WorldColliders.tsx}`; `apps/client/src/utils/proceduralTextures.ts`; `apps/client/public/models/bus.glb` (`406.2 KiB`); `apps/client/src/components/3d/InstancedFoliage.tsx:177`; `InstancedClassroomFurniture.tsx:165`; `ItemModel.tsx:135-149, 171`.
+- Problema concreto: Cinco módulos 3D legacy y `bus.glb` permanecen en el repositorio sin ninguna importación activa; tres funciones `preload*` exportadas tampoco se invocan; y `MONITOR`/`ROBOT_ARM` tienen `bottomY` (`-0.195` / `-0.297`) desajustado 6-8 cm respecto a su `.glb` (`-0.108` / `-0.231`).
+- Impacto: 406 KiB de modelo muerto en `public/`, mantenimiento innecesario y leve desplazamiento vertical en el suelo para `MONITOR` y `ROBOT_ARM`.
+- Solución técnica propuesta: Eliminar archivos legacy/huérfanos (`bus.glb` y componentes procedurales sin uso) y corregir `bottomY` de `MONITOR` y `ROBOT_ARM` en `ItemModel.tsx`.
+
+[AUD-046] BAJO — UI/Controles: Falta `pointerlockerror`, `Tab` en bus, textos incompletos en `Settings.tsx` y bordes de modal/login
+- Archivo/línea: `apps/client/src/components/3d/CharacterController.tsx:287, 306-315`; `apps/client/src/components/Hud.tsx:113, 136-139`; `apps/client/src/components/hud/Settings.tsx:35-40`; `apps/client/src/components/LoginScreen.tsx:163, 188`.
+- Problema concreto: `CharacterController` no escucha el evento `pointerlockerror` del documento; `Tab` intercepta la navegación con `!transit` en `LOBBY_BUS` abriendo marcador vacío; `Settings.tsx` omite `E` sentarse/levantarse, `V` revivir y flechas; `panel === "revive"` permanece abierto si ya no quedan caídos; y `"Cambiar"` correo en `LoginScreen` conserva los 60 s de espera para la nueva dirección.
+- Impacto: Pequeñas fricciones en usabilidad de escritorio y login.
+- Solución técnica propuesta: Añadir listener `pointerlockerror`, restringir `Tab` a fases de campus, actualizar ayuda en `Settings.tsx`, cerrar `revive` al quedar 0 compañeros caídos y reiniciar `resendSeconds` al cambiar de correo.
+
+[AUD-047] BAJO — Audio: Timers de `crossfadeTo` y fuentes SFX temporales sin liberar en `dispose()`/`onended`
+- Archivo/línea: `apps/client/src/audio/AudioZoneManager.ts:163-207, 297-318, 346-358`.
+- Problema concreto: Los `setTimeout` de `crossfadeTo` no se cancelan al ejecutar `dispose()` y los nodos efímeros de `playDecoded`/`playFallbackTone` no adjuntan `onended` para desconectarse del grafo Web Audio.
+- Impacto: Posible retención gradual de nodos en navegadores móviles tras sesiones muy largas y timers huérfanos al desmontar.
+- Solución técnica propuesta: Guardar los IDs de timeout en un `Set` y limpiarlos en `dispose()`; desconectar fuente/ganancia dentro de `onended`.
+
+[AUD-048] BAJO — Seguridad/Protocolo: Cabeceras HTTP faltantes, BiDi en `displayName`, downgrade `STARTTLS`, timeout Brevo, `yaw` no acotado y mantenimiento ranked
+- Archivo/línea: `apps/server/src/httpApp.ts:23-35`; `packages/shared/src/constants/auth.ts:100-104`; `apps/server/src/services/MailService.ts:160-170, 211-235`; `packages/shared/src/constants/movement.ts:48-50`; `apps/server/src/services/AuthService.ts:74-78`; `apps/server/src/rooms/PurgeRoom.ts:375-377, 408-427`; `apps/client/src/store/useGameStore.ts:413, 478`.
+- Problema concreto: Faltan `x-powered-by` deshabilitado y cabeceras `nosniff`/`X-Frame-Options`/`CSP`; `sanitizeDisplayName` permite caracteres de control/BiDi (`\u202E`, `\x1B`) y nombres de NPC/`Admin`; `sendViaSmtp` permite enviar credenciales en texto plano si falla `STARTTLS` y `sendViaBrevo` carece de `AbortSignal.timeout`; `sanitizeYaw` acepta finitos extremos (`1e300`); `randomInt(100000, 1000000)` omite `000000-099999`; activar mantenimiento en partida Ranked puede otorgar victoria automática al admin restante; y `refreshLeaderboard`/`onError` en cliente dependen de texto literal para 403/mantenimiento.
+- Impacto: Menor superficie defensiva y casos borde poco frecuentes.
+- Solución técnica propuesta: Añadir cabeceras HTTP seguras, filtrar caracteres de control/BiDi en `sanitizeDisplayName`, exigir TLS estricto en SMTP + timeout en Brevo, normalizar `yaw` a `[-π, π]`, usar `randomInt(0, 1_000_000).padStart(6, "0")` y anular resultado Ranked si se cierra por mantenimiento.
+
+--------------------------------------------------------------------------------
+3. CHECKLIST FINAL DE SEGUIMIENTO
+--------------------------------------------------------------------------------
+[PENDIENTE] AUD-001 — PhaseCleanup borra el mensaje de error al regresar a LOBBY_BUS/LoginScreen
+[PENDIENTE] AUD-002 — ItlaBusModel calcula Door_Front en mundo si carga bajo Suspense tras moverse el bus
+[PENDIENTE] AUD-003 — Variantes Camila Almonte y Roberto Alcántara mezclan espacio mundo vs local
+[PENDIENTE] AUD-004 — Fuga GPU y envBinding.ts sin dispose/unregisterEnvMaterial en CampusScene/ItemModel/BusLobbyScene
+[PENDIENTE] AUD-005 — MedkitService bloqueado en Piso 2/3, gradas y escaleras (player.y > 0)
+[PENDIENTE] AUD-006 — dropPosition y canPickupDistance/WorldItemsLayer ignoran la altura Y entre pisos
+[PENDIENTE] AUD-007 — Abandono en BUS_TRANSIT Ranked deja 1 jugador sumando victoria Ranked vs NPCs
+[PENDIENTE] AUD-008 — Eliminados que salen antes de MATCH_END evaden muertes y pierden XP/kills
+[PENDIENTE] AUD-009 — Cancelar propuestas con NPC al iniciar Purga deja equipos huérfanos de 1 jugador
+[PENDIENTE] AUD-010 — magic_area atraviesa muros sólidos y losas entre Piso 1 y Piso 2
+[PENDIENTE] AUD-011 — Esquive (dodge) sin gravedad/suelo, permite atacar inmune y choca con SEAT_TOGGLE
+[PENDIENTE] AUD-012 — WALL_ED3_F2_17 bloquea por completo el pasillo sur de Edificio 3 Piso 2
+[PENDIENTE] AUD-013 — Muebles y 192 asientos E5/E6/E7 mal rotados (8 asientos bloqueados y 144 escritorios omitidos)
+[PENDIENTE] AUD-014 — Divergencia vertical: falta E4_Auditorio_4, huecos RES_F2/F3 y Bus_Stop_* en campusPhysics
+[PENDIENTE] AUD-015 — SeatService sin chequeo de paredes (LOS), rebote de nudgeForward y desajuste al levantarse
+[PENDIENTE] AUD-016 — campusSegmentFraction atraviesa losas Piso 2/3 y NpcAiService navega solo en Piso 1
+[PENDIENTE] AUD-017 — Cámara con zona muerta near=0.16 / len<=0.22 y salto lateral abrupto hasta 1.32 m
+[PENDIENTE] AUD-018 — 19 peticiones 404 a /models/animations/*.fbx inexistentes y clip Victory faltante
+[PENDIENTE] AUD-019 — Precarga de 35.91 MiB pre-login, re-montaje HDRI/campus y sourcemaps de 7.02 MiB en dist
+[PENDIENTE] AUD-020 — Re-renders 20 Hz, barras NPC duplicadas, raycasts sin BVH, 702 asientos/frame y 413+64 draw calls
+[PENDIENTE] AUD-021 — touchMode forzado en PC táctil y atajos fatales Ctrl+W / Alt+Flechas sin preventDefault
+[PENDIENTE] AUD-022 — Joysticks táctiles atascados (sin PointerUp/Cancel) y colisiones del HUD móvil
+[PENDIENTE] AUD-023 — Soft-lock en BusHUD/BusRoster si todos los jugadores se unen a un único equipo
+[PENDIENTE] AUD-024 — Diálogo de reconexión inalcanzable y race condition en disconnect() durante connect/reconnect
+[PENDIENTE] AUD-025 — AudioZoneManager.disable() mantiene loops activos y pérdida de cues con contexto suspended
+[PENDIENTE] AUD-026 — Prototipo Object/NaN en SEAT_POINTS_BY_ID y evasión ban/kick/mantenimiento en reconexión 30 s
+[PENDIENTE] AUD-027 — Inyección / en email/Firestore, IDOR /api/users/:userId y falta rate-limit IP + TOCTOU OTP
+[PENDIENTE] AUD-028 — Compañeros muertos incluidos como votantes en MERGE y expulsados tras 10 s
+[PENDIENTE] AUD-029 — NPC_ROTATABLE_WEAPONS asigna armas pesadas rompiendo el TTK >= 10 s
+[PENDIENTE] AUD-030 — Revivir NPC aliado en Enfermería reinicia su maxHp a 100
+[PENDIENTE] AUD-031 — crosshairTarget sin filtro de aliado/alcance bloquea ataques cercanos o lanzamientos
+[PENDIENTE] AUD-032 — Tres docentes nuevos (La_Rusa.fbx, Doñe.fbx, Teofilo.fbx) sin compilar ni registrar
+[PENDIENTE] AUD-033 — latestInputs sobreescribe ráfagas y projectMotion colisiona antes de actualizar Y
+[PENDIENTE] AUD-034 — Reloj local en BUS_TRANSIT, salto visual a SPAWN_PLAYER_POINTS y driverExit duplicado
+[PENDIENTE] AUD-035 — 8 asientos en Jardin_E3_E4 solapan muros duplicados WALL_GARDEN_E3E4_27..30
+[PENDIENTE] AUD-036 — Cámara colisiona con gradas, cuña en cuello en 1.ª persona y MEDKIT/armas sentado en Andy_Von_Doom
+[PENDIENTE] AUD-037 — Retraso de 1 frame / texel-snap en sombras, albedo sin uso (242 KiB) y mixer vivo en cadáveres
+[PENDIENTE] AUD-038 — Atajos bloqueados bajo Ctrl/Alt, conflicto <kbd>R</kbd>, crouchToggled/Q, AdminPanel, Leaderboard/Scoreboard/Bus
+[PENDIENTE] AUD-039 — Solapamiento school-bell/round-start, doble SFX ataque/pasos y timers no cancelados en useGameStore
+[PENDIENTE] AUD-040 — CORS permisivo por defecto, fallback InMemory silencioso en prod y Firestore no transaccional
+[PENDIENTE] AUD-041 — Escaneo total de leaderboard (con baneados/emails), doble sesión onJoin y spam de apariencia a Firestore
+[PENDIENTE] AUD-042 — Fuga de errores internos HTTP/MailService, revokedTokens volátil, DEV_FALLBACK_SECRET y ALLOW_DEBUG_COMMANDS
+[PENDIENTE] AUD-043 — Inconsistencias AGENTS.md/JSDoc, playersCount con NPCs, feedback esquive NPC y reset attackStyle
+[PENDIENTE] AUD-044 — 4 muebles con dimensión 0 (E3/E4) y exclusión de terreno exterior en raycast de cámara
+[PENDIENTE] AUD-045 — Componentes 3D/assets legacy huérfanos (bus.glb, CampusBuilding, etc.) y bottomY de MONITOR/ROBOT_ARM
+[PENDIENTE] AUD-046 — Falta pointerlockerror, Tab en bus, textos Settings.tsx, modal revive vacío y cooldown en LoginScreen
+[PENDIENTE] AUD-047 — Timers de crossfadeTo y nodos SFX temporales sin liberar en dispose()/onended
+[PENDIENTE] AUD-048 — Cabeceras HTTP, BiDi en displayName, downgrade STARTTLS, timeout Brevo, sanitizeYaw y borde ranked

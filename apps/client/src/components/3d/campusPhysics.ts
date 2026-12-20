@@ -1,5 +1,5 @@
 import { WALKABLE_MAX_STEP_UP_M, WALKABLE_RAY_ORIGIN_OFFSET_M } from "@purge/shared";
-import { Matrix3, Mesh, Object3D, Raycaster, Vector3 } from "three";
+import { Box3, Matrix3, Mesh, Object3D, Raycaster, Vector3 } from "three";
 
 /**
  * Registro ligero de mallas del campus ITLA cargadas desde los 4 `.glb`.
@@ -61,16 +61,39 @@ export function isFlatGroundMeshName(name: string): boolean {
   );
 }
 
+interface CachedMeshEntry {
+  readonly mesh: Mesh;
+  readonly box: Box3;
+  readonly name: string;
+}
+
 const walkableSet = new Set<Mesh>();
 const wallSet = new Set<Mesh>();
 let walkableCache: Object3D[] = [];
 let wallCache: Object3D[] = [];
+let walkableEntries: CachedMeshEntry[] = [];
+let wallEntries: CachedMeshEntry[] = [];
+const candidateScratch: Object3D[] = [];
 let dirty = false;
+
+function buildEntries(set: Set<Mesh>): CachedMeshEntry[] {
+  const entries: CachedMeshEntry[] = [];
+  for (const mesh of set) {
+    mesh.updateWorldMatrix(true, false);
+    const box = new Box3().setFromObject(mesh);
+    if (!box.isEmpty()) {
+      entries.push({ mesh, box, name: mesh.name || mesh.parent?.name || "" });
+    }
+  }
+  return entries;
+}
 
 function rebuildCaches(): void {
   if (!dirty) return;
   walkableCache = Array.from(walkableSet);
   wallCache = Array.from(wallSet);
+  walkableEntries = buildEntries(walkableSet);
+  wallEntries = buildEntries(wallSet);
   dirty = false;
 }
 
@@ -136,14 +159,35 @@ export function sampleWalkableHeight(
   maxStepUp: number = WALKABLE_MAX_STEP_UP_M,
 ): number | null {
   rebuildCaches();
-  if (walkableCache.length === 0) return null;
+  if (walkableEntries.length === 0) return null;
 
-  downOrigin.set(x, currentY + WALKABLE_RAY_ORIGIN_OFFSET_M, z);
+  const originY = currentY + WALKABLE_RAY_ORIGIN_OFFSET_M;
+  const minY = originY - (WALKABLE_RAY_ORIGIN_OFFSET_M + 4.2);
+
+  // Broadphase AABB en XZ+Y para filtrar ~95% de las mallas antes de lanzar el raycast por triángulos.
+  candidateScratch.length = 0;
+  for (let i = 0; i < walkableEntries.length; i += 1) {
+    const e = walkableEntries[i];
+    if (
+      x < e.box.min.x - 0.05 ||
+      x > e.box.max.x + 0.05 ||
+      z < e.box.min.z - 0.05 ||
+      z > e.box.max.z + 0.05 ||
+      e.box.max.y < minY ||
+      e.box.min.y > originY + 0.05
+    ) {
+      continue;
+    }
+    candidateScratch.push(e.mesh);
+  }
+  if (candidateScratch.length === 0) return null;
+
+  downOrigin.set(x, originY, z);
   downRaycaster.set(downOrigin, downDir);
   downRaycaster.near = 0.01;
   downRaycaster.far = WALKABLE_RAY_ORIGIN_OFFSET_M + 4.2;
 
-  const hits = downRaycaster.intersectObjects(walkableCache, false);
+  const hits = downRaycaster.intersectObjects(candidateScratch, false);
   let bestY = -Infinity;
   const maxAllowedY = currentY + maxStepUp + 0.03;
 
@@ -165,10 +209,11 @@ export function sampleWalkableHeight(
 }
 
 const camRaycaster = new Raycaster();
+const camHitTmp = new Vector3();
 
 /**
  * Raycast 3D contra paredes/estructuras del campus (`*_Shell`, `ENV_*`, `ANFI_MuralWall`, `*_Floor*`)
- * para evitar que la cámara en tercera persona atraviese paredes o puertas.
+ * con pre-filtrado por AABB mundial para evitar que la cámara atraviese paredes, losas o terreno exterior.
  */
 export function raycastCampusCameraWalls(
   origin: Vector3,
@@ -176,51 +221,104 @@ export function raycastCampusCameraWalls(
   maxDistance: number,
 ): number | null {
   rebuildCaches();
-  if (wallCache.length === 0 && walkableCache.length === 0) return null;
+  if (wallEntries.length === 0 && walkableEntries.length === 0) return null;
 
   camRaycaster.set(origin, direction);
-  camRaycaster.near = 0.05;
+  camRaycaster.near = 0.01;
   camRaycaster.far = maxDistance;
+  const maxDistSq = maxDistance * maxDistance;
 
   let closest: number | null = null;
-  if (wallCache.length > 0) {
-    const wallHits = camRaycaster.intersectObjects(wallCache, false);
-    if (wallHits.length > 0) closest = wallHits[0].distance;
+  if (wallEntries.length > 0) {
+    candidateScratch.length = 0;
+    for (let i = 0; i < wallEntries.length; i += 1) {
+      const e = wallEntries[i];
+      if (
+        e.box.containsPoint(origin) ||
+        (camRaycaster.ray.intersectBox(e.box, camHitTmp) !== null &&
+          camHitTmp.distanceToSquared(origin) <= maxDistSq)
+      ) {
+        candidateScratch.push(e.mesh);
+      }
+    }
+    if (candidateScratch.length > 0) {
+      const wallHits = camRaycaster.intersectObjects(candidateScratch, false);
+      if (wallHits.length > 0) closest = wallHits[0].distance;
+    }
   }
-  // Comprobar muros interiores/losas en *_Floor1/2/3 y suelo exterior si la cámara mira hacia abajo.
-  if (walkableCache.length > 0) {
-    const floorHits = camRaycaster.intersectObjects(walkableCache, false);
+
+  // Comprobar muros interiores/losas en *_Floor1/2/3 y suelo exterior si la cámara apunta hacia abajo.
+  if (walkableEntries.length > 0) {
     const downward = direction.y < -0.04;
-    for (let i = 0; i < floorHits.length; i += 1) {
-      const h = floorHits[i];
-      const n = h.object.name || h.object.parent?.name || "";
+    candidateScratch.length = 0;
+    for (let i = 0; i < walkableEntries.length; i += 1) {
+      const e = walkableEntries[i];
+      const n = e.name;
       const isInteriorFloor = n.includes("_Floor") || n.includes("_Stairs") || n.includes("Bleachers");
-      const isExteriorGround =
-        n === "Ground_Terrain" ||
-        n === "Walkways_Concrete" ||
-        n === "Bus_Stop_Plaza" ||
-        n === "ANFI_Floor" ||
-        n.startsWith("Roads_");
-      if (!isInteriorFloor) {
-        if (!downward || !isExteriorGround || h.distance <= 0.35) continue;
-        if (h.face && h.face.normal.y <= 0.45) continue;
+      if (!isInteriorFloor && !downward) continue;
+      if (
+        e.box.containsPoint(origin) ||
+        (camRaycaster.ray.intersectBox(e.box, camHitTmp) !== null &&
+          camHitTmp.distanceToSquared(origin) <= maxDistSq)
+      ) {
+        candidateScratch.push(e.mesh);
       }
-      if (closest === null || h.distance < closest) {
-        closest = h.distance;
+    }
+    if (candidateScratch.length > 0) {
+      const floorHits = camRaycaster.intersectObjects(candidateScratch, false);
+      for (let i = 0; i < floorHits.length; i += 1) {
+        const h = floorHits[i];
+        const n = h.object.name || h.object.parent?.name || "";
+        const isInteriorFloor = n.includes("_Floor") || n.includes("_Stairs") || n.includes("Bleachers");
+        const isExteriorGround =
+          n === "Ground_Terrain" ||
+          n === "Walkways_Concrete" ||
+          n === "Bus_Stop_Plaza" ||
+          n === "ANFI_Floor" ||
+          n.startsWith("Roads_");
+        if (!isInteriorFloor) {
+          if (!downward || !isExteriorGround || h.distance <= 0.35) continue;
+          if (h.face && h.face.normal.y <= 0.45) continue;
+        } else if (
+          (n.includes("_Stairs") || n.includes("Bleachers")) &&
+          h.distance < 1.15 &&
+          h.face &&
+          h.face.normal.y > 0.7
+        ) {
+          // Ignorar huellas horizontales cercanas de escalones/gradas del propio apoyo para evitar tirones.
+          continue;
+        }
+        if (closest === null || h.distance < closest) {
+          closest = h.distance;
+        }
+        break;
       }
-      break;
     }
   }
   return closest;
 }
 
 const shadowFocusXZ = { x: -52.2, z: 129.2 };
+type ShadowTargetListener = (x: number, z: number) => void;
+const shadowTargetListeners = new Set<ShadowTargetListener>();
+
+/** Suscribe una cámara de sombra direccional para actualizarse en el mismo frame sin retraso. */
+export function subscribeShadowTarget(listener: ShadowTargetListener): () => void {
+  shadowTargetListeners.add(listener);
+  listener(shadowFocusXZ.x, shadowFocusXZ.z);
+  return () => {
+    shadowTargetListeners.delete(listener);
+  };
+}
 
 /** Actualiza el punto focal (x, z) que sigue la cámara de sombras solar cada frame. */
 export function setShadowTargetXZ(x: number, z: number): void {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
   shadowFocusXZ.x = x;
   shadowFocusXZ.z = z;
+  for (const listener of shadowTargetListeners) {
+    listener(x, z);
+  }
 }
 
 /** Obtiene el punto focal actual (x, z) para la cámara ortográfica de sombras del jugador. */

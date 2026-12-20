@@ -34,7 +34,7 @@ function normalizeServerUrl(rawUrl: string | undefined): string {
 
 export const SERVER_URL = normalizeServerUrl(import.meta.env.VITE_SERVER_URL);
 
-export type ConnectionStatus = "DISCONNECTED" | "CONNECTING" | "CONNECTED";
+export type ConnectionStatus = "DISCONNECTED" | "CONNECTING" | "RECONNECTING" | "CONNECTED";
 
 /** Snapshot de jugador para UI/render (cliente). */
 export interface PlayerSnapshot {
@@ -501,6 +501,7 @@ export class ColyseusRoomClient {
   private lastPhase: GamePhase = INITIAL_GAME_PHASE;
   private kickedByServer = false;
   private reconnecting = false;
+  private connectGeneration = 0;
 
   constructor(url: string = SERVER_URL) {
     this.url = url;
@@ -604,28 +605,37 @@ export class ColyseusRoomClient {
         this.lastPhase === "PURGE_PAUSE";
 
       if (inGameplay && this.reconnectionToken && !this.reconnecting) {
-        void this.attemptTemporaryReconnect(this.reconnectionToken, handlers);
+        void this.attemptTemporaryReconnect(this.reconnectionToken, handlers, this.connectGeneration);
         return;
       }
 
       this.reconnectionToken = null;
+      handlers.onError("Se perdió la conexión con la sala del ITLA.");
       handlers.onStatus("DISCONNECTED");
     });
   }
 
-  private async attemptTemporaryReconnect(token: string, handlers: PurgeRoomHandlers): Promise<void> {
+  private async attemptTemporaryReconnect(
+    token: string,
+    handlers: PurgeRoomHandlers,
+    generation: number,
+  ): Promise<void> {
     this.reconnecting = true;
-    handlers.onStatus("CONNECTING");
+    handlers.onStatus("RECONNECTING");
     handlers.onNotification?.("Conexión perdida · Reconectando a tu partida...");
     const delays = [1200, 2500, 4000, 5000, 6000];
     try {
       const client = new Client(this.url);
       for (const waitMs of delays) {
-        if (this.leavingIntentionally || this.kickedByServer) return;
+        if (generation !== this.connectGeneration || this.leavingIntentionally || this.kickedByServer) return;
         await new Promise((resolve) => window.setTimeout(resolve, waitMs));
-        if (this.leavingIntentionally || this.kickedByServer) return;
+        if (generation !== this.connectGeneration || this.leavingIntentionally || this.kickedByServer) return;
         try {
           const resumed = await client.reconnect<PurgeRoomStateLike>(token);
+          if (generation !== this.connectGeneration || this.leavingIntentionally || this.kickedByServer) {
+            void resumed.leave(true).catch(() => {});
+            return;
+          }
           this.reconnecting = false;
           this.attachRoom(resumed, handlers);
           handlers.onNotification?.("Reconectado a tu partida.");
@@ -637,9 +647,10 @@ export class ColyseusRoomClient {
     } finally {
       this.reconnecting = false;
     }
+    if (generation !== this.connectGeneration || this.leavingIntentionally) return;
     this.reconnectionToken = null;
-    handlers.onStatus("DISCONNECTED");
     handlers.onError("Se perdió la conexión con la partida.");
+    handlers.onStatus("DISCONNECTED");
   }
 
   async connect(handlers: PurgeRoomHandlers, options: JoinOptions): Promise<void> {
@@ -649,12 +660,19 @@ export class ColyseusRoomClient {
       handlers.onError("Debes iniciar sesión con tu correo institucional @itla.edu.do.");
       return;
     }
+    const generation = ++this.connectGeneration;
+    this.leavingIntentionally = false;
     handlers.onStatus("CONNECTING");
     try {
       const client = new Client(this.url);
       const room = await client.joinOrCreate<PurgeRoomStateLike>(ROOM_NAME, options);
+      if (generation !== this.connectGeneration || this.leavingIntentionally) {
+        void room.leave(true).catch(() => {});
+        return;
+      }
       this.attachRoom(room, handlers);
     } catch (error) {
+      if (generation !== this.connectGeneration || this.leavingIntentionally) return;
       this.room = null;
       this.reconnectionToken = null;
       handlers.onStatus("DISCONNECTED");
@@ -663,7 +681,9 @@ export class ColyseusRoomClient {
   }
 
   async disconnect(): Promise<void> {
+    this.connectGeneration += 1;
     this.leavingIntentionally = true;
+    this.reconnecting = false;
     this.reconnectionToken = null;
     const room = this.room;
     this.room = null;
@@ -717,6 +737,7 @@ export class ColyseusRoomClient {
   // Fase 4
   sendTeamMergeRequest(targetSessionId: string): void { this.send(CLIENT_MESSAGES.TEAM_MERGE_REQUEST, { targetSessionId }); }
   sendTeamMergeVote(proposalId: string, accept: boolean): void { this.send(CLIENT_MESSAGES.TEAM_MERGE_VOTE, { proposalId, accept }); }
+  sendTeamLeave(): void { this.send(CLIENT_MESSAGES.TEAM_LEAVE, {}); }
   sendReviveTeammate(targetSessionId: string): void { this.send(CLIENT_MESSAGES.REVIVE_TEAMMATE_REQUEST, { targetSessionId }); }
   sendResetMatchRequest(): void { this.send(CLIENT_MESSAGES.RESET_MATCH_REQUEST, {}); }
 }

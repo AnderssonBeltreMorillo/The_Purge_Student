@@ -1,7 +1,6 @@
 import {
   AnimationClip,
   Bone,
-  Material,
   Mesh,
   Object3D,
   Quaternion,
@@ -10,51 +9,9 @@ import {
   VectorKeyframeTrack,
   type KeyframeTrack,
 } from "three";
-import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 
 /** Altura estándar objetivo (en metros) para alinear Andy_Von_Doom.glb con alex.glb y el resto del plantel. */
 export const OWNER_TARGET_HEIGHT_M = 1.76;
-
-/** Claves lógicas de las animaciones FBX opcionales de respaldo en `/models/animations/`. */
-export type ExtraFbxAnimKey =
-  | "Standing 1H Magic Attack 01"
-  | "Standing 2H Magic Attack 03"
-  | "Standing 2H Magic Area Attack 02"
-  | "Crouching Idle"
-  | "Crouched Walking"
-  | "Dodging Back"
-  | "Hook Punch"
-  | "Mma Kick"
-  | "Walking Backwards"
-  | "Injured Walk Backwards"
-  | "Walking To Dying"
-  | "Zombie Reaction Hit"
-  | "Hit_Reaction"
-  | "Dying"
-  | "Jump"
-  | "Pick_Up"
-  | "Victory";
-
-/** Nombres de archivo Mixamo escaneados como respaldo en `/models/animations/` (ignora duplicados como `Jump (1).fbx`). */
-export const EXTRA_FBX_ANIM_CANDIDATES: Readonly<Record<ExtraFbxAnimKey, readonly string[]>> = {
-  "Standing 1H Magic Attack 01": ["Standing 1H Magic Attack 01.fbx"],
-  "Standing 2H Magic Attack 03": ["Standing 2H Magic Attack 03.fbx"],
-  "Standing 2H Magic Area Attack 02": ["Standing 2H Magic Area Attack 02.fbx"],
-  "Crouching Idle": ["Crouching Idle.fbx"],
-  "Crouched Walking": ["Crouched Walking.fbx"],
-  "Dodging Back": ["Dodging Back.fbx"],
-  "Hook Punch": ["Hook Punch.fbx"],
-  "Mma Kick": ["Mma Kick.fbx"],
-  "Walking Backwards": ["Walking Backwards.fbx"],
-  "Injured Walk Backwards": ["Injured Walk Backwards.fbx"],
-  "Walking To Dying": ["Walking To Dying.fbx"],
-  "Zombie Reaction Hit": ["Zombie Reaction Hit.fbx"],
-  Hit_Reaction: ["Hit_Reaction.fbx", "Hit Reaction.fbx"],
-  Dying: ["Dying.fbx"],
-  Jump: ["Jump.fbx"],
-  Pick_Up: ["Pick_Up.fbx", "Picking Up.fbx"],
-  Victory: ["Victory.fbx"],
-};
 
 export interface BoneRestMeta {
   readonly actualName: string;
@@ -207,19 +164,6 @@ export function retargetClipToRig(
   return new AnimationClip(nameOverride ?? clip.name, clip.duration, tracks);
 }
 
-/** Libera geometrías y materiales de un árbol FBX temporal tras extraer sus animaciones. */
-function disposeTempObject(root: Object3D): void {
-  root.traverse((obj) => {
-    if (obj instanceof Mesh) {
-      obj.geometry?.dispose();
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const mat of mats) {
-        if (mat instanceof Material) mat.dispose();
-      }
-    }
-  });
-}
-
 const glbMetaCache = new WeakMap<Object3D, SkeletonRestMeta>();
 export function getCachedSkeletonMeta(root: Object3D): SkeletonRestMeta {
   let meta = glbMetaCache.get(root);
@@ -228,79 +172,4 @@ export function getCachedSkeletonMeta(root: Object3D): SkeletonRestMeta {
     glbMetaCache.set(root, meta);
   }
   return meta;
-}
-
-const extraFbxAnims = new Map<ExtraFbxAnimKey, RetargetSourceClip | null>();
-const extraFbxListeners = new Set<() => void>();
-let extraScanStarted = false;
-let extraRevision = 0;
-
-function notifyExtraListeners(): void {
-  extraRevision += 1;
-  for (const fn of extraFbxListeners) fn();
-}
-
-export function subscribeExtraFbxAnims(listener: () => void): () => void {
-  extraFbxListeners.add(listener);
-  return () => {
-    extraFbxListeners.delete(listener);
-  };
-}
-
-export function getExtraFbxRevision(): number {
-  return extraRevision;
-}
-
-export function getLoadedExtraFbxAnim(key: ExtraFbxAnimKey): RetargetSourceClip | null {
-  return extraFbxAnims.get(key) ?? null;
-}
-
-function isLikelyFbxBuffer(buf: ArrayBuffer): boolean {
-  if (buf.byteLength < 24) return false;
-  const bytes = new Uint8Array(buf, 0, 24);
-  const head = String.fromCharCode(...bytes);
-  return head.startsWith("Kaydara FBX Binary") || head.includes("; FBX");
-}
-
-async function tryLoadFbxAnimation(key: ExtraFbxAnimKey): Promise<RetargetSourceClip | null> {
-  const candidates = EXTRA_FBX_ANIM_CANDIDATES[key];
-  const loader = new FBXLoader();
-
-  for (const filename of candidates) {
-    const url = encodeURI(`/models/animations/${filename}`);
-    try {
-      const res = await fetch(url);
-      const type = res.headers.get("content-type") ?? "";
-      if (!res.ok || type.includes("text/html")) continue;
-      const ab = await res.arrayBuffer();
-      if (!isLikelyFbxBuffer(ab)) continue;
-      const parsed = loader.parse(ab, "/models/animations/");
-      const rawClip = parsed.animations[0];
-      if (!rawClip) {
-        disposeTempObject(parsed);
-        continue;
-      }
-      const sourceMeta = captureSkeletonMeta(parsed);
-      const clip = rawClip.clone();
-      clip.name = key;
-      disposeTempObject(parsed);
-      return { clip, sourceMeta };
-    } catch {
-      // Fallback seguro si el archivo no existe o falla su decodificación.
-    }
-  }
-  return null;
-}
-
-/** Escanea de forma segura los `.fbx` disponibles en `/models/animations/` sin bloquear el arranque ni lanzar errores si faltan. */
-export function scanExtraFbxAnimations(): void {
-  if (extraScanStarted) return;
-  extraScanStarted = true;
-  const keys = Object.keys(EXTRA_FBX_ANIM_CANDIDATES) as ExtraFbxAnimKey[];
-  for (const key of keys) {
-    void tryLoadFbxAnimation(key).then((loaded) => {
-      extraFbxAnims.set(key, loaded);
-      if (loaded) notifyExtraListeners();
-    });
-  }
 }

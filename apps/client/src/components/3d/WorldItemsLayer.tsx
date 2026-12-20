@@ -26,6 +26,8 @@ export function WorldItemsLayer(): React.JSX.Element {
   const setNearbySeat = useGameStore((s) => s.setNearbySeat);
   const nearbyRef = useRef<{ id: string; isBackpack: boolean; distance: number } | null>(null);
   const nearbySeatRef = useRef<{ seatId: string; zone: string; distance: number } | null>(null);
+  const occupiedSeatsRef = useRef(new Set<string>());
+  const lastSeatScanRef = useRef({ x: NaN, y: NaN, z: NaN, occSig: "", at: 0 });
 
   const canInteract = phase === "PRE_PURGE" || phase === "PURGE_ACTIVE" || phase === "PURGE_PAUSE";
 
@@ -83,10 +85,30 @@ export function WorldItemsLayer(): React.JSX.Element {
       return;
     }
 
-    const occupiedSeats = new Set<string>();
+    const occupiedSeats = occupiedSeatsRef.current;
+    occupiedSeats.clear();
+    let occSig = "";
     for (const p of state.players) {
-      if (p.seatedSeatId) occupiedSeats.add(p.seatedSeatId);
+      if (p.seatedSeatId) {
+        occupiedSeats.add(p.seatedSeatId);
+        occSig += p.seatedSeatId + ",";
+      }
     }
+    const now = performance.now();
+    const last = lastSeatScanRef.current;
+    const movedEnough =
+      !Number.isFinite(last.x) ||
+      Math.hypot(me.x - last.x, me.z - last.z) > 0.08 ||
+      Math.abs(me.y - last.y) > 0.08;
+    if (!movedEnough && occSig === last.occSig && now - last.at < 250) {
+      return;
+    }
+    last.x = me.x;
+    last.y = me.y;
+    last.z = me.z;
+    last.occSig = occSig;
+    last.at = now;
+
     const nearestSeat = findNearestSeatPoint(me.x, me.y, me.z, occupiedSeats, SEAT_INTERACT_MAX_DISTANCE_M);
     const prevSeatId = nearbySeatRef.current?.seatId ?? null;
     const nextSeatId = nearestSeat?.seat.id ?? null;
@@ -104,7 +126,7 @@ export function WorldItemsLayer(): React.JSX.Element {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!canInteract || e.repeat || useGameStore.getState().modalOpen) return;
+      if (!canInteract || e.repeat || e.ctrlKey || e.altKey || e.metaKey || useGameStore.getState().modalOpen) return;
       const st = useGameStore.getState();
       const me = st.players.find((p) => p.sessionId === st.sessionId);
       if (!me || !me.isAlive) return;

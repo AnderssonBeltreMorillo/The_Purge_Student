@@ -38,6 +38,7 @@ function renderRow(entry: LeaderboardEntry, isCurrent: boolean, pinned = false):
         <span className="sm:hidden">{abbreviateEmail(entry.email)}</span>
       </td>
       <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono">{entry.totalKills}</td>
+      <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-rose-300">{entry.totalDeaths}</td>
       <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono font-bold text-emerald-300">{entry.totalPoints}</td>
       <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-300">{entry.matchesPlayed}</td>
       <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-amber-200">{entry.xp}</td>
@@ -91,6 +92,7 @@ export function LeaderboardTable({
                 <th className="px-2 py-2">Matrícula</th>
                 <th className="px-2 py-2">Correo</th>
                 <th className="px-2 py-2 text-right">Kills</th>
+                <th className="px-2 py-2 text-right">Muertes</th>
                 <th className="px-2 py-2 text-right">Puntos</th>
                 <th className="px-2 py-2 text-right">Partidas</th>
                 <th className="px-2 py-2 text-right">XP</th>
@@ -105,7 +107,7 @@ export function LeaderboardTable({
               {isCurrentUserPinned && currentUserEntry && (
                 <>
                   <tr aria-label="Posiciones intermedias" className="border-t border-dashed border-slate-700 bg-slate-900/50">
-                    <td colSpan={8} className="py-1 text-center font-mono text-sm tracking-[0.4em] text-slate-400">
+                    <td colSpan={9} className="py-1 text-center font-mono text-sm tracking-[0.4em] text-slate-400">
                       ···
                     </td>
                   </tr>

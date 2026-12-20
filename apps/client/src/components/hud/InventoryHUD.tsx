@@ -20,10 +20,19 @@ export function InventoryHUD({ me, now }: { me: PlayerSnapshot; now: number }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || useGameStore.getState().modalOpen) return;
-      if (e.code === "KeyG") purgeRoomClient.sendDropActiveItem();
-      if (e.code === "KeyB" && handItemId === "BACKPACK") purgeRoomClient.sendEquipBackpackFromHand();
-      if (e.code.startsWith("Digit")) swap(Number(e.code.slice(5)), hasBackpack);
+      if (e.repeat || e.metaKey || useGameStore.getState().modalOpen) return;
+      if (e.code === "KeyG") {
+        if (e.ctrlKey || e.altKey) e.preventDefault();
+        purgeRoomClient.sendDropActiveItem();
+      }
+      if (e.code === "KeyB" && handItemId === "BACKPACK") {
+        if (e.ctrlKey || e.altKey) e.preventDefault();
+        purgeRoomClient.sendEquipBackpackFromHand();
+      }
+      if (e.code.startsWith("Digit")) {
+        if (e.ctrlKey || e.altKey) e.preventDefault();
+        swap(Number(e.code.slice(5)), hasBackpack);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

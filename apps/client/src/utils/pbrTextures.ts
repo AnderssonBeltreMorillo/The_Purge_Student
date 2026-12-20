@@ -75,14 +75,20 @@ function loadTexture(url: string, isColor: boolean, repeatX: number, repeatY: nu
 /**
  * Devuelve el set PBR (`albedo` + `normal` + `roughness` + `ao` si existe) con `RepeatWrapping`.
  * Con UVs en espacio mundial (`applyWorldBoxUVs`) se usa `repeat = 1`: la escala la define `tileMeters`.
+ * `skipAlbedo` evita descargar `albedo.jpg` cuando se sustituye por un mapa procedural limpio (ej. `facade_plaster`).
  */
-export function getPbrTextureSet(name: PbrMaterialName, repeatX = 1, repeatY = 1): PbrTextureSet {
-  const key = `${name}|${repeatX}|${repeatY}`;
+export function getPbrTextureSet(
+  name: PbrMaterialName,
+  repeatX = 1,
+  repeatY = 1,
+  skipAlbedo = false,
+): PbrTextureSet {
+  const key = `${name}|${repeatX}|${repeatY}|${skipAlbedo ? "noalbedo" : "full"}`;
   const cached = setCache.get(key);
   if (cached) return cached;
 
   const set: PbrTextureSet = {
-    map: loadTexture(`/textures/${name}/albedo.jpg`, true, repeatX, repeatY),
+    map: skipAlbedo ? null! : loadTexture(`/textures/${name}/albedo.jpg`, true, repeatX, repeatY),
     normalMap: loadTexture(`/textures/${name}/normal.jpg`, false, repeatX, repeatY),
     roughnessMap: loadTexture(`/textures/${name}/roughness.jpg`, false, repeatX, repeatY),
     ...(SETS_WITH_AO.has(name)
@@ -98,7 +104,7 @@ export function preloadPbrTextures(): void {
     "asphalt", "sidewalk", "grass", "concrete",
     "facade_plaster", "tile_light", "tile_dark", "wood", "stone", "brick_paver", "polished_concrete",
   ];
-  for (const name of names) getPbrTextureSet(name, 1, 1);
+  for (const name of names) getPbrTextureSet(name, 1, 1, name === "facade_plaster");
 }
 
 const tmpPos = new Vector3();

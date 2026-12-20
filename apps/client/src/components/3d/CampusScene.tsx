@@ -62,11 +62,13 @@ const CampusGlbLayer = memo(function CampusGlbLayer({
   readonly registerPhysics: boolean;
 }) {
   const gltf = useDracoGLTF(url);
-  const scene = useMemo(() => {
+  const { scene, dispose } = useMemo(() => {
     const cloned = gltf.scene.clone(true);
-    enhanceCampusScene(cloned);
-    return cloned;
+    const cleanup = enhanceCampusScene(cloned);
+    return { scene: cloned, dispose: cleanup };
   }, [gltf.scene]);
+
+  useEffect(() => dispose, [dispose]);
 
   useLayoutEffect(() => {
     configureCampusShadows(scene, enableShadows);
@@ -137,7 +139,6 @@ export const CampusModels = memo(function CampusModels({
 export function CampusScene(): React.JSX.Element {
   return (
     <group name="CAMPUS">
-      <CampusModels enableShadows registerPhysics includeInteriors />
       <WorldItemsLayer />
       <CorpsesLayer />
     </group>

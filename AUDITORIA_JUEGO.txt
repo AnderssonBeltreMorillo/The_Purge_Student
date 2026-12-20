@@ -334,10 +334,10 @@ SEVERIDAD: BAJO (6)
 --------------------------------------------------------------------------------
 3. CHECKLIST FINAL DE SEGUIMIENTO
 --------------------------------------------------------------------------------
-[PENDIENTE] AUD-001 — PhaseCleanup borra el mensaje de error al regresar a LOBBY_BUS/LoginScreen
+[RESUELTO] AUD-001 — PhaseCleanup borra el mensaje de error al regresar a LOBBY_BUS/LoginScreen
 [RESUELTO] AUD-002 — ItlaBusModel calcula Door_Front en mundo si carga bajo Suspense tras moverse el bus
-[PENDIENTE] AUD-003 — Variantes Camila Almonte y Roberto Alcántara mezclan espacio mundo vs local
-[PENDIENTE] AUD-004 — Fuga GPU y envBinding.ts sin dispose/unregisterEnvMaterial en CampusScene/ItemModel/BusLobbyScene
+[RESUELTO] AUD-003 — Variantes Camila Almonte y Roberto Alcántara mezclan espacio mundo vs local
+[RESUELTO] AUD-004 — Fuga GPU y envBinding.ts sin dispose/unregisterEnvMaterial en CampusScene/ItemModel/BusLobbyScene
 [RESUELTO] AUD-005 — MedkitService bloqueado en Piso 2/3, gradas y escaleras (player.y > 0)
 [RESUELTO] AUD-006 — dropPosition y canPickupDistance/WorldItemsLayer ignoran la altura Y entre pisos
 [RESUELTO] AUD-007 — Abandono en BUS_TRANSIT Ranked deja 1 jugador sumando victoria Ranked vs NPCs
@@ -350,35 +350,35 @@ SEVERIDAD: BAJO (6)
 [RESUELTO] AUD-014 — Divergencia vertical: falta E4_Auditorio_4, huecos RES_F2/F3 y Bus_Stop_* en campusPhysics
 [RESUELTO] AUD-015 — SeatService sin chequeo de paredes (LOS), rebote de nudgeForward y desajuste al levantarse
 [RESUELTO] AUD-016 — campusSegmentFraction atraviesa losas Piso 2/3 y NpcAiService navega solo en Piso 1
-[PENDIENTE] AUD-017 — Cámara con zona muerta near=0.16 / len<=0.22 y salto lateral abrupto hasta 1.32 m
-[PENDIENTE] AUD-018 — 19 peticiones 404 a /models/animations/*.fbx inexistentes y clip Victory faltante
-[PENDIENTE] AUD-019 — Precarga de 35.91 MiB pre-login, re-montaje HDRI/campus y sourcemaps de 7.02 MiB en dist
-[PENDIENTE] AUD-020 — Re-renders 20 Hz, barras NPC duplicadas, raycasts sin BVH, 702 asientos/frame y 413+64 draw calls
-[PENDIENTE] AUD-021 — touchMode forzado en PC táctil y atajos fatales Ctrl+W / Alt+Flechas sin preventDefault
-[PENDIENTE] AUD-022 — Joysticks táctiles atascados (sin PointerUp/Cancel) y colisiones del HUD móvil
-[PENDIENTE] AUD-023 — Soft-lock en BusHUD/BusRoster si todos los jugadores se unen a un único equipo
-[PENDIENTE] AUD-024 — Diálogo de reconexión inalcanzable y race condition en disconnect() durante connect/reconnect
-[PENDIENTE] AUD-025 — AudioZoneManager.disable() mantiene loops activos y pérdida de cues con contexto suspended
+[RESUELTO] AUD-017 — Cámara con zona muerta near=0.16 / len<=0.22 y salto lateral abrupto hasta 1.32 m
+[RESUELTO] AUD-018 — 19 peticiones 404 a /models/animations/*.fbx inexistentes y clip Victory faltante
+[RESUELTO] AUD-019 — Precarga de 35.91 MiB pre-login, re-montaje HDRI/campus y sourcemaps de 7.02 MiB en dist
+[RESUELTO] AUD-020 — Re-renders 20 Hz, barras NPC duplicadas, raycasts sin BVH, 702 asientos/frame y 413+64 draw calls
+[RESUELTO] AUD-021 — touchMode forzado en PC táctil y atajos fatales Ctrl+W / Alt+Flechas sin preventDefault
+[RESUELTO] AUD-022 — Joysticks táctiles atascados (sin PointerUp/Cancel) y colisiones del HUD móvil
+[RESUELTO] AUD-023 — Soft-lock en BusHUD/BusRoster si todos los jugadores se unen a un único equipo
+[RESUELTO] AUD-024 — Diálogo de reconexión inalcanzable y race condition en disconnect() durante connect/reconnect
+[RESUELTO] AUD-025 — AudioZoneManager.disable() mantiene loops activos y pérdida de cues con contexto suspended
 [RESUELTO] AUD-026 — Prototipo Object/NaN en SEAT_POINTS_BY_ID y evasión ban/kick/mantenimiento en reconexión 30 s
 [RESUELTO] AUD-027 — Inyección / en email/Firestore, IDOR /api/users/:userId y falta rate-limit IP + TOCTOU OTP
 [RESUELTO] AUD-028 — Compañeros muertos incluidos como votantes en MERGE y expulsados tras 10 s
 [RESUELTO] AUD-029 — NPC_ROTATABLE_WEAPONS asigna armas pesadas rompiendo el TTK >= 10 s
 [RESUELTO] AUD-030 — Revivir NPC aliado en Enfermería reinicia su maxHp a 100
-[PENDIENTE] AUD-031 — crosshairTarget sin filtro de aliado/alcance bloquea ataques cercanos o lanzamientos
+[RESUELTO] AUD-031 — crosshairTarget sin filtro de aliado/alcance bloquea ataques cercanos o lanzamientos
 [POSPUESTO] AUD-032 — Tres docentes nuevos (La_Rusa.fbx, Doñe.fbx, Teofilo.fbx) sin compilar ni registrar
 [RESUELTO] AUD-033 — latestInputs sobreescribe ráfagas y projectMotion colisiona antes de actualizar Y
 [RESUELTO] AUD-034 — Reloj local en BUS_TRANSIT, salto visual a SPAWN_PLAYER_POINTS y driverExit duplicado
 [RESUELTO] AUD-035 — 8 asientos en Jardin_E3_E4 solapan muros duplicados WALL_GARDEN_E3E4_27..30
-[PENDIENTE] AUD-036 — Cámara colisiona con gradas, cuña en cuello en 1.ª persona y MEDKIT/armas sentado en Andy_Von_Doom
-[PENDIENTE] AUD-037 — Retraso de 1 frame / texel-snap en sombras, albedo sin uso (242 KiB) y mixer vivo en cadáveres
-[PENDIENTE] AUD-038 — Atajos bloqueados bajo Ctrl/Alt, conflicto <kbd>R</kbd>, crouchToggled/Q, AdminPanel, Leaderboard/Scoreboard/Bus
-[PENDIENTE] AUD-039 — Solapamiento school-bell/round-start, doble SFX ataque/pasos y timers no cancelados en useGameStore
+[RESUELTO] AUD-036 — Cámara colisiona con gradas, cuña en cuello en 1.ª persona y MEDKIT/armas sentado en Andy_Von_Doom
+[RESUELTO] AUD-037 — Retraso de 1 frame / texel-snap en sombras, albedo sin uso (242 KiB) y mixer vivo en cadáveres
+[RESUELTO] AUD-038 — Atajos bloqueados bajo Ctrl/Alt, conflicto <kbd>R</kbd>, crouchToggled/Q, AdminPanel, Leaderboard/Scoreboard/Bus
+[RESUELTO] AUD-039 — Solapamiento school-bell/round-start, doble SFX ataque/pasos y timers no cancelados en useGameStore
 [RESUELTO] AUD-040 — CORS permisivo por defecto, fallback InMemory silencioso en prod y Firestore no transaccional
 [RESUELTO] AUD-041 — Escaneo total de leaderboard (con baneados/emails), doble sesión onJoin y spam de apariencia a Firestore
 [RESUELTO] AUD-042 — Fuga de errores internos HTTP/MailService, revokedTokens volátil, DEV_FALLBACK_SECRET y ALLOW_DEBUG_COMMANDS
 [RESUELTO] AUD-043 — Inconsistencias AGENTS.md/JSDoc, playersCount con NPCs, feedback esquive NPC y reset attackStyle
 [RESUELTO] AUD-044 — 4 muebles con dimensión 0 (E3/E4) y exclusión de terreno exterior en raycast de cámara
-[PENDIENTE] AUD-045 — Componentes 3D/assets legacy huérfanos (bus.glb, CampusBuilding, etc.) y bottomY de MONITOR/ROBOT_ARM
-[PENDIENTE] AUD-046 — Falta pointerlockerror, Tab en bus, textos Settings.tsx, modal revive vacío y cooldown en LoginScreen
-[PENDIENTE] AUD-047 — Timers de crossfadeTo y nodos SFX temporales sin liberar en dispose()/onended
+[RESUELTO] AUD-045 — Componentes 3D/assets legacy huérfanos (bus.glb, CampusBuilding, etc.) y bottomY de MONITOR/ROBOT_ARM
+[RESUELTO] AUD-046 — Falta pointerlockerror, Tab en bus, textos Settings.tsx, modal revive vacío y cooldown en LoginScreen
+[RESUELTO] AUD-047 — Timers de crossfadeTo y nodos SFX temporales sin liberar en dispose()/onended
 [RESUELTO] AUD-048 — Cabeceras HTTP, BiDi en displayName, downgrade STARTTLS, timeout Brevo, sanitizeYaw y borde ranked

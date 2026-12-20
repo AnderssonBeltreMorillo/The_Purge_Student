@@ -166,6 +166,18 @@ function toastKey(kind: "error" | "info", message: string): string {
 function clearAllToastTimers(): void {
   for (const t of toastTimers.values()) clearTimeout(t);
   toastTimers.clear();
+  if (notificationTimer) {
+    clearTimeout(notificationTimer);
+    notificationTimer = null;
+  }
+  if (errorTimer) {
+    clearTimeout(errorTimer);
+    errorTimer = null;
+  }
+  if (announcementTimer) {
+    clearTimeout(announcementTimer);
+    announcementTimer = null;
+  }
 }
 
 const AUTH_TOKEN_KEY = "purge_auth_token";
@@ -272,7 +284,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
   clearToasts: () => {
     clearAllToastTimers();
-    set({ toasts: [], error: null, notification: null });
+    const { status, hasJoinedBus } = get();
+    // Conservar `error` al regresar desconectado al LoginScreen (kick, ban, mantenimiento o caída de red).
+    if (status === "CONNECTED" && hasJoinedBus) {
+      set({ toasts: [], error: null, notification: null });
+    } else {
+      set({ toasts: [], notification: null });
+    }
   },
   serverUrl: purgeRoomClient.url,
   audioEnabled: false,
@@ -649,6 +667,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       winnerName: "",
       sessionId: null,
       hasJoinedBus: false,
+      announcement: null,
       headToHead: {},
       toasts: [],
     });

@@ -172,11 +172,3 @@ export const InstancedTrees = memo(function InstancedTrees({
     </Suspense>
   );
 });
-
-let foliagePreloaded = false;
-export function preloadFoliageAssets(): void {
-  if (foliagePreloaded) return;
-  foliagePreloaded = true;
-  useGLTF.preload(PALM_URL, DRACO_DECODER_PATH);
-  useGLTF.preload(TREE_URL, DRACO_DECODER_PATH);
-}

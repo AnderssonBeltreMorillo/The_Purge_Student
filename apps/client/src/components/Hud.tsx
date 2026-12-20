@@ -58,7 +58,6 @@ export function Hud(): React.JSX.Element {
   const toggleAdminPanel = useGameStore((s) => s.toggleAdminPanel);
   const isAdmin = useGameStore((s) => s.isAdmin);
   const touch = useGameStore((s) => s.touchMode);
-  const setTouch = useGameStore((s) => s.setTouchMode);
   const locked = useGameStore((s) => s.pointerLocked);
   const freeCamera = useGameStore((s) => s.freeCamera);
   const nearbySeat = useGameStore((s) => s.nearbySeat);
@@ -95,9 +94,6 @@ export function Hud(): React.JSX.Element {
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    if (window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0) setTouch(true);
-  }, [setTouch]);
   useEffect(() => setTouchMode(touch), [touch]);
 
   useLayoutEffect(() => {
@@ -105,13 +101,25 @@ export function Hud(): React.JSX.Element {
     return () => { useGameStore.setState({ modalOpen: false }); };
   }, [modal]);
 
+  const hasDeadTeammate = Boolean(
+    me?.teamId && players.some((p) => p.teamId === me.teamId && !p.isAlive),
+  );
+
   useEffect(() => {
-    if (ended || transit || mergeVote || !connected || (panel === "revive" && (!me?.isAlive || !me.inInfirmary))) close();
-  }, [ended, transit, mergeVote, connected, panel, me?.isAlive, me?.inInfirmary, close]);
+    if (
+      ended ||
+      transit ||
+      mergeVote ||
+      !connected ||
+      (panel === "revive" && (!me?.isAlive || !me.inInfirmary || !hasDeadTeammate))
+    ) {
+      close();
+    }
+  }, [ended, transit, mergeVote, connected, panel, me?.isAlive, me?.inInfirmary, hasDeadTeammate, close]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || ended || !connected || adminPanelOpen) return;
+      if (e.repeat || e.metaKey || ended || !connected || adminPanelOpen) return;
       const activeVote = npcRecruitVote ?? mergeVote;
       if (activeVote) {
         if (e.code === "KeyY") {
@@ -127,7 +135,7 @@ export function Hud(): React.JSX.Element {
       }
       if (mergeVote) return;
       if (e.code === "Escape") close();
-      if (e.code === "Tab" && !transit && (!panel || panel === "score")) {
+      if (e.code === "Tab" && campus && (!panel || panel === "score")) {
         e.preventDefault();
         setPanel(panel ? null : "score");
       }
@@ -139,7 +147,7 @@ export function Hud(): React.JSX.Element {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ended, npcRecruitVote, mergeVote, connected, adminPanelOpen, transit, panel, campus, phase, canUseOwnerWave, me?.isAlive, cycle, close]);
+  }, [ended, npcRecruitVote, mergeVote, connected, adminPanelOpen, panel, campus, phase, canUseOwnerWave, me?.isAlive, cycle, close]);
 
   // Rival humano cercano o en línea de visión (<= 18 m) para el cuadro "<Rival> vs Tú".
   const nearbyRival = useMemo(() => {
@@ -397,13 +405,6 @@ export function Hud(): React.JSX.Element {
 
       {ended && connected && <MatchSummaryModal players={players.filter((p) => !p.npcModel)} teams={teams} sessionId={sessionId}
         winnerType={winnerType} winnerId={winnerId} winnerName={winnerName} />}
-
-      {!connected && <div className="hud-overlay">
-        <section className="hud-card hud-dialog">
-          <h2>{status === "CONNECTING" ? "Conectando…" : "Conexión interrumpida"}</h2>
-          <button className="hud-btn primary mt-3" disabled={status === "CONNECTING"} onClick={() => void useGameStore.getState().connect()}>Reconectar</button>
-        </section>
-      </div>}
     </div>
   );
 }

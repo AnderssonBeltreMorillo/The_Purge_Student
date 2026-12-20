@@ -195,34 +195,27 @@ export function resolveAttackTarget<T extends Combatant>(
         ? OWNER_MAGIC_ATTACK_RANGE_M
         : 0;
   const maxRange = range ?? 0;
-  if (maxRange <= 0) return null;
-
-  const isValidTarget = (p: T): boolean => {
-    if (!p.isAlive || p.sessionId === attacker.sessionId || (p.teamId && p.teamId === attacker.teamId)) return false;
-    const distance = Math.hypot(p.x - attacker.x, p.y - attacker.y, p.z - attacker.z);
-    return distance <= maxRange && isInFront(attacker, p) && hasAttackLineOfSight(attacker, p);
-  };
-
   if (targetSessionId) {
     for (const p of players) {
-      if (p.sessionId === targetSessionId) {
-        if (isValidTarget(p)) return p;
-        // Al lanzar un proyectil contra un objetivo inválido/fuera de alcance, lanzar al frente en vez de bloquear.
-        if (throwStone) return null;
-        break;
+      if (p.sessionId !== targetSessionId) continue;
+      if (throwStone) {
+        if (!p.isAlive || p.sessionId === attacker.sessionId || (p.teamId && p.teamId === attacker.teamId)) return null;
+        const distance = Math.hypot(p.x - attacker.x, p.y - attacker.y, p.z - attacker.z);
+        if (distance > maxRange || !isInFront(attacker, p) || !hasAttackLineOfSight(attacker, p)) return null;
       }
+      return p;
     }
+    return null;
   }
 
   let nearest: T | null = null;
   let bestDistance = maxRange;
   for (const p of players) {
-    if (!isValidTarget(p)) continue;
+    if (!p.isAlive || p.sessionId === attacker.sessionId || (p.teamId && p.teamId === attacker.teamId)) continue;
     const distance = Math.hypot(p.x - attacker.x, p.y - attacker.y, p.z - attacker.z);
-    if (distance <= bestDistance) {
-      nearest = p;
-      bestDistance = distance;
-    }
+    if (distance > bestDistance || !isInFront(attacker, p) || !hasAttackLineOfSight(attacker, p)) continue;
+    nearest = p;
+    bestDistance = distance;
   }
   return nearest;
 }

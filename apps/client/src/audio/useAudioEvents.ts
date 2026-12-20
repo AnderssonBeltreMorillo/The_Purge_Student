@@ -36,6 +36,8 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
   const previousAttackAt = useRef(focus?.lastAttackAt ?? 0);
   const previousHandItem = useRef(focus?.handItemId ?? "");
   const lastHitCueAt = useRef(0);
+  const lastHitAttackAt = useRef(0);
+  const lastStepAt = useRef(0);
   const lastCountdownKey = useRef("");
 
   useEffect(() => {
@@ -52,14 +54,14 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
   }, []);
 
   // Señales claras de transición de ronda y purga:
-  // - Inicio de nueva ronda / nueva purga: sirena corta + timbre escolar al pasar a Purga Activa.
+  // - Inicio de Purga Activa: únicamente timbre escolar (`school-bell`) sin solapar sirena.
+  // - Inicio de nueva ronda (Pre-Purga): sirena/alerta corta (`round-start`).
   // - Fin de la purga / fin de ronda: bocina grave descendente (`purge-end`).
   useEffect(() => {
     const prev = previousPhase.current;
     if (phase !== prev) {
       if (phase === "PURGE_ACTIVE" && (prev === "PRE_PURGE" || prev === "PURGE_PAUSE")) {
         audio.play("school-bell");
-        audio.play("round-start");
       } else if (phase === "PRE_PURGE" && (prev === "BUS_TRANSIT" || prev === "LOBBY_BUS" || prev === "MATCH_END")) {
         audio.play("round-start");
       } else if (phase === "PURGE_PAUSE" && prev === "PURGE_ACTIVE") {
@@ -101,6 +103,7 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
     const currentMe = players.find((p) => p.sessionId === sessionId);
     if (feedback.kind === "hit") {
       lastHitCueAt.current = Date.now();
+      lastHitAttackAt.current = currentMe?.lastAttackAt ?? 0;
       const weapon = currentMe?.handItemId || previousHandItem.current;
       audio.playWeaponHit(weapon, { kind: "hit" });
       return;
@@ -119,7 +122,10 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
     const currentItem = focus?.handItemId ?? "";
     if (attackAt > 0 && attackAt !== previousAttackAt.current) {
       previousAttackAt.current = attackAt;
-      if (Date.now() - lastHitCueAt.current > 150) {
+      const recentlyHit =
+        (lastHitAttackAt.current > 0 && Math.abs(attackAt - lastHitAttackAt.current) <= 300) ||
+        Date.now() - lastHitCueAt.current <= 350;
+      if (!recentlyHit) {
         audio.playWeaponHit(currentItem || previousHandItem.current, { kind: "swing" });
       }
     }
@@ -135,7 +141,7 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
     previousPlayer.current = me;
   }, [phase, me]);
 
-  // Pasos diferenciados (caminar/retroceder/agachado vs correr), detenidos al frenar, saltar o fuera del campus.
+  // Pasos diferenciados (caminar/retroceder/agachado vs correr), con cooldown mínimo para evitar doble paso al alternar dirección.
   useEffect(() => {
     const anim = focus?.animState;
     const grounded = focus?.grounded !== false;
@@ -145,8 +151,32 @@ export function useAudioEvents(me?: PlayerSnapshot, focus?: PlayerSnapshot): voi
     if (!enabled || !onCampus || !grounded || (!isWalking && anim !== "run")) return;
     const cue = anim === "run" ? "step-run" : "step-walk";
     const intervalMs = anim === "run" ? 270 : anim === "crouch_walk" ? 560 : 440;
-    audio.play(cue);
-    const id = window.setInterval(() => audio.play(cue), intervalMs);
-    return () => window.clearInterval(id);
+    const minStepGapMs = Math.min(220, Math.floor(intervalMs * 0.65));
+
+    const playStepped = () => {
+      const now = Date.now();
+      if (now - lastStepAt.current < minStepGapMs) return;
+      lastStepAt.current = now;
+      audio.play(cue);
+    };
+
+    const elapsedSinceLast = Date.now() - lastStepAt.current;
+    let initialTimer: number | null = null;
+    let intervalId: number | null = null;
+
+    if (elapsedSinceLast >= minStepGapMs) {
+      playStepped();
+      intervalId = window.setInterval(playStepped, intervalMs);
+    } else {
+      initialTimer = window.setTimeout(() => {
+        playStepped();
+        intervalId = window.setInterval(playStepped, intervalMs);
+      }, minStepGapMs - elapsedSinceLast);
+    }
+
+    return () => {
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
   }, [focus?.animState, focus?.grounded, enabled, phase]);
 }

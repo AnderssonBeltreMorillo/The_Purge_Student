@@ -7,7 +7,7 @@ import {
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
 import { InstancedMesh, Material, Mesh, MeshStandardMaterial, Object3D, type BufferGeometry } from "three";
 import { registerEnvMaterial, unregisterEnvMaterial } from "../../utils/envBinding";
-import { preloadDracoGLTF, useDracoGLTF } from "../../utils/gltfLoader";
+import { useDracoGLTF } from "../../utils/gltfLoader";
 
 interface PropInstanceTransform {
   readonly x: number;
@@ -161,8 +161,3 @@ export const InstancedClassroomFurniture = memo(function InstancedClassroomFurni
     </group>
   );
 });
-
-export function preloadClassroomFurnitureAssets(): void {
-  preloadDracoGLTF(CLASSROOM_PROP_MODEL_URLS.desk);
-  preloadDracoGLTF(CLASSROOM_PROP_MODEL_URLS.chair);
-}

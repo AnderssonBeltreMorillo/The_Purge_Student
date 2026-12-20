@@ -53,8 +53,26 @@ export function MobileTouchControls({
   function begin(e: PadEvent, pad: typeof stick) {
     if (pad.current) return;
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Algunos navegadores móviles rechazan setPointerCapture en gestos cancelados.
+    }
     pad.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }
+
+  function endLook(e: PadEvent) {
+    if (e.pointerId === look.current?.id) {
+      look.current = null;
+      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* noop */ }
+    }
+  }
+
+  function endStick(e: PadEvent) {
+    if (e.pointerId === stick.current?.id) {
+      resetStick();
+      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* noop */ }
+    }
   }
 
   function updateStick(e: PadEvent) {
@@ -67,7 +85,7 @@ export function MobileTouchControls({
     const scale = Math.max(length, radius);
     movementInput.moveX = dx / scale;
     movementInput.moveZ = -dy / scale;
-    movementInput.sprint = length >= radius * 0.8;
+    movementInput.sprint = !movementInput.crouch && length >= radius * 0.8;
     if (thumb.current) thumb.current.style.transform = `translate(${dx * radius / scale}px, ${dy * radius / scale}px)`;
   }
 
@@ -85,12 +103,16 @@ export function MobileTouchControls({
       <div className="look-pad" aria-label="Desliza para mirar"
         onPointerDown={(e) => begin(e, look)}
         onPointerMove={updateLook}
-        onLostPointerCapture={(e) => { if (e.pointerId === look.current?.id) look.current = null; }}
+        onPointerUp={endLook}
+        onPointerCancel={endLook}
+        onLostPointerCapture={endLook}
       />
       <div className="stick-pad" aria-label="Desliza para caminar o hasta el borde para correr"
         onPointerDown={(e) => begin(e, stick)}
         onPointerMove={updateStick}
-        onLostPointerCapture={(e) => { if (e.pointerId === stick.current?.id) resetStick(); }}>
+        onPointerUp={endStick}
+        onPointerCancel={endStick}
+        onLostPointerCapture={endStick}>
         <div ref={thumb} />
       </div>
       <div className="touch-actions">

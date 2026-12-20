@@ -24,9 +24,8 @@ import {
 } from "@purge/shared";
 import { useGameStore } from "../../store/useGameStore";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
-import { applyGlassLook, registerEnvMaterial } from "../../utils/envBinding";
+import { applyGlassLook, registerEnvMaterial, unregisterEnvMaterial } from "../../utils/envBinding";
 import { preloadCampusAndPropGlbs, useDracoGLTF } from "../../utils/gltfLoader";
-import { CampusModels } from "./CampusScene";
 import { setShadowTargetXZ } from "./campusPhysics";
 import { MixamoAvatar, preloadMixamoAssets, type MixamoAnimState } from "./MixamoAvatar";
 
@@ -58,6 +57,7 @@ const ItlaBusModel = memo(function ItlaBusModel({
   useLayoutEffect(() => {
     scene.updateMatrixWorld(true);
     const wheels: Object3D[] = [];
+    const registeredEnvMats: import("three").MeshStandardMaterial[] = [];
     let doorFront: Object3D | null = null;
     scene.traverse((obj) => {
       if (obj instanceof Mesh) {
@@ -74,6 +74,7 @@ const ItlaBusModel = memo(function ItlaBusModel({
           } else {
             registerEnvMaterial(std, 0.9);
           }
+          registeredEnvMats.push(std);
         }
       }
       if ((WHEEL_NAMES as readonly string[]).includes(obj.name)) {
@@ -104,6 +105,10 @@ const ItlaBusModel = memo(function ItlaBusModel({
       doorCenterZ,
     };
     onPartsReady?.();
+
+    return () => {
+      for (const std of registeredEnvMats) unregisterEnvMaterial(std);
+    };
   }, [scene, partsRef, onPartsReady]);
 
   return <primitive object={scene} name="ITLA_BUS_GLB" dispose={null} />;
@@ -443,10 +448,13 @@ export function BusLobbyScene(): React.JSX.Element {
     camera.lookAt(tmpLookAt);
   });
 
+  const myTeamId = useMemo(
+    () => humanPlayers.find((p) => p.sessionId === sessionId)?.teamId ?? "",
+    [humanPlayers, sessionId],
+  );
+
   return (
     <group name="BUS_LOBBY_SCENE">
-      <CampusModels enableShadows registerPhysics={false} includeInteriors={false} />
-
       <group ref={busGroupRef} name="ITLA_BUS_ROOT">
         <Suspense fallback={null}>
           <ItlaBusModel partsRef={partsRef} onPartsReady={handlePartsReady} />
@@ -455,29 +463,34 @@ export function BusLobbyScene(): React.JSX.Element {
         <pointLight position={[0, 2.55, 1.4]} intensity={3.8} distance={8} color="#ffefdb" />
 
         {BUS_SEATS.map((seat, seatIdx) => {
-          const { id, position, yaw } = seat;
+          const { id, position, yaw, slot } = seat;
           const player = passengers.get(id);
           const mine = player?.sessionId === sessionId;
-          const padColor = mine ? "#14b8a6" : player ? "#38bdf8" : "#2563eb";
+          const selectable = !player && !myTeamId && slot === 0;
+          const padColor = mine ? "#14b8a6" : player ? "#38bdf8" : selectable ? "#2563eb" : "#475569";
           return (
             <group key={id} name={id}>
               {!transit && (
                 <group
                   position={[position.x, 0, position.z]}
                   rotation={[0, yaw, 0]}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (!player && !useGameStore.getState().modalOpen) {
-                      purgeRoomClient.sendSelectSeat({ seatId: id });
-                    }
-                  }}
+                  onClick={
+                    selectable
+                      ? (event) => {
+                          event.stopPropagation();
+                          if (!useGameStore.getState().modalOpen) {
+                            purgeRoomClient.sendSelectSeat({ seatId: id });
+                          }
+                        }
+                      : undefined
+                  }
                 >
                   <mesh position={[0, BUS_SEAT_PAD_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
                     <planeGeometry args={[0.38, 0.36]} />
                     <meshBasicMaterial
                       color={padColor}
                       transparent
-                      opacity={mine ? 0.55 : player ? 0.25 : 0.32}
+                      opacity={mine ? 0.55 : player ? 0.25 : selectable ? 0.32 : 0.12}
                       depthWrite={false}
                     />
                   </mesh>

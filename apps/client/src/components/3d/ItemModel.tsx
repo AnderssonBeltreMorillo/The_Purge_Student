@@ -1,13 +1,12 @@
 import { memo, Suspense, useLayoutEffect, useMemo } from "react";
 import { Mesh, MeshStandardMaterial, type Material } from "three";
 import {
-  ITEM_IDS,
   ITEM_MODEL_URLS,
   isItemId,
   type ItemId,
 } from "@purge/shared";
-import { registerEnvMaterial } from "../../utils/envBinding";
-import { preloadDracoGLTF, useDracoGLTF } from "../../utils/gltfLoader";
+import { registerEnvMaterial, unregisterEnvMaterial } from "../../utils/envBinding";
+import { useDracoGLTF } from "../../utils/gltfLoader";
 
 export type ItemModelVariant = "world" | "hand" | "back" | "telekinesis";
 
@@ -133,7 +132,7 @@ const ITEM_VISUALS: Readonly<Record<ItemId, ItemVisualConfig>> = {
     telekinesisScale: 1.0,
   },
   ROBOT_ARM: {
-    bottomY: -0.297,
+    bottomY: -0.231,
     worldScale: 0.92,
     handScale: 0.88,
     handOffset: [0, 0.08, 0.02],
@@ -141,7 +140,7 @@ const ITEM_VISUALS: Readonly<Record<ItemId, ItemVisualConfig>> = {
     telekinesisScale: 0.9,
   },
   MONITOR: {
-    bottomY: -0.195,
+    bottomY: -0.108,
     worldScale: 0.95,
     handScale: 0.82,
     handOffset: [0, 0.06, 0.06],
@@ -168,12 +167,6 @@ export function highlightColor(id: string): string {
   return id === "BACKPACK" ? "#ffcc43" : id === "MEDKIT" ? "#ff6385" : "#74f8ff";
 }
 
-export function preloadAllItemModels(): void {
-  for (const id of ITEM_IDS) {
-    preloadDracoGLTF(ITEM_MODEL_URLS[id]);
-  }
-}
-
 const PropGlbMesh = memo(function PropGlbMesh({
   itemId,
   variant,
@@ -187,44 +180,70 @@ const PropGlbMesh = memo(function PropGlbMesh({
   const gltf = useDracoGLTF(url);
   const cfg = ITEM_VISUALS[itemId];
 
-  const cloned = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
+  const { cloned, originalMaterials } = useMemo(() => {
+    const root = gltf.scene.clone(true);
+    const originals = new Map<Mesh, Material | Material[]>();
+    root.traverse((node) => {
+      if (node instanceof Mesh) {
+        originals.set(node, node.material);
+      }
+    });
+    return { cloned: root, originalMaterials: originals };
+  }, [gltf.scene]);
 
   useLayoutEffect(() => {
     const tint = outline ? highlightColor(itemId) : null;
+    const ownedMaterials: Material[] = [];
+    const registeredEnvMats: MeshStandardMaterial[] = [];
+
     cloned.traverse((node) => {
       if (!(node instanceof Mesh)) return;
       node.castShadow = true;
       node.receiveShadow = true;
-      if (node.material) {
+      const baseMat = originalMaterials.get(node) ?? node.material;
+      if (!baseMat) return;
+
+      if (!tint) {
+        node.material = baseMat;
         const bindEnv = (mat: Material) => {
-          if (mat instanceof MeshStandardMaterial) registerEnvMaterial(mat, 0.95);
-        };
-        if (Array.isArray(node.material)) node.material.forEach(bindEnv);
-        else bindEnv(node.material);
-      }
-      if (tint && node.material) {
-        const applyEmissive = (mat: Material) => {
-          if (mat instanceof MeshStandardMaterial) registerEnvMaterial(mat, 0.95);
-          const m = mat as Material & { emissive?: { set: (c: string) => void }; emissiveIntensity?: number };
-          if (m.emissive) {
-            m.emissive.set(tint);
-            m.emissiveIntensity = 0.14;
+          if (mat instanceof MeshStandardMaterial) {
+            registerEnvMaterial(mat, 0.95);
+            registeredEnvMats.push(mat);
           }
         };
-        if (Array.isArray(node.material)) {
-          node.material = node.material.map((mat) => {
-            const copy = mat.clone();
-            applyEmissive(copy);
-            return copy;
-          });
-        } else {
-          const copy = node.material.clone();
-          applyEmissive(copy);
-          node.material = copy;
-        }
+        if (Array.isArray(baseMat)) baseMat.forEach(bindEnv);
+        else bindEnv(baseMat);
+        return;
       }
+
+      const cloneWithOutline = (mat: Material): Material => {
+        const copy = mat.clone();
+        ownedMaterials.push(copy);
+        if (copy instanceof MeshStandardMaterial) {
+          registerEnvMaterial(copy, 0.95);
+          registeredEnvMats.push(copy);
+        }
+        const m = copy as Material & { emissive?: { set: (c: string) => void }; emissiveIntensity?: number };
+        if (m.emissive) {
+          m.emissive.set(tint);
+          m.emissiveIntensity = 0.14;
+        }
+        return copy;
+      };
+
+      node.material = Array.isArray(baseMat)
+        ? baseMat.map(cloneWithOutline)
+        : cloneWithOutline(baseMat);
     });
-  }, [cloned, itemId, outline, variant]);
+
+    return () => {
+      for (const mat of registeredEnvMats) unregisterEnvMaterial(mat);
+      for (const [mesh, origMat] of originalMaterials) {
+        mesh.material = origMat;
+      }
+      for (const mat of ownedMaterials) mat.dispose();
+    };
+  }, [cloned, originalMaterials, itemId, outline]);
 
   if (variant === "hand") {
     return (

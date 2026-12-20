@@ -61,14 +61,30 @@ function Nameplate({ props, head }: { props: Props; head: React.RefObject<Object
   const texture = useMemo(() => makePlate(props), [name, status, hp, maxHp]);
   const sprite = useRef<Sprite>(null);
   const point = useMemo(() => new Vector3(), []);
+  const corpsePlacedRef = useRef(false);
+  const elapsedRef = useRef(0);
+  useEffect(() => {
+    corpsePlacedRef.current = false;
+  }, [status]);
   useEffect(() => () => texture.dispose(), [texture]);
-  useFrame(({ camera }) => {
+  useFrame(({ camera }, dt) => {
     const label = sprite.current;
     if (!label?.parent) return;
+    const isCorpse = status === "Caído";
+    if (isCorpse && corpsePlacedRef.current) {
+      elapsedRef.current += dt;
+      if (elapsedRef.current < 0.35) return;
+      elapsedRef.current = 0;
+      const distance = camera.position.distanceTo(label.getWorldPosition(point));
+      const h = Math.min(0.56, Math.max(0.15, distance * 0.033));
+      label.scale.set(h * texture.image.width / texture.image.height, h, 1);
+      return;
+    }
     if (head.current) {
       head.current.getWorldPosition(point);
       label.position.copy(label.parent.worldToLocal(point));
-      label.position.y += status === "Caído" ? 0.18 : 0.30;
+      label.position.y += isCorpse ? 0.18 : 0.30;
+      if (isCorpse) corpsePlacedRef.current = true;
     } else {
       label.position.set(0, props.state === "seated" ? 1.45 : 1.9, 0);
     }

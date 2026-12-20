@@ -181,13 +181,18 @@
   display: flex;
   gap: 5px;
   padding: 6px;
+  max-width: calc(100vw - 2 * var(--pad));
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.hotbar::-webkit-scrollbar { display: none; }
 .hotbar > * {
   background: #273a4d;
   text-align: left;
   padding: 6px 10px;
   width: clamp(100px, 12vw, 166px);
-  min-width: 0;
+  min-width: 82px;
+  flex-shrink: 0;
   border: 1px solid transparent;
   border-radius: 8px;
 }
@@ -452,7 +457,8 @@
   color: #94a3b8;
   box-shadow: none;
 }
-.touch-mode .interaction-stack { bottom: calc(var(--edge) + 230px); max-height: calc(47dvh - 238px); }
+.touch-mode .interaction-stack { bottom: calc(var(--edge) + 270px); max-height: calc(44dvh - 210px); max-width: min(56vw, 320px); }
+.touch-mode .stance-pills { bottom: calc(var(--edge) + 234px); }
 .touch-mode .hud-btn { min-height: 42px; }
 @media (max-width: 640px) {
   .game-hud { --radar: min(26vw, 115px); --pad: 10px; }
@@ -463,14 +469,19 @@
   .phase-clock b { font-size: 22px; }
   .phase-clock span { letter-spacing: .08em; }
   .phase-clock small { font-size: 10px; }
-  .vitals { top: 92px; width: 59vw; font-size: 12px; padding: 6px 10px; }
+  .practice-banner { top: calc(var(--pad) + 74px); font-size: 10px; padding: 3px 10px; }
+  .vitals { top: 106px; width: 58vw; font-size: 12px; padding: 6px 10px; }
   .vitals .location { font-size: 11px; }
-  .kill-feed { top: 200px; width: 82vw; right: auto; left: var(--pad); font-size: 10px; }
+  .rivalry-card { top: 204px; width: min(62vw, 240px); padding: 6px 9px; font-size: 11px; }
+  .kill-feed { top: calc(var(--pad) + var(--radar) + 14px); right: var(--pad); left: auto; width: 42vw; font-size: 10px; }
   .kill-feed li { padding-block: 2px; }
+  .npc-vote-card { top: 204px; width: min(320px, 92vw); padding: 9px 11px; }
   .hud-notice { top: 12%; max-width: 89vw; }
   .on-campus .hud-notice { top: 37%; }
+  .touch-mode .interaction-stack { bottom: calc(var(--edge) + 276px); max-width: calc(100vw - 2 * var(--pad)); max-height: 24dvh; }
+  .touch-mode .stance-pills { bottom: calc(var(--edge) + 228px); }
   .hotbar { gap: 3px; padding: 4px; }
-  .hotbar > * { padding: 6px 4px; width: 118px; }
+  .hotbar > * { padding: 6px 6px; width: auto; min-width: 78px; }
   .hotbar strong { font-size: 11px; }
   .hotbar small { font-size: 10px; }
   .hotbar kbd { display: none; }
@@ -480,14 +491,20 @@
   .scoreboard td:first-child { max-width: 19vw; }
 }
 @media (max-height: 560px) {
-  .game-hud { --pad: 7px; --radar: 92px; }
-  .kill-feed { top: calc(var(--radar) + 10px); }
+  .game-hud { --pad: 7px; --radar: 82px; }
+  .kill-feed { top: calc(var(--pad) + var(--radar) + 6px); max-height: 76px; overflow: hidden; }
   .kill-feed li { padding-block: 1px; font-size: 10px; }
-  .vitals { padding: 6px; }
+  .vitals { padding: 5px 8px; }
+  .practice-banner { top: calc(var(--pad) + 60px); }
+  .rivalry-card { top: calc(var(--pad) + 128px); }
+  .npc-vote-card { top: calc(var(--pad) + 92px); }
   .hotbar { padding: 3px; }
-  .hotbar > * { padding: 4px 6px; }
-  .touch-actions, .stick-pad { bottom: 68px; }
-  .touch-mode .interaction-stack { bottom: 68px; max-width: 44%; max-height: 32dvh; }
+  .hotbar > * { padding: 4px 6px; min-width: 74px; }
+  .touch-actions { bottom: 56px; grid-template-columns: repeat(3, 58px); gap: 4px; }
+  .touch-actions button { height: 36px; font-size: 10px; }
+  .stick-pad { bottom: 56px; width: 98px; }
+  .touch-mode .stance-pills { bottom: 162px; }
+  .touch-mode .interaction-stack { bottom: 64px; max-width: 38%; max-height: 30dvh; }
   .on-campus .hud-notice { top: 28%; max-width: 38%; }
 }
 @media (prefers-reduced-motion: reduce) {

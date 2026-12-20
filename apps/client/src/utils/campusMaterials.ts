@@ -11,7 +11,7 @@ import {
   type Material,
   type Object3D,
 } from "three";
-import { applyGlassLook, registerEnvMaterial } from "./envBinding";
+import { applyGlassLook, registerEnvMaterial, unregisterEnvMaterial } from "./envBinding";
 import { applyWorldBoxUVs, getPbrTextureSet, type PbrMaterialName } from "./pbrTextures";
 
 interface GeneratedPbrSet {
@@ -304,7 +304,7 @@ function tuneFallbackMaterial(mat: MeshStandardMaterial, objName: string): void 
 }
 
 /** Proyecta UVs en metros de mundo por grupo de material (cada material usa su propia escala de tile). */
-function projectGroupUVs(node: Mesh, mats: readonly Material[], objName: string): void {
+function projectGroupUVs(node: Mesh, mats: readonly Material[], objName: string): BufferGeometry {
   const geometry: BufferGeometry = node.geometry.clone();
   const ruleFor = (mat: Material | undefined) => resolveMaterialRule(mat?.name || "", objName);
 
@@ -318,6 +318,7 @@ function projectGroupUVs(node: Mesh, mats: readonly Material[], objName: string)
     if (rule) applyWorldBoxUVs(geometry, rule.tileMeters, node.matrixWorld);
   }
   node.geometry = geometry;
+  return geometry;
 }
 
 /**
@@ -326,9 +327,13 @@ function projectGroupUVs(node: Mesh, mats: readonly Material[], objName: string)
  * 2) `MeshStandardMaterial` con `map`, `normalMap`, `roughnessMap` y `aoMap` (Poly Haven CC0, `RepeatWrapping`).
  * 3) Vidrios con reflejo real (`roughness 0.08`, `metalness 0.25`, `envMapIntensity 1.5`).
  * 4) Oculta por material los árboles/palmas low-poly y los cubos de mesas/sillas de aula (reemplazados por GLBs instanciados).
+ * Devuelve una función `dispose()` para liberar las geometrías, materiales y registros de `envBinding`.
  */
-export function enhanceCampusScene(root: Object3D): void {
+export function enhanceCampusScene(root: Object3D): () => void {
   root.updateMatrixWorld(true);
+  const ownedGeometries: BufferGeometry[] = [];
+  const ownedMaterials: Material[] = [];
+  const registeredEnvMats: MeshStandardMaterial[] = [];
 
   root.traverse((node) => {
     if (!(node instanceof Mesh)) return;
@@ -345,11 +350,12 @@ export function enhanceCampusScene(root: Object3D): void {
       return;
     }
 
-    projectGroupUVs(node, mats, objName);
+    ownedGeometries.push(projectGroupUVs(node, mats, objName));
 
     const processMat = (raw: Material | null): Material | null => {
       if (!raw || !(raw instanceof MeshStandardMaterial)) return raw;
       const cloned = raw.clone();
+      ownedMaterials.push(cloned);
       const name = cloned.name || "";
 
       // Ocultar por material (no por malla): conserva pizarras, auditorio, laboratorios, etc.
@@ -360,17 +366,19 @@ export function enhanceCampusScene(root: Object3D): void {
 
       if (isGlassMaterialName(name)) {
         applyGlassLook(cloned, /frosted/i.test(name));
+        registeredEnvMats.push(cloned);
         return cloned;
       }
 
       const rule = resolveMaterialRule(name, objName);
       if (!rule) {
         tuneFallbackMaterial(cloned, objName);
+        registeredEnvMats.push(cloned);
         return cloned;
       }
 
       if (rule.pbr) {
-        const set = getPbrTextureSet(rule.pbr, 1, 1);
+        const set = getPbrTextureSet(rule.pbr, 1, 1, Boolean(rule.cleanWhitePlaster));
         cloned.map = rule.cleanWhitePlaster ? getCleanWhitePlasterMap() : set.map;
         cloned.normalMap = set.normalMap;
         cloned.roughnessMap = set.roughnessMap;
@@ -397,6 +405,7 @@ export function enhanceCampusScene(root: Object3D): void {
       cloned.metalness = rule.metalness;
       cloned.normalScale = new Vector2(rule.normalScale, rule.normalScale);
       registerEnvMaterial(cloned, rule.envMapIntensity);
+      registeredEnvMats.push(cloned);
       cloned.needsUpdate = true;
       return cloned;
     };
@@ -407,4 +416,10 @@ export function enhanceCampusScene(root: Object3D): void {
       node.material = processMat(node.material) ?? node.material;
     }
   });
+
+  return () => {
+    for (const mat of registeredEnvMats) unregisterEnvMaterial(mat);
+    for (const mat of ownedMaterials) mat.dispose();
+    for (const geo of ownedGeometries) geo.dispose();
+  };
 }

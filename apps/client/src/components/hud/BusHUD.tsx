@@ -70,8 +70,17 @@ export function BusHUD({ me, players, edit, roster, now }: {
           </li>
         ))}
       </ul>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {!isSoloPractice && <button className="hud-btn" onClick={roster}>Hacer equipo</button>}
+        {Boolean(me.teamId) && (
+          <button
+            className="hud-btn danger"
+            onClick={() => purgeRoomClient.sendTeamLeave()}
+            title="Salir de tu equipo para jugar como bando independiente"
+          >
+            Salir del equipo
+          </button>
+        )}
         <button className={`hud-btn flex-1 ${me.isReady ? "confirm" : "primary"}`}
           onClick={() => {
             if (isSoloPractice) {
@@ -112,25 +121,43 @@ export function BusRoster({ me, players, close, canInvite }: {
   const teams = useGameStore((s) => s.teams);
   const hostId = useGameStore((s) => s.hostSessionId);
   return (
-    <ul className="divide-y divide-slate-700">
-      {!canInvite && <li className="pb-3 text-sm text-sky-200">Solo el líder puede enviar invitaciones y no puede haber otra votación pendiente.</li>}
-      {players.map((p) => (
-        <li key={p.sessionId} className="flex items-center justify-between gap-2 py-2">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold">{p.displayName}{p.sessionId === me.sessionId && " (tú)"}</p>
-            <p className="text-xs text-slate-300">
-              {teams.find((team) => team.id === p.teamId)?.name ?? "Solo"}
-              {p.sessionId === hostId && " · Anfitrión"}
-              {p.isReady && <span className="text-emerald-300"> · Listo</span>}
-            </p>
-          </div>
-          {canInvite && p.sessionId !== me.sessionId && !(me.teamId && me.teamId === p.teamId) && (
-            <button className="hud-btn" onClick={() => { purgeRoomClient.sendTeamMergeRequest(p.sessionId); close(); }}>
-              Invitar
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-3">
+      {Boolean(me.teamId) && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs">
+          <span className="text-amber-100">
+            Estás en <strong>{teams.find((t) => t.id === me.teamId)?.name ?? "tu equipo"}</strong>.
+          </span>
+          <button
+            className="hud-btn danger shrink-0"
+            onClick={() => {
+              purgeRoomClient.sendTeamLeave();
+              close();
+            }}
+          >
+            Salir del equipo
+          </button>
+        </div>
+      )}
+      <ul className="divide-y divide-slate-700">
+        {!canInvite && <li className="pb-3 text-sm text-sky-200">Solo el líder puede enviar invitaciones y no puede haber otra votación pendiente.</li>}
+        {players.map((p) => (
+          <li key={p.sessionId} className="flex items-center justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold">{p.displayName}{p.sessionId === me.sessionId && " (tú)"}</p>
+              <p className="text-xs text-slate-300">
+                {teams.find((team) => team.id === p.teamId)?.name ?? "Solo"}
+                {p.sessionId === hostId && " · Anfitrión"}
+                {p.isReady && <span className="text-emerald-300"> · Listo</span>}
+              </p>
+            </div>
+            {canInvite && p.sessionId !== me.sessionId && !(me.teamId && me.teamId === p.teamId) && (
+              <button className="hud-btn" onClick={() => { purgeRoomClient.sendTeamMergeRequest(p.sessionId); close(); }}>
+                Invitar
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

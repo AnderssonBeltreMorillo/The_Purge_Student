@@ -4,7 +4,7 @@ import {
   type AdminStatusResponse,
   type BannedAccountSummary,
 } from "@purge/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useGameStore } from "../store/useGameStore";
 
 function httpBaseFromWs(wsUrl: string): string {
@@ -41,6 +41,7 @@ export function AdminPanel(): React.JSX.Element | null {
   const [bannedAccounts, setBannedAccounts] = useState<readonly BannedAccountSummary[]>([]);
   const [pendingAction, setPendingAction] = useState<PendingModeration | null>(null);
   const [actionReason, setActionReason] = useState("");
+  const maintFocusedRef = useRef(false);
 
   const apiBase = httpBaseFromWs(serverUrl);
 
@@ -59,7 +60,9 @@ export function AdminPanel(): React.JSX.Element | null {
       }
       const data = (await res.json()) as AdminStatusResponse;
       setGameEnabled(data.gameEnabled !== false);
-      setMaintenanceInput(data.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE);
+      if (!maintFocusedRef.current) {
+        setMaintenanceInput(data.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE);
+      }
       setConnectedPlayers(data.connectedPlayers ?? []);
       setBannedAccounts(data.bannedAccounts ?? []);
       useGameStore.setState({
@@ -272,6 +275,8 @@ export function AdminPanel(): React.JSX.Element | null {
               type="text"
               maxLength={240}
               value={maintenanceInput}
+              onFocus={() => { maintFocusedRef.current = true; }}
+              onBlur={() => { maintFocusedRef.current = false; }}
               onChange={(e) => setMaintenanceInput(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-400"
             />

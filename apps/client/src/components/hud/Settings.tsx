@@ -32,11 +32,11 @@ export function Settings() {
           <p>Usa <b>Esquivar</b>, <b>Agach.</b> y <b>360°</b> (cámara libre alrededor del personaje) desde los controles derechos.</p>
           <p>Toca un objeto del inventario para intercambiarlo con el de la mano. Toca el reloj para abrir el marcador.</p>
         </> : <>
-          <p><b>WASD</b> mover · <b>Shift</b> correr · <b>C / Ctrl</b> agacharse · <b>Q</b> esquivar · <b>Espacio</b> saltar</p>
-          <p><b>Alt</b> (mantener) o <b>V</b> cámara libre 360° · <b>Esc</b> liberar ratón</p>
-          <p><b>Clic izq.</b> combo de 4 golpes · <b>Clic der.</b> lanzar piedra o libro · <b>Tab</b> marcador</p>
-          <p><b>E</b> recoger · <b>F</b> equipar mochila · <b>B</b> equipar desde la mano · <b>G</b> soltar · <b>2–5</b> intercambiar</p>
-          <p><b>H</b> curar o cancelar · <b>T</b> entregar botiquín · <b>R</b> hacer equipo · <b>C</b> (caído) cambiar espectador</p>
+          <p><b>WASD / Flechas</b> mover y girar · <b>Shift</b> correr · <b>C</b> agacharse · <b>Q</b> esquivar · <b>Espacio</b> saltar</p>
+          <p><b>Alt</b> (mantener) o <b>V</b> cámara libre 360° (y revivir en Enfermería) · <b>Esc</b> liberar ratón</p>
+          <p><b>Clic izq.</b> combo de 4 golpes · <b>Clic der.</b> lanzar piedra o libro · <b>Tab</b> marcador (en campus)</p>
+          <p><b>E</b> recoger / sentarse / levantarse · <b>F</b> equipar mochila · <b>B</b> equipar desde la mano · <b>G</b> soltar · <b>2–5</b> intercambiar</p>
+          <p><b>H</b> curar o cancelar · <b>T</b> entregar botiquín · <b>R</b> hacer equipo o reclutar NPC · <b>C</b> (caído) cambiar espectador</p>
           {isAdmin && <p className="text-emerald-300"><b>R</b> (en Purga con skin exclusiva) Onda Expansiva · <b>F9</b> Panel Director</p>}
         </>}
         <p>Radar: flecha amarilla para tu posición, puntos verdes para aliados y cruz para la Enfermería.</p>

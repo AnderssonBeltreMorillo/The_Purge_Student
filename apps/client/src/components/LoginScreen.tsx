@@ -155,7 +155,7 @@ export function LoginScreen(): React.JSX.Element {
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setStep("email"); setCode(""); setLocalHint(null); useGameStore.setState({ error: null }); }}
+                  onClick={() => { setStep("email"); setCode(""); setResendSeconds(0); setLocalHint(null); useGameStore.setState({ error: null }); }}
                   className="ml-2 shrink-0 text-[11px] text-sky-300 underline underline-offset-2"
                 >
                   Cambiar
@@ -339,8 +339,9 @@ export function LoginScreen(): React.JSX.Element {
             type="button"
             disabled={status === "CONNECTING" || (!gameEnabled && !isAdmin)}
             onClick={() => {
-              void audioZoneManager.enable().then(() => useGameStore.getState().setAudioEnabled(true))
-                .catch(() => useGameStore.getState().setAudioEnabled(false));
+              // Inicializa/reanuda AudioContext síncronamente dentro del gesto del usuario para móvil/iOS.
+              audioZoneManager.resumeOnGesture();
+              useGameStore.getState().setAudioEnabled(true);
               void connect();
             }}
             className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-6 py-2.5 text-sm font-bold text-emerald-100 transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-50"

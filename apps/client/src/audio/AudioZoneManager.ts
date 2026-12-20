@@ -110,6 +110,12 @@ export class AudioZoneManager {
   private noiseBuffer: AudioBuffer | null = null;
   private readonly buffers = new Map<string, AudioBuffer | null>();
   private readonly loading = new Map<string, Promise<AudioBuffer | null>>();
+  private readonly crossfadeTimers = new Set<number>();
+
+  private clearCrossfadeTimers(): void {
+    for (const id of this.crossfadeTimers) window.clearTimeout(id);
+    this.crossfadeTimers.clear();
+  }
 
   async enable(): Promise<void> {
     this.enabled = true;
@@ -121,6 +127,11 @@ export class AudioZoneManager {
 
   disable(): void {
     this.enabled = false;
+    this.clearCrossfadeTimers();
+    if (this.currentSound) {
+      this.currentSound.stop();
+      this.currentSound = null;
+    }
     this.applyVolume();
   }
 
@@ -153,7 +164,7 @@ export class AudioZoneManager {
       }
       this.crossfadeTo(this.buildSound(key, ctx, master, null), ctx);
       void this.loadBuffer(url, ctx).then((buffer) => {
-        if (!buffer || this.currentKey !== key || this.currentSound?.key !== key || this.ctx !== ctx || !this.master) return;
+        if (!this.enabled || !buffer || this.currentKey !== key || this.currentSound?.key !== key || this.ctx !== ctx || !this.master) return;
         this.crossfadeTo(this.buildSound(key, ctx, this.master, buffer), ctx);
       });
       return;
@@ -175,7 +186,11 @@ export class AudioZoneManager {
       prev.gain.gain.cancelScheduledValues(now);
       prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.gain.gain.value), now);
       prev.gain.gain.linearRampToValueAtTime(0.0001, now + FADE_S);
-      window.setTimeout(prev.stop, FADE_S * 1000 + 100);
+      const timerId = window.setTimeout(() => {
+        this.crossfadeTimers.delete(timerId);
+        prev.stop();
+      }, FADE_S * 1000 + 100);
+      this.crossfadeTimers.add(timerId);
     }
   }
 
@@ -216,6 +231,10 @@ export class AudioZoneManager {
     const g = ctx.createGain();
     g.gain.value = clamp01(gainLevel);
     source.connect(g).connect(master);
+    source.onended = () => {
+      try { source.disconnect(); } catch { /* noop */ }
+      try { g.disconnect(); } catch { /* noop */ }
+    };
     source.start();
   }
 
@@ -262,10 +281,28 @@ export class AudioZoneManager {
     const master = this.master;
     if (!ctx || !master) return;
     if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => { /* esperar gesto */ });
+      const isPhaseCritical =
+        cue === "school-bell" ||
+        cue === "siren" ||
+        cue === "round-start" ||
+        cue === "purge-end" ||
+        cue === "cease" ||
+        cue === "revive" ||
+        cue === "heal" ||
+        cue === "countdown-beep" ||
+        cue === "countdown-final";
+      void ctx.resume().then(() => {
+        if (isPhaseCritical && this.enabled && this.ctx === ctx && ctx.state === "running") {
+          this.dispatchCue(cue);
+        }
+      }).catch(() => { /* esperar gesto */ });
+      return;
     }
     if (ctx.state !== "running") return;
+    this.dispatchCue(cue);
+  }
 
+  private dispatchCue(cue: AudioCue): void {
     switch (cue) {
       case "school-bell":
       case "siren":
@@ -333,14 +370,20 @@ export class AudioZoneManager {
       envelope.gain.setValueAtTime(0.0001, start);
       envelope.gain.linearRampToValueAtTime(volume, start + 0.015);
       envelope.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      let filter: BiquadFilterNode | null = null;
       if (lowpassHz) {
-        const filter = ctx.createBiquadFilter();
+        filter = ctx.createBiquadFilter();
         filter.type = "lowpass";
         filter.frequency.setValueAtTime(lowpassHz, start);
         osc.connect(filter).connect(envelope).connect(master);
       } else {
         osc.connect(envelope).connect(master);
       }
+      osc.onended = () => {
+        try { osc.disconnect(); } catch { /* noop */ }
+        try { filter?.disconnect(); } catch { /* noop */ }
+        try { envelope.disconnect(); } catch { /* noop */ }
+      };
       osc.start(start);
       osc.stop(start + length + 0.02);
     };
@@ -392,6 +435,7 @@ export class AudioZoneManager {
   }
 
   dispose(): void {
+    this.clearCrossfadeTimers();
     this.currentSound?.stop();
     this.currentSound = null;
     this.currentKey = null;

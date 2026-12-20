@@ -10,7 +10,7 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       output: {
         // Vite 8: manualChunks por sí solo incorpora Three dentro de Fiber.

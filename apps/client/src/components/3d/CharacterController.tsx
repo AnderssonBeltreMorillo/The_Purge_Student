@@ -1,5 +1,5 @@
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, type RefObject } from "react";
 import {
   Group,
   PerspectiveCamera,
@@ -7,8 +7,8 @@ import {
   type Camera,
 } from "three";
 import {
-  INJURED_HP_RATIO, MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, WALKABLE_MAX_STEP_UP_M,
-  clamp, campusSegmentFraction, isNpcRecruited,
+  INJURED_HP_RATIO, MOVEMENT_TICK_S, OWNER_MAGIC_ATTACK_RANGE_M, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, WALKABLE_MAX_STEP_UP_M,
+  clamp, campusSegmentFraction, getItemDefinition, isItemId, isNpcRecruited, isOwnerModelId,
   projectMotion, sanitizeInput, type NpcModel, type PlayerInputPayload, type ProjectilePayload,
 } from "@purge/shared";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
@@ -41,7 +41,7 @@ const GAME_MODIFIER_KEYS = new Set([
   "ControlLeft", "ControlRight", "AltLeft", "AltRight",
 ]);
 
-function Avatar({
+const Avatar = memo(function Avatar({
   player,
   local = false,
   myTeamId = "",
@@ -86,40 +86,95 @@ function Avatar({
     seatId={player.seatedSeatId}
     firstPersonRef={firstPersonRef}
   />;
+});
+
+/** Clave de campos visuales que excluye x/y/z/rotY para evitar re-renders React a 20 Hz al caminar. */
+function playerVisualKey(p: PlayerSnapshot | undefined): string {
+  if (!p) return "";
+  return [
+    p.modelId, p.npcModel, p.displayName, p.animState,
+    p.hp, p.maxHp, p.grounded ? 1 : 0, p.handItemId, p.hasBackpack ? 1 : 0,
+    p.lastAttackAt, p.attackStyle, p.comboStep, p.heavyHit ? 1 : 0,
+    p.lastHitAt, p.diedMoving ? 1 : 0, p.lastAreaAttackAt, p.lastPickupAt,
+    p.outfitId, p.clothingColor, p.seatedSeatId, p.teamId, p.isAlive ? 1 : 0,
+  ].join("|");
 }
 
-function RemoteAvatar({ player, myTeamId }: { player: PlayerSnapshot; myTeamId: string }) {
+const LocalAvatar = memo(function LocalAvatar({
+  sessionId,
+  myTeamId,
+  localGroupRef,
+  firstPersonRef,
+  stateRef,
+}: {
+  sessionId: string;
+  myTeamId: string;
+  localGroupRef: RefObject<Group | null>;
+  firstPersonRef: RefObject<boolean>;
+  stateRef: RefObject<MixamoAnimState | null>;
+}) {
+  const key = useGameStore((s) => playerVisualKey(s.players.find((p) => p.sessionId === sessionId)));
+  const player = useGameStore.getState().players.find((p) => p.sessionId === sessionId);
+  if (!key || !player) return null;
+  return (
+    <group ref={localGroupRef}>
+      <Avatar player={player} local myTeamId={myTeamId} firstPersonRef={firstPersonRef} stateRef={stateRef} />
+    </group>
+  );
+});
+
+const RemoteAvatar = memo(function RemoteAvatar({
+  sessionId,
+  myTeamId,
+}: {
+  sessionId: string;
+  myTeamId: string;
+}) {
+  const key = useGameStore((s) => playerVisualKey(s.players.find((p) => p.sessionId === sessionId)));
+  const player = useGameStore.getState().players.find((p) => p.sessionId === sessionId);
   const group = useRef<Group>(null);
   const health = useRef<Group>(null);
   const target = useMemo(() => new Vector3(), []);
-  const pct = clamp(player.hp / player.maxHp, 0, 1);
   const initialized = useRef(false);
+
   useFrame(({ camera }, delta) => {
     const root = group.current;
-    if (!root || !health.current) return;
-    target.set(player.x, player.y, player.z);
+    if (!root) return;
+    const live = useGameStore.getState().players.find((p) => p.sessionId === sessionId);
+    if (!live) return;
+    target.set(live.x, live.y, live.z);
     const t = initialized.current && root.position.distanceToSquared(target) < 16 ? 1 - Math.exp(-15 * delta) : 1;
     initialized.current = true;
     root.position.lerp(target, t);
-    const diff = player.rotY - root.rotation.y;
+    const diff = live.rotY - root.rotation.y;
     root.rotation.y += Math.atan2(Math.sin(diff), Math.cos(diff)) * t;
-    health.current.quaternion.copy(root.quaternion).invert().multiply(camera.quaternion);
+    if (health.current) {
+      health.current.quaternion.copy(root.quaternion).invert().multiply(camera.quaternion);
+    }
   });
+
+  if (!key || !player) return null;
+  const pct = clamp(player.hp / Math.max(1, player.maxHp), 0, 1);
+  // NpcAvatar ya dibuja su propia barra de vida dentro del Nameplate; omitir la barra duplicada en NPCs.
+  const showFloatingHealthBar = !player.npcModel;
+
   return (
     <group ref={group}>
       <Avatar player={player} myTeamId={myTeamId} />
-      <group ref={health} position={[0, 2.16, 0]}>
-        <mesh><planeGeometry args={[0.82, 0.064]} /><meshBasicMaterial color="#102340" /></mesh>
-        <mesh position={[(pct - 1) * 0.4, 0, 0.005]} scale-x={pct}>
-          <planeGeometry args={[0.8, 0.045]} />
-          <meshBasicMaterial color={pct > 0.3 ? "#34d399" : "#ff6358"} />
-        </mesh>
-      </group>
+      {showFloatingHealthBar && (
+        <group ref={health} position={[0, 2.16, 0]}>
+          <mesh><planeGeometry args={[0.82, 0.064]} /><meshBasicMaterial color="#102340" /></mesh>
+          <mesh position={[(pct - 1) * 0.4, 0, 0.005]} scale-x={pct}>
+            <planeGeometry args={[0.8, 0.045]} />
+            <meshBasicMaterial color={pct > 0.3 ? "#34d399" : "#ff6358"} />
+          </mesh>
+        </group>
+      )}
     </group>
   );
-}
+});
 
-function Projectile({ shot }: { shot: ProjectilePayload }) {
+const Projectile = memo(function Projectile({ shot }: { shot: ProjectilePayload }) {
   const model = useRef<Group>(null);
   const elapsed = useRef(0);
   useFrame((_, dt) => {
@@ -131,16 +186,35 @@ function Projectile({ shot }: { shot: ProjectilePayload }) {
     model.current.rotation.set(t * Math.PI * 3, t * Math.PI, 0);
   });
   return <group ref={model}><ItemModel itemId={shot.itemId} outline /></group>;
-}
+});
 
-/** Selección visual solamente: ni rango, ni impacto ni daño se deciden aquí. */
-function crosshairTarget(camera: Camera): string | undefined {
+/** Selección visual filtrando aliados del mismo equipo, alcance efectivo y obstáculos sólidos. */
+function crosshairTarget(camera: Camera, throwStone: boolean): string | undefined {
   const { players, sessionId } = useGameStore.getState();
+  const me = players.find((p) => p.sessionId === sessionId);
+  if (!me || !me.isAlive) return undefined;
+
+  const weapon = isItemId(me.handItemId) ? getItemDefinition(me.handItemId) : null;
+  const isOwnerUnarmed = !weapon && isOwnerModelId(me.modelId) && me.outfitId.startsWith("owner_");
+  const baseRange = throwStone
+    ? (weapon?.throwRangeMeters ?? 0)
+    : weapon
+      ? weapon.rangeMeters
+      : isOwnerUnarmed
+        ? OWNER_MAGIC_ATTACK_RANGE_M
+        : 0;
+  if (baseRange <= 0) return undefined;
+
+  const maxRange = baseRange + 0.35;
+  const fromEye = { x: me.x, y: me.y + 1.15, z: me.z };
   const center = new Vector3();
   let best = 0.14;
   let target: string | undefined;
   for (const p of players) {
     if (p.sessionId === sessionId || !p.isAlive) continue;
+    if (me.teamId && p.teamId === me.teamId) continue;
+    if (Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z) > maxRange) continue;
+    if (campusSegmentFraction(fromEye, { x: p.x, y: p.y + 1.15, z: p.z }) < 1) continue;
     center.set(p.x, p.y + PLAYER_HEIGHT * 0.65, p.z).project(camera);
     const distance = Math.hypot(center.x, center.y * 0.5);
     if (Math.abs(center.z) <= 1 && distance < best) {
@@ -152,15 +226,17 @@ function crosshairTarget(camera: Camera): string | undefined {
 }
 
 export function CharacterController(): React.JSX.Element {
-  const players = useGameStore((s) => s.players);
   const sessionId = useGameStore((s) => s.sessionId);
   const phase = useGameStore((s) => s.phase);
   const modal = useGameStore((s) => s.modalOpen);
-  const watching = useGameStore((s) => s.spectateId);
   const shots = useGameStore((s) => s.projectiles);
-  const me = players.find((p) => p.sessionId === sessionId);
-  const focus = players.find((p) => p.sessionId === watching) ?? me;
-  const playing = !!me?.isAlive && phase !== "MATCH_END";
+  const aliveIdsKey = useGameStore((s) =>
+    s.players.filter((p) => p.isAlive).map((p) => p.sessionId).join(","),
+  );
+  const aliveIds = useMemo(() => (aliveIdsKey ? aliveIdsKey.split(",") : []), [aliveIdsKey]);
+  const myTeamId = useGameStore((s) => s.players.find((p) => p.sessionId === s.sessionId)?.teamId ?? "");
+  const myAlive = useGameStore((s) => Boolean(s.players.find((p) => p.sessionId === s.sessionId)?.isAlive));
+  const playing = myAlive && phase !== "MATCH_END";
   const { camera, gl } = useThree();
   const keys = useRef(new Set<string>());
   const shiftHeld = useRef(false);
@@ -179,6 +255,7 @@ export function CharacterController(): React.JSX.Element {
   const lastFreeCamUi = useRef(false);
   const pitch = useRef(0.14);
   const pivotHeight = useRef(PLAYER_HEIGHT * 0.86);
+  const smoothLateral = useRef(0.94);
   const arm = useRef(1);
   const previousFocus = useRef<string | null>(null);
   const vectors = useMemo(() => ({
@@ -219,12 +296,19 @@ export function CharacterController(): React.JSX.Element {
         return;
       }
       if (event.code === "ControlLeft" || event.code === "ControlRight") {
+        event.preventDefault();
         ctrlHeld.current = true;
         return;
       }
-      if ((event.ctrlKey || event.altKey) && !GAME_MODIFIER_KEYS.has(event.code)) return;
+      if (event.ctrlKey || event.altKey) {
+        if (!GAME_MODIFIER_KEYS.has(event.code)) return;
+        event.preventDefault();
+      }
       if (event.code === "KeyC") {
         if (!event.repeat) {
+          const st = useGameStore.getState();
+          const cur = st.players.find((p) => p.sessionId === st.sessionId);
+          if (cur?.seatedSeatId) return;
           crouchToggled.current = !crouchToggled.current;
           movementInput.crouch = crouchToggled.current;
         }
@@ -232,6 +316,9 @@ export function CharacterController(): React.JSX.Element {
       }
       if (event.code === "KeyQ") {
         if (!event.repeat) {
+          const st = useGameStore.getState();
+          const cur = st.players.find((p) => p.sessionId === st.sessionId);
+          if (cur && cur.dodgeReadyAt > Date.now() + st.clockOffsetMs) return;
           crouchToggled.current = false;
           movementInput.crouch = false;
           purgeRoomClient.sendDodgeIntent();
@@ -307,12 +394,24 @@ export function CharacterController(): React.JSX.Element {
           return;
         }
       }
-      purgeRoomClient.sendAttackIntent({ throwStone: event.button === 2, targetSessionId: crosshairTarget(camera) });
+      const throwStone = event.button === 2;
+      purgeRoomClient.sendAttackIntent({
+        throwStone,
+        targetSessionId: crosshairTarget(camera, throwStone),
+      });
+    };
+    const onPointerLockError = () => {
+      sync();
+      useGameStore.getState().pushToast(
+        "info",
+        "No se pudo bloquear el cursor. Haz clic en el juego o usa las flechas.",
+      );
     };
     const context = (event: Event) => event.preventDefault();
     canvas.addEventListener("pointerdown", click);
     canvas.addEventListener("contextmenu", context);
     document.addEventListener("pointerlockchange", sync);
+    document.addEventListener("pointerlockerror", onPointerLockError);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("mousemove", look);
@@ -321,6 +420,7 @@ export function CharacterController(): React.JSX.Element {
       canvas.removeEventListener("pointerdown", click);
       canvas.removeEventListener("contextmenu", context);
       document.removeEventListener("pointerlockchange", sync);
+      document.removeEventListener("pointerlockerror", onPointerLockError);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("mousemove", look);
@@ -331,7 +431,10 @@ export function CharacterController(): React.JSX.Element {
   }, [camera, gl, modal, playing]);
 
   useFrame((_, delta) => {
-    if (!focus || phase === "MATCH_END") return;
+    const storeState = useGameStore.getState();
+    const me = storeState.players.find((p) => p.sessionId === storeState.sessionId);
+    const focus = storeState.players.find((p) => p.sessionId === storeState.spectateId) ?? me;
+    if (!focus || storeState.phase === "MATCH_END") return;
     const { visible, target, pivot, shoulderOrigin, eye, aim, orbitAim, rayDir, lateralDir } = vectors;
     if (camera instanceof PerspectiveCamera && Math.abs(camera.near - 0.05) > 1e-4) {
       camera.near = 0.05;
@@ -479,11 +582,11 @@ export function CharacterController(): React.JSX.Element {
       let frac = campusSegmentFraction(from, to, 0.2);
       rayDir.subVectors(to, from);
       const len = rayDir.length();
-      if (len > 0.22) {
+      if (len > 0.02) {
         rayDir.divideScalar(len);
         const hit = raycastCampusCameraWalls(from, rayDir, len);
         if (hit !== null) {
-          frac = Math.min(frac, clamp((hit - 0.26) / len, 0.04, 1));
+          frac = Math.min(frac, clamp((hit - 0.22) / len, 0.02, 1));
         }
       }
       return frac;
@@ -494,11 +597,12 @@ export function CharacterController(): React.JSX.Element {
     const distance = 3.35 * Math.cos(pitch.current);
     const eyeY = Math.max(visible.y + 0.34, pivot.y + Math.sin(pitch.current) * 3.35);
 
-    // Prueba inicial hacia atrás; si una pared empuja la cámara cerca en interiores, desplazamos lateralmente sobre el hombro derecho.
+    // Prueba inicial hacia atrás; al acercarse a un muro trasero colapsamos el desplazamiento lateral hacia 0 suavemente.
     eye.set(pivot.x + sin * distance + cos * shoulder, eyeY, pivot.z + cos * distance - sin * shoulder);
     const rawFree = freeRay(pivot, eye);
-    const rearCompression = freeBlend.current > 0.25 ? 0 : clamp((0.62 - rawFree) / 0.52, 0, 1);
-    const desiredLateral = shoulder + rearCompression * 0.38;
+    const targetLateral = shoulder * clamp(rawFree / 0.55, 0, 1);
+    smoothLateral.current += (targetLateral - smoothLateral.current) * (1 - Math.exp(-12 * delta));
+    const desiredLateral = smoothLateral.current;
 
     lateralDir.set(cos, 0, -sin);
     shoulderOrigin.copy(pivot).addScaledVector(lateralDir, desiredLateral);
@@ -519,11 +623,11 @@ export function CharacterController(): React.JSX.Element {
     camera.lookAt(aim);
 
     const camHeadDist = camera.position.distanceTo(pivot);
-    firstPersonRef.current = camHeadDist <= 0.22;
+    firstPersonRef.current = camHeadDist <= 0.36;
     if (local.current) {
       local.current.position.copy(visible);
       local.current.rotation.y = me?.seatedSeatId ? me.rotY : yaw.current;
-      local.current.visible = camHeadDist > 0.14;
+      local.current.visible = camHeadDist > 0.30;
     }
     const { feedback, clockOffsetMs } = useGameStore.getState();
     if (feedback?.kind === "damage") {
@@ -532,11 +636,10 @@ export function CharacterController(): React.JSX.Element {
     }
   });
 
-  const myTeamId = me?.teamId ?? "";
   return <group name="PLAYERS">
-    {players.filter((p) => p.isAlive).map((p) => p.sessionId === sessionId
-      ? <group key={p.sessionId} ref={local}><Avatar player={p} local myTeamId={myTeamId} firstPersonRef={firstPersonRef} stateRef={localAnimStateRef} /></group>
-      : <RemoteAvatar key={p.sessionId} player={p} myTeamId={myTeamId} />)}
+    {aliveIds.map((id) => id === sessionId
+      ? <LocalAvatar key={id} sessionId={id} myTeamId={myTeamId} localGroupRef={local} firstPersonRef={firstPersonRef} stateRef={localAnimStateRef} />
+      : <RemoteAvatar key={id} sessionId={id} myTeamId={myTeamId} />)}
     {shots.map((shot) => <Projectile key={shot.worldItemId} shot={shot} />)}
   </group>;
 }

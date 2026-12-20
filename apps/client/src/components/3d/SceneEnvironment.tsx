@@ -1,16 +1,17 @@
-import { useFrame, useThree } from "@react-three/fiber";
+import { useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import {
   BackSide,
   Color,
   PMREMGenerator,
   ShaderMaterial,
+  Vector3,
   type DirectionalLight,
   type WebGLRenderTarget,
 } from "three";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import { setSharedEnvironment } from "../../utils/envBinding";
-import { getShadowTargetXZ } from "./campusPhysics";
+import { subscribeShadowTarget } from "./campusPhysics";
 
 function SkyDome(): React.JSX.Element {
   const material = useMemo(() => {
@@ -56,6 +57,8 @@ function SkyDome(): React.JSX.Element {
     });
   }, []);
 
+  useEffect(() => () => material.dispose(), [material]);
+
   return (
     <mesh frustumCulled={false}>
       <sphereGeometry args={[460, 24, 16]} />
@@ -66,6 +69,12 @@ function SkyDome(): React.JSX.Element {
 
 function CampusHdrEnvironment({ intensity }: { readonly intensity: number }): null {
   const { gl, scene } = useThree();
+  const intensityRef = useRef(intensity);
+  intensityRef.current = intensity;
+
+  useEffect(() => {
+    scene.environmentIntensity = intensity;
+  }, [scene, intensity]);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,7 +96,7 @@ function CampusHdrEnvironment({ intensity }: { readonly intensity: number }): nu
         pmrem.dispose();
         const envTex = renderTarget.texture;
         scene.environment = envTex;
-        scene.environmentIntensity = intensity;
+        scene.environmentIntensity = intensityRef.current;
         setSharedEnvironment(envTex);
       },
       undefined,
@@ -108,7 +117,7 @@ function CampusHdrEnvironment({ intensity }: { readonly intensity: number }): nu
       }
       pmrem.dispose();
     };
-  }, [gl, scene, intensity]);
+  }, [gl, scene]);
 
   return null;
 }
@@ -118,6 +127,9 @@ const SHADOW_FRUSTUM_SPAN = SHADOW_HALF_EXTENT * 2;
 const SUN_OFFSET_X = 36;
 const SUN_OFFSET_Y = 56;
 const SUN_OFFSET_Z = 28;
+const SUN_DIR = new Vector3(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z).normalize();
+const SUN_RIGHT = new Vector3().crossVectors(new Vector3(0, 1, 0), SUN_DIR).normalize();
+const SUN_UP = new Vector3().crossVectors(SUN_DIR, SUN_RIGHT).normalize();
 
 function PlayerFollowingSunLight({
   intensity,
@@ -128,18 +140,32 @@ function PlayerFollowingSunLight({
 }): React.JSX.Element {
   const sunRef = useRef<DirectionalLight>(null);
   const texelStep = SHADOW_FRUSTUM_SPAN / mapSize;
+  const focusVec = useMemo(() => new Vector3(), []);
+  const snappedTarget = useMemo(() => new Vector3(), []);
 
-  useFrame(() => {
-    const sun = sunRef.current;
-    if (!sun) return;
-    const { x, z } = getShadowTargetXZ();
-    // Redondeo por texel para eliminar parpadeo de bordes en la cámara de sombras al caminar.
-    const snappedX = Math.round(x / texelStep) * texelStep;
-    const snappedZ = Math.round(z / texelStep) * texelStep;
-    sun.target.position.set(snappedX, 0, snappedZ);
-    sun.target.updateMatrixWorld();
-    sun.position.set(snappedX + SUN_OFFSET_X, SUN_OFFSET_Y, snappedZ + SUN_OFFSET_Z);
-  });
+  // Actualizar en el mismo frame justo después de que el controlador mueva al jugador/bus
+  // y redondear en los ejes locales de la cámara de sombra (SUN_RIGHT/SUN_UP) para cero shimmering.
+  useEffect(() => {
+    return subscribeShadowTarget((x, z) => {
+      const sun = sunRef.current;
+      if (!sun) return;
+      focusVec.set(x, 0, z);
+      const u = Math.round(focusVec.dot(SUN_RIGHT) / texelStep) * texelStep;
+      const v = Math.round(focusVec.dot(SUN_UP) / texelStep) * texelStep;
+      const d = focusVec.dot(SUN_DIR);
+      snappedTarget
+        .copy(SUN_RIGHT).multiplyScalar(u)
+        .addScaledVector(SUN_UP, v)
+        .addScaledVector(SUN_DIR, d);
+      sun.target.position.copy(snappedTarget);
+      sun.target.updateMatrixWorld();
+      sun.position.set(
+        snappedTarget.x + SUN_OFFSET_X,
+        snappedTarget.y + SUN_OFFSET_Y,
+        snappedTarget.z + SUN_OFFSET_Z,
+      );
+    });
+  }, [texelStep, focusVec, snappedTarget]);
 
   return (
     <directionalLight

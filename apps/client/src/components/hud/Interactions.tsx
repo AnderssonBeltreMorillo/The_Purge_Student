@@ -86,16 +86,24 @@ export function Interactions({ me, players, canInvite, now, revive }: {
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
-      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || useGameStore.getState().modalOpen) return;
+      if (e.repeat || e.metaKey || useGameStore.getState().modalOpen) return;
       if (e.code === "KeyH") {
+        if (e.ctrlKey || e.altKey) e.preventDefault();
         if (healing) room.sendUseMedkitCancel(); else room.sendUseMedkitStart();
       }
       if (e.code === "KeyR" && !ownerWaveKeyR) {
+        if (e.ctrlKey || e.altKey) e.preventDefault();
         if (inviteeId) room.sendTeamMergeRequest(inviteeId);
         else if (blockedNpcId) room.sendTeamMergeRequest(blockedNpcId);
       }
-      if (e.code === "KeyT" && receiverId) room.sendGiveMedkit(receiverId);
-      if (e.code === "KeyV" && showRevive) revive();
+      if (e.code === "KeyT" && receiverId) {
+        if (e.ctrlKey || e.altKey) e.preventDefault();
+        room.sendGiveMedkit(receiverId);
+      }
+      if (e.code === "KeyV" && showRevive) {
+        if (e.ctrlKey || e.altKey) e.preventDefault();
+        revive();
+      }
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
@@ -147,7 +155,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
         </button>
       )}
       {invitee && <button className={`hud-btn ${invitee.npcModel ? "confirm" : ""}`} onClick={() => room.sendTeamMergeRequest(invitee.sessionId)}>
-        {!touch && <kbd>R</kbd>}
+        {!touch && !ownerWaveKeyR && <kbd>R</kbd>}
         {invitee.npcModel
           ? me.teamId
             ? `Solicitar reclutar NPC · ${invitee.displayName}`

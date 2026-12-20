@@ -5,6 +5,7 @@ import {
   Color,
   Float32BufferAttribute,
   Material,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
   RepeatWrapping,
@@ -13,6 +14,27 @@ import {
   Texture,
   Vector3,
 } from "three";
+
+/**
+ * Calcula la posición local en pose bind del hueso Head dentro del espacio de vértices (`position`)
+ * de un `SkinnedMesh`, sin mezclar transformaciones de mundo ni poses animadas (ej. cadáveres).
+ */
+function resolveBindHeadPosition(mesh: SkinnedMesh, fallback: Vector3): Vector3 {
+  const out = fallback.clone();
+  const skeleton = mesh.skeleton;
+  if (!skeleton?.bones.length || !skeleton.boneInverses?.length) return out;
+  const headIdx = skeleton.bones.findIndex((b) =>
+    /(?:^|:)head$/i.test(b.name.replace(/^mixamorig\d*:?/i, "")),
+  );
+  if (headIdx < 0 || headIdx >= skeleton.boneInverses.length) return out;
+  const boneBind = new Matrix4().copy(skeleton.boneInverses[headIdx]).invert();
+  const inGeomSpace = new Matrix4().multiplyMatrices(mesh.bindMatrixInverse, boneBind);
+  const candidate = new Vector3().setFromMatrixPosition(inGeomSpace);
+  if (Number.isFinite(candidate.x) && Number.isFinite(candidate.y) && Number.isFinite(candidate.z)) {
+    out.copy(candidate);
+  }
+  return out;
+}
 
 export interface MeshOriginalRecord {
   readonly mesh: Mesh;
@@ -272,7 +294,7 @@ function applyRosyAltVariant(
   meshOriginals: readonly MeshOriginalRecord[],
   owned: AppliedNpcVariant,
 ): void {
-  const headPos = new Vector3(0, 1.435, -0.028);
+  const defaultHeadPos = new Vector3(0, 1.435, -0.028);
 
   for (const orig of meshOriginals) {
     if (!(orig.mesh instanceof SkinnedMesh) || Array.isArray(orig.material)) continue;
@@ -283,8 +305,7 @@ function applyRosyAltVariant(
     const posAttr = orig.geometry.getAttribute("position");
     if (!bones?.length || !skinIndex || !skinWeight || !posAttr) continue;
 
-    const headBone = bones.find((b) => /(?:^|:)head$/i.test(b.name.replace(/^mixamorig\d*:?/i, "")));
-    if (headBone) headBone.getWorldPosition(headPos);
+    const headPos = resolveBindHeadPosition(mesh, defaultHeadPos);
 
     const isHead = bones.map((b) => /head/i.test(b.name));
     const isNeck = bones.map((b) => /neck/i.test(b.name));
@@ -407,7 +428,7 @@ function applyGenaoBaldVariant(
   meshOriginals: readonly MeshOriginalRecord[],
   owned: AppliedNpcVariant,
 ): void {
-  const headPos = new Vector3(0, 1.514, -0.030);
+  const defaultHeadPos = new Vector3(0, 1.514, -0.030);
 
   for (const orig of meshOriginals) {
     if (!(orig.mesh instanceof SkinnedMesh) || Array.isArray(orig.material)) continue;
@@ -418,8 +439,7 @@ function applyGenaoBaldVariant(
     const srcPos = orig.geometry.getAttribute("position");
     if (!bones?.length || !skinIndex || !skinWeight || !srcPos) continue;
 
-    const headBone = bones.find((b) => /(?:^|:)head$/i.test(b.name.replace(/^mixamorig\d*:?/i, "")));
-    if (headBone) headBone.getWorldPosition(headPos);
+    const headPos = resolveBindHeadPosition(mesh, defaultHeadPos);
 
     const isHead = bones.map((b) => /head/i.test(b.name));
     const geo = orig.geometry.clone();

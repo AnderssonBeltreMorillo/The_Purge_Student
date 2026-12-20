@@ -7,7 +7,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useSyncExternalStore,
   type MutableRefObject,
   type ReactNode,
   type RefObject,
@@ -63,12 +62,7 @@ import {
 } from "@purge/shared";
 import {
   getCachedSkeletonMeta,
-  getExtraFbxRevision,
-  getLoadedExtraFbxAnim,
   retargetClipToRig,
-  scanExtraFbxAnimations,
-  subscribeExtraFbxAnims,
-  type ExtraFbxAnimKey,
 } from "../../utils/fbxAnimations";
 import { DRACO_DECODER_PATH } from "../../utils/gltfLoader";
 import { ItemModel } from "./ItemModel";
@@ -559,7 +553,6 @@ function GlbRig({
 }) {
   const gltf = useGLTF(characterModelUrl(props.model), DRACO_DECODER_PATH);
   const library = useGLTF(NPC_ANIMATIONS_URL, DRACO_DECODER_PATH);
-  const extraRev = useSyncExternalStore(subscribeExtraFbxAnims, getExtraFbxRevision);
 
   const instance = useMemo(() => {
     const root = clone(gltf.scene);
@@ -600,7 +593,6 @@ function GlbRig({
     const headWorldScale = head ? Math.max(0.0001, head.getWorldScale(new Vector3()).x) : 0.01;
     const spineWorldScale = spine2 ? Math.max(0.0001, spine2.getWorldScale(new Vector3()).x) : 0.01;
     const mixer = new AnimationMixer(root);
-    const targetMeta = getCachedSkeletonMeta(root);
 
     return {
       root,
@@ -616,8 +608,6 @@ function GlbRig({
       leftLeg,
       rightLeg,
       mixer,
-      targetMeta,
-      retargetedExtras: new Map<ExtraFbxAnimKey, AnimationClip>(),
       headWorldScale,
       gripScale: 0.82 / handWorldScale,
       gripOffsetY: 0.07 / handWorldScale,
@@ -633,23 +623,6 @@ function GlbRig({
     };
   }, [gltf]);
 
-  // Retargeting perezoso de animaciones FBX de respaldo si alguna no está en animations.glb.
-  useEffect(() => {
-    const fallbackKeys: readonly ExtraFbxAnimKey[] = [
-      "Crouching Idle", "Crouched Walking", "Dodging Back", "Hook Punch", "Mma Kick",
-      "Walking Backwards", "Injured Walk Backwards", "Walking To Dying", "Zombie Reaction Hit",
-      "Hit_Reaction", "Dying", "Jump", "Pick_Up", "Victory",
-    ];
-    for (const key of fallbackKeys) {
-      if (instance.retargetedExtras.has(key)) continue;
-      if (library.animations.some((c) => c.name === key)) continue;
-      const loaded = getLoadedExtraFbxAnim(key);
-      if (loaded) {
-        instance.retargetedExtras.set(key, retargetClipToRig(loaded.clip, loaded.sourceMeta, instance.targetMeta, key));
-      }
-    }
-  }, [instance, library, extraRev]);
-
   useEffect(() => {
     headTarget.current = instance.head;
     if (props.headRef) props.headRef.current = instance.head;
@@ -658,7 +631,6 @@ function GlbRig({
       if (props.headRef) props.headRef.current = null;
       instance.mixer.stopAllAction().uncacheRoot(instance.root);
       instance.skeletons.forEach((skeleton) => skeleton.dispose());
-      instance.retargetedExtras.clear();
       instance.current = null;
       instance.previous = null;
     };
@@ -743,8 +715,6 @@ function GlbRig({
   function resolveClip(name: string): { clip: AnimationClip | undefined; reverse?: boolean } {
     const packed = library.animations.find((c) => c.name === name);
     if (packed) return { clip: packed };
-    const extra = instance.retargetedExtras.get(name as ExtraFbxAnimKey);
-    if (extra) return { clip: extra };
     if (name === "Walking Backwards" || name === "Injured Walk Backwards") {
       return { clip: library.animations.find((c) => c.name === "Walking"), reverse: true };
     }
@@ -755,7 +725,11 @@ function GlbRig({
       return { clip: library.animations.find((c) => c.name === "Dying") };
     }
     if (name === "Victory") {
-      return { clip: library.animations.find((c) => c.name === "Idle") };
+      return {
+        clip:
+          library.animations.find((c) => c.name === "Standing 2H Magic Area Attack 02") ??
+          library.animations.find((c) => c.name === "Idle"),
+      };
     }
     return { clip: library.animations.find((c) => c.name === "Idle") };
   }
@@ -788,13 +762,25 @@ function GlbRig({
     const shouldHideHead = Boolean(props.firstPerson || props.firstPersonRef?.current);
     if (shouldHideHead !== instance.headHidden) {
       instance.headHidden = shouldHideHead;
-      if (head) head.scale.setScalar(shouldHideHead ? 0.0001 : 1);
-      for (const acc of headAccessories) acc.visible = !shouldHideHead;
+      const isSingleMesh = props.model === "alex" || props.model === "james";
+      if (isSingleMesh) {
+        // Evita deformar/estirar vértices del cuello en mallas unificadas ocultando la malla completa en 1.ª persona.
+        root.visible = !shouldHideHead;
+      } else {
+        if (head) head.scale.setScalar(shouldHideHead ? 0.0001 : 1);
+        for (const acc of headAccessories) acc.visible = !shouldHideHead;
+      }
     }
 
     const effectiveState = props.stateRef?.current ?? props.state;
     const isDead = effectiveState === "dead" || effectiveState === "death";
-    if (isDead && current?.paused) return;
+    if (
+      isDead &&
+      current &&
+      (current.paused || (current.clampWhenFinished && current.time >= current.getClip().duration - 1e-3))
+    ) {
+      return;
+    }
 
     instance.elapsed += dt;
     const throttleAllowed = !props.isLocal && !props.disableThrottle;
@@ -859,9 +845,7 @@ function GlbRig({
       }
     }
     // Respaldo procedural de postura sentado sobre cadera/muslos/rodillas si faltara el clip `Sitting_Idle`.
-    const hasSittingClip = Boolean(
-      library.animations.some((c) => c.name === "Sitting_Idle") || instance.retargetedExtras.has("Sitting_Idle" as ExtraFbxAnimKey),
-    );
+    const hasSittingClip = library.animations.some((c) => c.name === "Sitting_Idle");
     if (effectiveState === "seated" && !hasSittingClip) {
       if (hips) hips.position.z = instance.hipRest * 0.56;
       if (instance.leftUpLeg) instance.leftUpLeg.rotation.x = -1.45;
@@ -869,7 +853,7 @@ function GlbRig({
       if (instance.leftLeg) instance.leftLeg.rotation.x = 1.45;
       if (instance.rightLeg) instance.rightLeg.rotation.x = 1.45;
     }
-    if (shouldHideHead && head) {
+    if (shouldHideHead && head && props.model !== "alex" && props.model !== "james") {
       head.scale.setScalar(0.0001);
     }
   });
@@ -927,11 +911,6 @@ function OwnerGlbRig({
 }) {
   const { scene: ownerScene } = useGLTF(OWNER_MODEL_URL, DRACO_DECODER_PATH);
   const library = useGLTF(NPC_ANIMATIONS_URL, DRACO_DECODER_PATH);
-  const extraRev = useSyncExternalStore(subscribeExtraFbxAnims, getExtraFbxRevision);
-
-  useEffect(() => {
-    scanExtraFbxAnimations();
-  }, []);
 
   const instance = useMemo(() => {
     const root = clone(ownerScene);
@@ -995,9 +974,7 @@ function OwnerGlbRig({
       rightUpLeg,
       leftLeg,
       rightLeg,
-      targetMeta,
       clips,
-      extraClips: new Map<ExtraFbxAnimKey, AnimationClip>(),
       mixer,
       handWorldScale,
       gripScale: 0.82 / Math.max(0.0005, handWorldScale),
@@ -1016,37 +993,6 @@ function OwnerGlbRig({
     };
   }, [ownerScene, library]);
 
-  // Integra animaciones `.fbx` de respaldo solo si falta algún clip en `animations.glb`.
-  useEffect(() => {
-    if (!instance) return;
-    const allKeys: readonly ExtraFbxAnimKey[] = [
-      "Standing 1H Magic Attack 01",
-      "Standing 2H Magic Attack 03",
-      "Standing 2H Magic Area Attack 02",
-      "Crouching Idle",
-      "Crouched Walking",
-      "Dodging Back",
-      "Hook Punch",
-      "Mma Kick",
-      "Walking Backwards",
-      "Injured Walk Backwards",
-      "Walking To Dying",
-      "Zombie Reaction Hit",
-      "Hit_Reaction",
-      "Dying",
-      "Jump",
-      "Pick_Up",
-      "Victory",
-    ];
-    for (const key of allKeys) {
-      if (instance.clips.has(key) || instance.extraClips.has(key)) continue;
-      const loaded = getLoadedExtraFbxAnim(key);
-      if (loaded) {
-        instance.extraClips.set(key, retargetClipToRig(loaded.clip, loaded.sourceMeta, instance.targetMeta, key));
-      }
-    }
-  }, [instance, extraRev]);
-
   useEffect(() => {
     if (!instance) return;
     headTarget.current = instance.head;
@@ -1057,7 +1003,6 @@ function OwnerGlbRig({
       instance.mixer.stopAllAction().uncacheRoot(instance.root);
       instance.skeletons.forEach((skeleton) => skeleton.dispose());
       instance.clips.clear();
-      instance.extraClips.clear();
       instance.current = null;
       instance.previous = null;
     };
@@ -1099,13 +1044,51 @@ function OwnerGlbRig({
 
   const point = useMemo(() => new Vector3(), []);
 
+  function resolveOwnerClip(name: string): { clip: AnimationClip | undefined; reverse?: boolean } {
+    const packed = instance.clips.get(name);
+    if (packed) return { clip: packed };
+    if (name === "Standing 1H Magic Attack 01") return { clip: instance.clips.get("Melee_Attack") };
+    if (name === "Standing 2H Magic Attack 03") return { clip: instance.clips.get("Throw") ?? instance.clips.get("Melee_Attack_2") };
+    if (name === "Standing 2H Magic Area Attack 02") return { clip: instance.clips.get("Melee_Attack_2") };
+    if (name === "Walking Backwards" || name === "Injured Walk Backwards") {
+      return { clip: instance.clips.get("Walking"), reverse: true };
+    }
+    if (name === "Zombie Reaction Hit") return { clip: instance.clips.get("Hit_Reaction") };
+    if (name === "Walking To Dying") return { clip: instance.clips.get("Dying") };
+    if (name === "Victory") {
+      return {
+        clip: instance.clips.get("Standing 2H Magic Area Attack 02") ?? instance.clips.get("Idle"),
+      };
+    }
+    return { clip: instance.clips.get("Idle") };
+  }
+
+  function playOwner(name: string, duration?: number) {
+    const { clip, reverse } = resolveOwnerClip(name);
+    if (!clip) return;
+    const action = instance.mixer.clipAction(clip);
+    const once = duration !== undefined || name === "Dying" || name === "Walking To Dying";
+    const targetScale = reverse ? -1 : 1;
+    if (instance.current === action && !once && action.isRunning() && Math.sign(action.getEffectiveTimeScale()) === targetScale) return;
+    const blend = instance.current && instance.current !== action;
+    if (blend) instance.current?.fadeOut(0.1);
+    action.stopFading().reset().setEffectiveTimeScale(targetScale).setEffectiveWeight(1);
+    action.setLoop(once ? LoopOnce : LoopRepeat, once ? 1 : Infinity);
+    action.clampWhenFinished = once;
+    if (duration !== undefined) {
+      action.setDuration(duration);
+      if (reverse) action.setEffectiveTimeScale(-Math.abs(action.getEffectiveTimeScale()));
+    }
+    if (blend) action.fadeIn(0.1);
+    instance.current = action.play();
+  }
+
   useFrame(({ camera }, dt) => {
     if (!instance) return;
     const {
       root,
       mixer,
       hips,
-      head,
       leftForeArm,
       leftHand,
       rightForeArm,
@@ -1117,54 +1100,26 @@ function OwnerGlbRig({
     const shouldHideHead = Boolean(props.firstPerson || props.firstPersonRef?.current);
     if (shouldHideHead !== instance.headHidden) {
       instance.headHidden = shouldHideHead;
-      if (head) head.scale.setScalar(shouldHideHead ? 0.0001 : 1);
+      // Andy_Von_Doom.glb es malla unificada: ocultar root evita cuñas estiradas en el cuello en 1.ª persona.
+      root.visible = !shouldHideHead;
     }
 
     const effectiveState = props.stateRef?.current ?? props.state;
     const isDead = effectiveState === "dead" || effectiveState === "death";
-    if (isDead && current?.paused) return;
+    if (
+      isDead &&
+      current &&
+      (current.paused || (current.clampWhenFinished && current.time >= current.getClip().duration - 1e-3))
+    ) {
+      return;
+    }
 
     instance.elapsed += dt;
     const throttleAllowed = !props.isLocal && !props.disableThrottle;
     const far = throttleAllowed && root.getWorldPosition(point).distanceToSquared(camera.position) > 20 ** 2;
     if (previous === props && !props.stateRef && far && instance.elapsed < 1 / 12) return;
 
-    const resolveClip = (name: string): { clip: AnimationClip | undefined; reverse?: boolean } => {
-      const packed = instance.clips.get(name);
-      if (packed) return { clip: packed };
-      const extra = instance.extraClips.get(name as ExtraFbxAnimKey);
-      if (extra) return { clip: extra };
-      if (name === "Standing 1H Magic Attack 01") return { clip: instance.clips.get("Melee_Attack") };
-      if (name === "Standing 2H Magic Attack 03") return { clip: instance.clips.get("Throw") ?? instance.clips.get("Melee_Attack_2") };
-      if (name === "Standing 2H Magic Area Attack 02") return { clip: instance.clips.get("Melee_Attack_2") };
-      if (name === "Walking Backwards" || name === "Injured Walk Backwards") {
-        return { clip: instance.clips.get("Walking"), reverse: true };
-      }
-      if (name === "Zombie Reaction Hit") return { clip: instance.clips.get("Hit_Reaction") };
-      if (name === "Walking To Dying") return { clip: instance.clips.get("Dying") };
-      if (name === "Victory") return { clip: instance.clips.get("Idle") };
-      return { clip: instance.clips.get("Idle") };
-    };
-
-    const play = (name: string, duration?: number) => {
-      const { clip, reverse } = resolveClip(name);
-      if (!clip) return;
-      const action = mixer.clipAction(clip);
-      const once = duration !== undefined || name === "Dying" || name === "Walking To Dying";
-      const targetScale = reverse ? -1 : 1;
-      if (instance.current === action && !once && action.isRunning() && Math.sign(action.getEffectiveTimeScale()) === targetScale) return;
-      const blend = instance.current && instance.current !== action;
-      if (blend) instance.current?.fadeOut(0.1);
-      action.stopFading().reset().setEffectiveTimeScale(targetScale).setEffectiveWeight(1);
-      action.setLoop(once ? LoopOnce : LoopRepeat, once ? 1 : Infinity);
-      action.clampWhenFinished = once;
-      if (duration !== undefined) {
-        action.setDuration(duration);
-        if (reverse) action.setEffectiveTimeScale(-Math.abs(action.getEffectiveTimeScale()));
-      }
-      if (blend) action.fadeIn(0.1);
-      instance.current = action.play();
-    };
+    const play = playOwner;
 
     const attacking = effectiveState === "attack";
     const areaTriggered =
@@ -1246,16 +1201,12 @@ function OwnerGlbRig({
     if (leftHand) leftHand.quaternion.multiply(OWNER_LEFT_HAND_CORRECTION);
     if (rightForeArm) rightForeArm.quaternion.multiply(OWNER_RIGHT_FOREARM_CORRECTION);
     if (rightHand) rightHand.quaternion.multiply(OWNER_RIGHT_HAND_CORRECTION);
-
-    if (shouldHideHead && head) {
-      head.scale.setScalar(0.0001);
-    }
   });
 
   const isDead = props.state === "dead" || props.state === "death";
   const activeItem = isDead ? "" : props.state === "heal" ? "MEDKIT" : (props.item ?? "");
   const isTelekineticWeapon = Boolean(activeItem && activeItem !== "MEDKIT" && props.state !== "seated");
-  const holdMedkitInHand = activeItem === "MEDKIT";
+  const holdInHand = activeItem === "MEDKIT" || (Boolean(activeItem) && props.state === "seated");
 
   return (
     <>
@@ -1274,7 +1225,7 @@ function OwnerGlbRig({
       {/* Onda expansiva verde esmeralda con borde leve de humo negro (`magic_area`) */}
       <OwnerShockwaveEffect areaAttackAt={props.lastAreaAttackAt} />
 
-      {/* Telequinesis de arma: el arma levita frente al propietario en lugar de pegarse a la mano */}
+      {/* Telequinesis de arma: el arma levita frente al propietario cuando está de pie */}
       {isTelekineticWeapon && (
         <TelekineticWeapon
           itemId={activeItem}
@@ -1283,10 +1234,12 @@ function OwnerGlbRig({
         />
       )}
 
-      {/* Botiquín en mano derecha durante curación */}
-      {holdMedkitInHand && instance.rightHand && createPortal(
-        <group position={[0, instance.gripOffsetY, 0]} rotation={[0, Math.PI / 2, -1.5]} scale={instance.gripScale}>
-          <ItemModel itemId="MEDKIT" variant="hand" />
+      {/* Botiquín o arma sujeta en mano derecha al estar sentado (compensa los -80° Y de la muñeca derecha) */}
+      {holdInHand && activeItem && instance.rightHand && createPortal(
+        <group rotation={[0, MathUtils.degToRad(80), 0]}>
+          <group position={[0, instance.gripOffsetY, 0]} rotation={[0, Math.PI / 2, -1.5]} scale={instance.gripScale}>
+            <ItemModel itemId={activeItem} variant="hand" />
+          </group>
         </group>,
         instance.rightHand,
       )}
@@ -1339,7 +1292,7 @@ export const MixamoAvatar = memo(function MixamoAvatar(props: MixamoAvatarProps)
 
 let preloadedAllModels = false;
 
-/** Precarga animations.glb, los modelos .glb base únicos y escanea las animaciones .fbx opcionales. */
+/** Precarga animations.glb y los modelos .glb base únicos tras el login. */
 export function preloadMixamoAssets(): void {
   if (preloadedAllModels) return;
   preloadedAllModels = true;
@@ -1348,13 +1301,9 @@ export function preloadMixamoAssets(): void {
   for (const url of uniqueUrls) {
     useGLTF.preload(url, DRACO_DECODER_PATH);
   }
-  scanExtraFbxAnimations();
 }
 
 /** Precarga el GLB exclusivo del propietario (`Andy_Von_Doom.glb`) bajo demanda (solo `ADMIN_EMAILS`). */
 export function preloadOwnerAssets(): void {
   useGLTF.preload(OWNER_MODEL_URL, DRACO_DECODER_PATH);
-  scanExtraFbxAnimations();
 }
-
-useGLTF.preload(NPC_ANIMATIONS_URL, DRACO_DECODER_PATH);

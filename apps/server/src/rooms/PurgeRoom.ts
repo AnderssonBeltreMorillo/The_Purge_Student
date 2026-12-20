@@ -1967,6 +1967,21 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       this.syncTeamsToSchema(teams, players);
       if (this.state.phase === "LOBBY_BUS") this.reassignSeats();
     }
+    this.applyMergeProposalPlainToState(propState, p);
+
+    // En reclutamiento NPC, resuelve de inmediato en cuanto haya mayoría o ya sea imposible alcanzarla.
+    if (npcRecruit) {
+      const voteState = getNpcRecruitVoteStatus(p, players);
+      if (voteState.status !== "PENDING" || propState.pendingVoterIds.length === 0) {
+        this.resolveMergeProposalById(propState.id);
+      }
+      return;
+    }
+
+    // if no pending voters, resolve now
+    if (propState.pendingVoterIds.length === 0) {
+      this.resolveMergeProposalById(propState.id);
+    }
   }
 
   private handleTeamLeave(client: Client): void {
@@ -2013,22 +2028,6 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       message: "Saliste de tu equipo y ahora juegas en solitario.",
     });
     this.tryStartFromLobby();
-  }
-    this.applyMergeProposalPlainToState(propState, p);
-
-    // En reclutamiento NPC, resuelve de inmediato en cuanto haya mayoría o ya sea imposible alcanzarla.
-    if (npcRecruit) {
-      const voteState = getNpcRecruitVoteStatus(p, players);
-      if (voteState.status !== "PENDING" || propState.pendingVoterIds.length === 0) {
-        this.resolveMergeProposalById(propState.id);
-      }
-      return;
-    }
-
-    // if no pending voters, resolve now
-    if (propState.pendingVoterIds.length === 0) {
-      this.resolveMergeProposalById(propState.id);
-    }
   }
 
   private resolveExpiredMergeProposals(): void {

@@ -67,17 +67,17 @@ export function SceneEnvironment({ mode }: SceneEnvironmentProps): React.JSX.Ele
     <>
       <SkyDome />
       <Suspense fallback={null}>
-        <Environment files="/hdris/campus_day.hdr" environmentIntensity={isCampus ? 0.88 : 0.78} />
+        <Environment files="/hdris/campus_day.hdr" environmentIntensity={isCampus ? 0.95 : 0.85} />
       </Suspense>
-      <fog attach="fog" args={["#c8dff5", isCampus ? 115 : 85, isCampus ? 320 : 260]} />
+      <fog attach="fog" args={["#c8dff5", isCampus ? 125 : 90, isCampus ? 340 : 270]} />
 
-      {/* Iluminación de 3 capas optimizada */}
-      <hemisphereLight args={["#dbeafe", "#6b7280", 0.78]} />
+      {/* Iluminación ambiental + solar PBR de 3 capas */}
+      <hemisphereLight args={["#dbeafe", "#6d746b", 0.72]} />
 
       <directionalLight
-        position={[75, 110, 65]}
-        intensity={isCampus ? 2.05 : 1.55}
-        color="#fff6df"
+        position={[75, 115, 65]}
+        intensity={isCampus ? 2.15 : 1.65}
+        color="#fff6e2"
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-shadowExtent}
@@ -92,7 +92,7 @@ export function SceneEnvironment({ mode }: SceneEnvironmentProps): React.JSX.Ele
 
       <directionalLight
         position={[-55, 35, -45]}
-        intensity={isCampus ? 0.48 : 0.38}
+        intensity={isCampus ? 0.52 : 0.42}
         color="#cfe3ff"
       />
     </>

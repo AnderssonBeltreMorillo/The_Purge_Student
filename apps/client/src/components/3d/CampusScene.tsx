@@ -1,14 +1,48 @@
 import { CAMPUS_MODEL_URLS } from "@purge/shared";
 import { memo, Suspense, useEffect, useLayoutEffect, useMemo } from "react";
 import { Mesh, type Object3D } from "three";
+import { enhanceCampusScene } from "../../utils/campusMaterials";
 import { preloadCampusAndPropGlbs, useDracoGLTF } from "../../utils/gltfLoader";
+import campusFoliageData from "./campusFoliage.json";
 import { isFlatGroundMeshName, registerCampusPhysicsRoot } from "./campusPhysics";
 import { CorpsesLayer } from "./CorpsesLayer";
+import { InstancedClassroomFurniture } from "./InstancedClassroomFurniture";
+import { InstancedPalms, InstancedTrees, type FoliagePlacement } from "./InstancedFoliage";
 import { WorldItemsLayer } from "./WorldItemsLayer";
+
+interface RawFoliageItem {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly trunkH: number;
+}
+
+const rawFoliage = campusFoliageData as {
+  readonly trees: readonly RawFoliageItem[];
+  readonly palms: readonly RawFoliageItem[];
+};
+
+// Escalas calibradas a las alturas nativas de tree.glb (~2.62 m) y palm.glb (~4.94 m)
+// para conservar la proporción natural del campus ITLA.
+const CAMPUS_TREES: readonly FoliagePlacement[] = rawFoliage.trees.map((t, i) => ({
+  x: t.x,
+  y: t.y,
+  z: t.z,
+  scale: Number(Math.max(1.35, Math.min(2.35, (t.trunkH * 1.95) / 2.62)).toFixed(2)),
+  yaw: (i * 2.39996) % (Math.PI * 2),
+}));
+
+const CAMPUS_PALMS: readonly FoliagePlacement[] = rawFoliage.palms.map((p, i) => ({
+  x: p.x,
+  y: p.y,
+  z: p.z,
+  scale: Number(Math.max(1.25, Math.min(2.2, (p.trunkH * 1.15) / 4.94)).toFixed(2)),
+  yaw: (i * 1.9182) % (Math.PI * 2),
+}));
 
 function configureCampusShadows(root: Object3D, enableShadows: boolean): void {
   root.traverse((node) => {
-    if (!(node instanceof Mesh)) return;
+    if (!(node instanceof Mesh) || !node.visible) return;
     const name = node.name || node.parent?.name || "";
     const flatGround = isFlatGroundMeshName(name);
     node.receiveShadow = enableShadows;
@@ -28,7 +62,11 @@ const CampusGlbLayer = memo(function CampusGlbLayer({
   readonly registerPhysics: boolean;
 }) {
   const gltf = useDracoGLTF(url);
-  const scene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
+  const scene = useMemo(() => {
+    const cloned = gltf.scene.clone(true);
+    enhanceCampusScene(cloned);
+    return cloned;
+  }, [gltf.scene]);
 
   useLayoutEffect(() => {
     configureCampusShadows(scene, enableShadows);
@@ -43,15 +81,17 @@ const CampusGlbLayer = memo(function CampusGlbLayer({
 });
 
 /**
- * Carga los 4 `.glb` reales del campus ITLA centrados en `(0, 0, 0)` (Y-up).
- * Se reutiliza tanto en partida (`CampusScene`) como en el recorrido real del bus (`BusLobbyScene`).
+ * Carga los 4 `.glb` reales del campus ITLA centrados en `(0, 0, 0)` (Y-up) con texturas PBR reales,
+ * árboles/palmas instanciados (`/models/tree.glb`, `/models/palm.glb`) y mesas/sillas reales de aula.
  */
 export const CampusModels = memo(function CampusModels({
   enableShadows = true,
   registerPhysics = true,
+  includeInteriors = true,
 }: {
   readonly enableShadows?: boolean;
   readonly registerPhysics?: boolean;
+  readonly includeInteriors?: boolean;
 }) {
   useEffect(() => {
     preloadCampusAndPropGlbs();
@@ -85,6 +125,9 @@ export const CampusModels = memo(function CampusModels({
           registerPhysics={registerPhysics}
         />
       </Suspense>
+      <InstancedTrees placements={CAMPUS_TREES} />
+      <InstancedPalms placements={CAMPUS_PALMS} />
+      {includeInteriors && <InstancedClassroomFurniture enableShadows={enableShadows} />}
     </group>
   );
 });
@@ -92,7 +135,7 @@ export const CampusModels = memo(function CampusModels({
 export function CampusScene(): React.JSX.Element {
   return (
     <group name="CAMPUS">
-      <CampusModels enableShadows registerPhysics />
+      <CampusModels enableShadows registerPhysics includeInteriors />
       <WorldItemsLayer />
       <CorpsesLayer />
     </group>

@@ -6,7 +6,8 @@ import {
   type Camera,
 } from "three";
 import {
-  INJURED_HP_RATIO, MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, clamp, campusSegmentFraction, isNpcRecruited,
+  INJURED_HP_RATIO, MOVEMENT_TICK_S, PLAYER_HEIGHT, PROJECTILE_FLIGHT_MS, WALKABLE_MAX_STEP_UP_M,
+  clamp, campusSegmentFraction, isNpcRecruited,
   projectMotion, sanitizeInput, type NpcModel, type PlayerInputPayload, type ProjectilePayload,
 } from "@purge/shared";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
@@ -426,11 +427,12 @@ export function CharacterController(): React.JSX.Element {
       if (!me.dodge && !isSeatedQuiet) {
         for (const input of queue) predicted = projectMotion(predicted, input);
       }
-      // Ajuste fino de altura Y mediante raycast sobre las mallas caminables reales de los 4 GLBs (salvo sentado).
+      // Ajuste fino de altura Y mediante raycast desde currentY + 1.8m sobre mallas caminables
+      // reales (incluyendo escalones de CANCHA_Bleachers y ANFI_Bleachers, sin hundirse).
       let visualY = predicted.y;
       if (predicted.grounded && !isSeatedQuiet) {
-        const sampled = sampleWalkableHeight(predicted.x, predicted.y, predicted.z);
-        if (sampled !== null && Math.abs(sampled - predicted.y) <= 0.85) {
+        const sampled = sampleWalkableHeight(predicted.x, predicted.y, predicted.z, WALKABLE_MAX_STEP_UP_M);
+        if (sampled !== null && sampled <= predicted.y + WALKABLE_MAX_STEP_UP_M + 0.15 && Math.abs(sampled - predicted.y) <= 1.2) {
           visualY = sampled;
         }
       }

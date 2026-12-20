@@ -255,6 +255,11 @@ export const SEAT_INTERACT_MAX_DISTANCE_M = 2.2;
 export const SEAT_MAX_FLOOR_DIFF_M = 1.25;
 /** Altura estándar del asiento respecto al piso donde apoyan los pies del avatar sentado (m). */
 export const SEAT_CUSHION_HEIGHT_M = 0.46;
+
+/** Altura máxima de escalón que puede subir un jugador en gradas y escaleras (m, >= 0.65 m). */
+export const WALKABLE_MAX_STEP_UP_M = 0.78;
+/** Altura sobre los pies desde donde se lanza el raycast vertical caminable en cliente (m). */
+export const WALKABLE_RAY_ORIGIN_OFFSET_M = 1.8;
 export const TEAM_MERGE_DISTANCE_M = 5;
 export const ATTACK_CONE_MIN_DOT = 0.5;
 export const LOOT_PER_PLAYER = 3;

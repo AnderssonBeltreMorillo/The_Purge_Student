@@ -1,6 +1,7 @@
 import { useGLTF } from "@react-three/drei";
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
-import { InstancedMesh, Material, Mesh, Object3D, type BufferGeometry } from "three";
+import { Box3, InstancedMesh, Material, Mesh, MeshStandardMaterial, Object3D, type BufferGeometry } from "three";
+import { DRACO_DECODER_PATH } from "../../utils/gltfLoader";
 
 export interface FoliagePlacement {
   readonly x: number;
@@ -13,15 +14,47 @@ export interface FoliagePlacement {
 const PALM_URL = "/models/palm.glb";
 const TREE_URL = "/models/tree.glb";
 
-function extractSubMeshes(scene: Object3D): Array<{ geometry: BufferGeometry; material: Material | Material[] }> {
-  const result: Array<{ geometry: BufferGeometry; material: Material | Material[] }> = [];
+interface BakedSubMesh {
+  readonly geometry: BufferGeometry;
+  readonly material: Material;
+}
+
+/**
+ * Extrae todas las sub-mallas aplicando su `matrixWorld` y nivelando la base exacta a `Y = 0`
+ * para que cada árbol o palma apoye limpio sobre el suelo sin flotar ni hundirse.
+ */
+function extractGroundedSubMeshes(scene: Object3D): BakedSubMesh[] {
+  const raw: Array<{ geometry: BufferGeometry; material: Material }> = [];
   scene.updateMatrixWorld(true);
+  const bounds = new Box3();
+
   scene.traverse((node) => {
-    if (node instanceof Mesh && node.geometry) {
-      result.push({ geometry: node.geometry, material: node.material });
+    if (!(node instanceof Mesh) || !node.geometry) return;
+    const geom = node.geometry.clone();
+    geom.applyMatrix4(node.matrixWorld);
+    geom.computeBoundingBox();
+    if (geom.boundingBox) bounds.union(geom.boundingBox);
+
+    const srcMat = Array.isArray(node.material) ? node.material[0] : node.material;
+    const mat = srcMat.clone();
+    if (mat instanceof MeshStandardMaterial) {
+      mat.roughness = Math.max(mat.roughness, 0.72);
+      mat.envMapIntensity = 0.62;
+      mat.needsUpdate = true;
     }
+    raw.push({ geometry: geom, material: mat });
   });
-  return result;
+
+  const minY = Number.isFinite(bounds.min.y) ? bounds.min.y : 0;
+  if (Math.abs(minY) > 1e-4) {
+    for (const item of raw) {
+      item.geometry.translate(0, -minY, 0);
+      item.geometry.computeBoundingBox();
+      item.geometry.computeBoundingSphere();
+    }
+  }
+
+  return raw;
 }
 
 function InstancedGlbLayer({
@@ -29,13 +62,20 @@ function InstancedGlbLayer({
   placements,
   castShadow = true,
 }: {
-  url: string;
-  placements: readonly FoliagePlacement[];
-  castShadow?: boolean;
+  readonly url: string;
+  readonly placements: readonly FoliagePlacement[];
+  readonly castShadow?: boolean;
 }) {
-  const gltf = useGLTF(url);
-  const subMeshes = useMemo(() => extractSubMeshes(gltf.scene), [gltf]);
+  const gltf = useGLTF(url, DRACO_DECODER_PATH);
+  const subMeshes = useMemo(() => extractGroundedSubMeshes(gltf.scene), [gltf.scene]);
   const meshRefs = useRef<Array<InstancedMesh | null>>([]);
+
+  useEffect(() => () => {
+    for (const sub of subMeshes) {
+      sub.geometry.dispose();
+      sub.material.dispose();
+    }
+  }, [subMeshes]);
 
   useEffect(() => {
     const dummy = new Object3D();
@@ -65,7 +105,7 @@ function InstancedGlbLayer({
           ref={(el) => {
             meshRefs.current[idx] = el;
           }}
-          args={[sub.geometry, sub.material as Material, placements.length]}
+          args={[sub.geometry, sub.material, placements.length]}
           castShadow={castShadow}
           receiveShadow
           frustumCulled={false}
@@ -79,7 +119,7 @@ function InstancedGlbLayer({
 export const InstancedPalms = memo(function InstancedPalms({
   placements,
 }: {
-  placements: readonly FoliagePlacement[];
+  readonly placements: readonly FoliagePlacement[];
 }) {
   return (
     <Suspense fallback={null}>
@@ -91,7 +131,7 @@ export const InstancedPalms = memo(function InstancedPalms({
 export const InstancedTrees = memo(function InstancedTrees({
   placements,
 }: {
-  placements: readonly FoliagePlacement[];
+  readonly placements: readonly FoliagePlacement[];
 }) {
   return (
     <Suspense fallback={null}>
@@ -104,6 +144,6 @@ let foliagePreloaded = false;
 export function preloadFoliageAssets(): void {
   if (foliagePreloaded) return;
   foliagePreloaded = true;
-  useGLTF.preload(PALM_URL);
-  useGLTF.preload(TREE_URL);
+  useGLTF.preload(PALM_URL, DRACO_DECODER_PATH);
+  useGLTF.preload(TREE_URL, DRACO_DECODER_PATH);
 }

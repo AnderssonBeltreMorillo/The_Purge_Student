@@ -335,3 +335,9 @@ export const CAMPUS_MODEL_URLS = {
 export const CAMPUS_MODEL_URL_LIST: readonly string[] = Object.freeze(
   Object.values(CAMPUS_MODEL_URLS),
 );
+
+/** Modelos `.glb` reales de mobiliario de aula (instanciados sobre `FURNITURE_COLLIDERS` y `SEAT_POINTS`). */
+export const CLASSROOM_PROP_MODEL_URLS = {
+  desk: "/models/props/prop_classroom_desk.glb",
+  chair: "/models/props/prop_classroom_chair.glb",
+} as const;

@@ -11,6 +11,7 @@ import {
   SEAT_CUSHION_HEIGHT_M,
   SEAT_INTERACT_MAX_DISTANCE_M,
   SEAT_MAX_FLOOR_DIFF_M,
+  WALKABLE_MAX_STEP_UP_M,
 } from "./balance.js";
 
 export interface Vec3 {
@@ -840,16 +841,17 @@ export function resolveCampusCollisions(
 
 /**
  * Calcula la elevación caminable Y alcanzable desde `currentY` en (x, z),
- * soportando pisos 1/2/3, escaleras, gradas de la cancha y foso del anfiteatro (-1.60 m).
+ * soportando pisos 1/2/3, escaleras, escalones de `CANCHA_Bleachers` y `ANFI_Bleachers`,
+ * y el foso hundido del anfiteatro (-1.60 m).
  */
 export function resolveWalkableGroundY(
   x: number,
   currentY: number,
   z: number,
-  stepUp = 0.78,
+  stepUp = WALKABLE_MAX_STEP_UP_M,
 ): number {
   let bestY = -Infinity;
-  let inAnfiPit = false;
+  let inAnfiZone = false;
 
   for (let i = 0; i < PREPARED_WALKABLE.length; i += 1) {
     const item = PREPARED_WALKABLE[i];
@@ -866,14 +868,16 @@ export function resolveWalkableGroundY(
       const t = clamp((lx + item.halfW) / Math.max(1e-4, s.width), 0, 1);
       surfY = s.yStart + (s.yEnd - s.yStart) * t;
     }
-    if (s.id === "ANFI_PIT_SLAB") inAnfiPit = true;
+    if (s.id === "ANFI_PIT_SLAB" || s.id.startsWith("ANFI_STEP_")) {
+      inAnfiZone = true;
+    }
     if (surfY <= currentY + stepUp && surfY > bestY) {
       bestY = surfY;
     }
   }
 
-  // Terreno base en Y=0 fuera del foso hundido del anfiteatro.
-  if (!inAnfiPit && 0 <= currentY + stepUp && 0 > bestY) {
+  // Terreno base en Y=0 fuera del recinto hundido del anfiteatro (y sus gradas descendentes).
+  if (!inAnfiZone && 0 <= currentY + stepUp && 0 > bestY) {
     bestY = 0;
   }
 

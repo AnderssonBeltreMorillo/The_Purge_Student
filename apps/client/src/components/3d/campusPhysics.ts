@@ -1,3 +1,4 @@
+import { WALKABLE_MAX_STEP_UP_M, WALKABLE_RAY_ORIGIN_OFFSET_M } from "@purge/shared";
 import { Matrix3, Mesh, Object3D, Raycaster, Vector3 } from "three";
 
 /**
@@ -77,7 +78,7 @@ export function registerCampusPhysicsRoot(root: Object3D): () => void {
   const addedWalls: Mesh[] = [];
 
   root.traverse((node) => {
-    if (!(node instanceof Mesh)) return;
+    if (!(node instanceof Mesh) || !node.visible) return;
     // Evaluar tanto el nombre de la malla como el de su padre inmediato (glTF puede dividir sub-mallas).
     const name = node.name || node.parent?.name || "";
     const parentName = node.parent?.name || "";
@@ -123,36 +124,43 @@ const worldNormal = new Vector3();
 
 /**
  * Raycast vertical descendente contra mallas caminables cargadas del campus.
- * Devuelve la altura Y más alta alcanzable dentro de `currentY + stepUp` con normal hacia arriba.
+ * Lanza el rayo desde `currentY + 1.8 m` (`WALKABLE_RAY_ORIGIN_OFFSET_M`) y selecciona
+ * la superficie caminable (normal hacia arriba) más alta alcanzable dentro de
+ * `currentY + maxStepUp` (`>= 0.65 m`), evitando hundirse en escalones de gradas y escaleras.
  */
 export function sampleWalkableHeight(
   x: number,
   currentY: number,
   z: number,
-  stepUp = 0.78,
+  maxStepUp: number = WALKABLE_MAX_STEP_UP_M,
 ): number | null {
   rebuildCaches();
   if (walkableCache.length === 0) return null;
 
-  downOrigin.set(x, currentY + stepUp, z);
+  downOrigin.set(x, currentY + WALKABLE_RAY_ORIGIN_OFFSET_M, z);
   downRaycaster.set(downOrigin, downDir);
   downRaycaster.near = 0.01;
-  downRaycaster.far = stepUp + 3.5;
+  downRaycaster.far = WALKABLE_RAY_ORIGIN_OFFSET_M + 4.2;
 
   const hits = downRaycaster.intersectObjects(walkableCache, false);
+  let bestY = -Infinity;
+  const maxAllowedY = currentY + maxStepUp + 0.03;
+
   for (let i = 0; i < hits.length; i += 1) {
     const hit = hits[i];
-    if (hit.point.y > currentY + stepUp + 0.02) continue;
+    if (hit.point.y > maxAllowedY) continue;
     if (hit.face) {
       normalMat.getNormalMatrix(hit.object.matrixWorld);
       worldNormal.copy(hit.face.normal).applyMatrix3(normalMat).normalize();
-      // Descartar caras verticales (particiones interiores dentro de *_Floor1/2/3).
-      if (worldNormal.y < 0.48) continue;
+      // Descartar paredes verticales (particiones interiores dentro de *_Floor1/2/3 o contrahuellas).
+      if (worldNormal.y < 0.45) continue;
     }
-    return hit.point.y;
+    if (hit.point.y > bestY) {
+      bestY = hit.point.y;
+    }
   }
 
-  return null;
+  return bestY === -Infinity ? null : bestY;
 }
 
 const camRaycaster = new Raycaster();

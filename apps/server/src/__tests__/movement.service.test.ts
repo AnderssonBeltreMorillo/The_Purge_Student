@@ -153,7 +153,7 @@ describe("MovementService", () => {
     expect(deskF2.y - deskF2.height * 0.5).toBeGreaterThan(3.5);
   });
 
-  it("calcula elevaciones caminables para escaleras, piso 2 y foso del anfiteatro", () => {
+  it("calcula elevaciones caminables para escaleras, piso 2, gradas de cancha y foso/gradas del anfiteatro", () => {
     expect(resolveWalkableGroundY(-26, 0, 32)).toBe(0);
     expect(resolveWalkableGroundY(-0.8, -1.5, -29.6)).toBeCloseTo(-1.6, 1);
     const stairRamp = WALKABLE_SURFACES.find((s) => s.id === "E1_Stairs_S1_LO")!;
@@ -161,6 +161,20 @@ describe("MovementService", () => {
     const midY = resolveWalkableGroundY(stairRamp.x, 1.0, stairRamp.z);
     expect(midY).toBeGreaterThan(0.5);
     expect(midY).toBeLessThan(2.3);
+
+    // Subir escalón a escalón por CANCHA_Bleachers sin hundirse en el concreto.
+    let canchaY = 0;
+    for (const x of [-1.8, -2.6, -3.4, -4.2, -5.0, -5.8]) {
+      canchaY = resolveWalkableGroundY(x, canchaY, 136);
+    }
+    expect(canchaY).toBeGreaterThanOrEqual(2.2);
+
+    // Subir desde el foso del anfiteatro por ANFI_Bleachers hasta el pasillo superior sin hundirse.
+    let anfiY = -1.6;
+    for (const x of [-3.8, -4.4, -5.0, -5.6, -6.2, -6.8]) {
+      anfiY = resolveWalkableGroundY(x, anfiY, -30.5);
+    }
+    expect(anfiY).toBeGreaterThanOrEqual(0);
   });
 
   it("todos los spawns (jugadores, NPCs, mochilas y loot) están dentro del mapa y libres de muros y muebles", () => {

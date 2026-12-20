@@ -1,0 +1,8 @@
+Texturas CC0 descargadas de Poly Haven (1K JPG)
+- facade_plaster: Poly Haven "white_plaster_02" (CC0) https://polyhaven.com/a/white_plaster_02
+- tile_light: Poly Haven "large_floor_tiles_02" (CC0) https://polyhaven.com/a/large_floor_tiles_02
+- tile_dark: Poly Haven "large_grey_tiles" (CC0) https://polyhaven.com/a/large_grey_tiles
+- wood: Poly Haven "wood_planks" (CC0) https://polyhaven.com/a/wood_planks
+- stone: Poly Haven "stone_wall" (CC0) https://polyhaven.com/a/stone_wall
+- brick_paver: Poly Haven "patterned_brick_floor" (CC0) https://polyhaven.com/a/patterned_brick_floor
+- polished_concrete: Poly Haven "smooth_concrete_floor" (CC0) https://polyhaven.com/a/smooth_concrete_floor

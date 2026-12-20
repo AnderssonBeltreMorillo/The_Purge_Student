@@ -22,8 +22,10 @@ import {
 } from "@purge/shared";
 import { useGameStore } from "../../store/useGameStore";
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
+import { applyGlassLook, registerEnvMaterial } from "../../utils/envBinding";
 import { preloadCampusAndPropGlbs, useDracoGLTF } from "../../utils/gltfLoader";
 import { CampusModels } from "./CampusScene";
+import { setShadowTargetXZ } from "./campusPhysics";
 import { MixamoAvatar, preloadMixamoAssets, type MixamoAnimState } from "./MixamoAvatar";
 
 const BUS_INTERIOR_FLOOR_Y = 0.77;
@@ -58,6 +60,18 @@ const ItlaBusModel = memo(function ItlaBusModel({
       if (obj instanceof Mesh) {
         obj.castShadow = true;
         obj.receiveShadow = true;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!m || !("isMeshStandardMaterial" in m)) continue;
+          const std = m as import("three").MeshStandardMaterial;
+          if (/glass|window|vidrio|cristal/i.test(std.name)) {
+            applyGlassLook(std, false);
+          } else if (/chrome|alloy/i.test(std.name)) {
+            registerEnvMaterial(std, 1.25);
+          } else {
+            registerEnvMaterial(std, 0.9);
+          }
+        }
       }
       if ((WHEEL_NAMES as readonly string[]).includes(obj.name)) {
         wheels.push(obj);
@@ -171,8 +185,10 @@ const DisembarkingPassenger = memo(function DisembarkingPassenger({
     const stepOutX = doorX + 0.72; // +1.96 m: libre del marco de Door_Front (+1.29 m) y delante de Wheel_FR
     const row = Math.floor(order / 4);
     const col = order % 4;
-    const plazaX = stepOutX + 1.35 + row * 1.45;
-    const plazaZ = doorZ - 0.35 - col * 1.35;
+    // Se distribuyen hacia Bus_Stop_Plaza / Bus_Stop_Pad_Blue (+X derecha, +Z a lo largo del andén),
+    // evitando las bancas en Z <= 124 y sin cruzar nunca por el costado izquierdo ni sobre las ruedas.
+    const plazaX = stepOutX + 1.05 + row * 1.15;
+    const plazaZ = doorZ + 0.35 + col * 1.25;
 
     return [
       new Vector3(seat.position.x, BUS_INTERIOR_FLOOR_Y, seat.position.z - 0.06),
@@ -303,6 +319,7 @@ export function BusLobbyScene(): React.JSX.Element {
       elapsedMsRef.current = 0;
       bus.position.copy(curveStartPos);
       bus.rotation.set(0, startYaw, 0);
+      setShadowTargetXZ(bus.position.x, bus.position.z);
       hasPrevPos.current = false;
       doorOpenBlend.current = MathUtils.lerp(doorOpenBlend.current, 0.12, 1 - Math.exp(-5 * dt));
       if (doorFront) {
@@ -341,6 +358,7 @@ export function BusLobbyScene(): React.JSX.Element {
     const busYaw = Math.atan2(-tmpTan.x, -tmpTan.z);
     bus.position.copy(tmpPos);
     bus.rotation.set(0, busYaw, 0);
+    setShadowTargetXZ(tmpPos.x, tmpPos.z);
 
     // Rotación física de las 4 ruedas (Wheel_FL/FR/RL/RR) proporcional al avance.
     if (hasPrevPos.current) {

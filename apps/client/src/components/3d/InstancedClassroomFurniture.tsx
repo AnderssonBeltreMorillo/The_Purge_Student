@@ -6,6 +6,7 @@ import {
 } from "@purge/shared";
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
 import { InstancedMesh, Material, Mesh, MeshStandardMaterial, Object3D, type BufferGeometry } from "three";
+import { registerEnvMaterial, unregisterEnvMaterial } from "../../utils/envBinding";
 import { preloadDracoGLTF, useDracoGLTF } from "../../utils/gltfLoader";
 
 interface PropInstanceTransform {
@@ -65,7 +66,7 @@ function extractPropSubMeshes(scene: Object3D): Array<{ geometry: BufferGeometry
     const srcMat = Array.isArray(node.material) ? node.material[0] : node.material;
     const mat = srcMat.clone();
     if (mat instanceof MeshStandardMaterial) {
-      mat.envMapIntensity = 0.85;
+      registerEnvMaterial(mat, 0.88);
       mat.needsUpdate = true;
     }
     out.push({ geometry: geom, material: mat });
@@ -88,6 +89,9 @@ const InstancedFurnitureLayer = memo(function InstancedFurnitureLayer({
 
   useEffect(() => () => {
     for (const sub of subMeshes) {
+      if (sub.material instanceof MeshStandardMaterial) {
+        unregisterEnvMaterial(sub.material);
+      }
       sub.geometry.dispose();
       sub.material.dispose();
     }
@@ -151,7 +155,7 @@ export const InstancedClassroomFurniture = memo(function InstancedClassroomFurni
         <InstancedFurnitureLayer
           url={CLASSROOM_PROP_MODEL_URLS.chair}
           instances={CHAIR_INSTANCES}
-          castShadow={false}
+          castShadow={enableShadows}
         />
       </Suspense>
     </group>

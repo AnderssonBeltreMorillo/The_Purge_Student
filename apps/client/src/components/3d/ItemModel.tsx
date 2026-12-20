@@ -1,11 +1,12 @@
 import { memo, Suspense, useLayoutEffect, useMemo } from "react";
-import { Mesh, type Material } from "three";
+import { Mesh, MeshStandardMaterial, type Material } from "three";
 import {
   ITEM_IDS,
   ITEM_MODEL_URLS,
   isItemId,
   type ItemId,
 } from "@purge/shared";
+import { registerEnvMaterial } from "../../utils/envBinding";
 import { preloadDracoGLTF, useDracoGLTF } from "../../utils/gltfLoader";
 
 export type ItemModelVariant = "world" | "hand" | "back" | "telekinesis";
@@ -185,10 +186,18 @@ const PropGlbMesh = memo(function PropGlbMesh({
     const tint = outline ? highlightColor(itemId) : null;
     cloned.traverse((node) => {
       if (!(node instanceof Mesh)) return;
-      node.castShadow = variant !== "world";
+      node.castShadow = true;
       node.receiveShadow = true;
+      if (node.material) {
+        const bindEnv = (mat: Material) => {
+          if (mat instanceof MeshStandardMaterial) registerEnvMaterial(mat, 0.95);
+        };
+        if (Array.isArray(node.material)) node.material.forEach(bindEnv);
+        else bindEnv(node.material);
+      }
       if (tint && node.material) {
         const applyEmissive = (mat: Material) => {
+          if (mat instanceof MeshStandardMaterial) registerEnvMaterial(mat, 0.95);
           const m = mat as Material & { emissive?: { set: (c: string) => void }; emissiveIntensity?: number };
           if (m.emissive) {
             m.emissive.set(tint);

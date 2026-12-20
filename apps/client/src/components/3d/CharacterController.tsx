@@ -13,7 +13,7 @@ import {
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
 import { consumeLookDelta, movementInput, resetMovementInput } from "../../input/movementInput";
-import { raycastCampusCameraWalls, sampleWalkableHeight } from "./campusPhysics";
+import { raycastCampusCameraWalls, sampleWalkableHeight, setShadowTargetXZ } from "./campusPhysics";
 import { ItemModel } from "./ItemModel";
 import { MixamoAvatar, type MixamoAnimState } from "./MixamoAvatar";
 import { NpcAvatar } from "./NpcAvatar";
@@ -455,7 +455,13 @@ export function CharacterController(): React.JSX.Element {
     const targetPivotH = focusCrouched || focusSeated ? PLAYER_HEIGHT * 0.62 : PLAYER_HEIGHT * 0.86;
     pivotHeight.current += (targetPivotH - pivotHeight.current) * (1 - Math.exp(-14 * delta));
 
-    visible.lerp(target, visible.distanceToSquared(target) > 16 ? 1 : 1 - Math.exp(-(playing ? 24 : 15) * delta));
+    const horizDistSq = (target.x - visible.x) ** 2 + (target.z - visible.z) ** 2;
+    const horizAlpha = horizDistSq > 16 ? 1 : 1 - Math.exp(-(playing ? 24 : 15) * delta);
+    const vertAlpha = Math.abs(target.y - visible.y) > 2.4 ? 1 : 1 - Math.exp(-16 * delta);
+    visible.x += (target.x - visible.x) * horizAlpha;
+    visible.z += (target.z - visible.z) * horizAlpha;
+    visible.y += (target.y - visible.y) * vertAlpha;
+    setShadowTargetXZ(visible.x, visible.z);
     const camYaw = yaw.current + orbitYaw.current;
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     pivot.copy(visible);

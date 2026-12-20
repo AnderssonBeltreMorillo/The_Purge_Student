@@ -162,17 +162,42 @@ describe("MovementService", () => {
     expect(midY).toBeGreaterThan(0.5);
     expect(midY).toBeLessThan(2.3);
 
-    // Subir escalón a escalón por CANCHA_Bleachers sin hundirse en el concreto.
+    // Subir escalón a escalón por CANCHA_Bleachers hasta la grada superior (3.11 m) sin hundirse en el concreto.
     let canchaY = 0;
-    for (const x of [-1.8, -2.6, -3.4, -4.2, -5.0, -5.8]) {
-      canchaY = resolveWalkableGroundY(x, canchaY, 136);
+    for (let id = 19; id <= 29; id += 1) {
+      const step = WALKABLE_SURFACES.find((s) => s.id === `CANCHA_STEP_${id}`)!;
+      expect(step).toBeDefined();
+      canchaY = resolveWalkableGroundY(step.x, canchaY, step.z);
+      expect(canchaY).toBeGreaterThanOrEqual(step.yStart - 0.05);
     }
-    expect(canchaY).toBeGreaterThanOrEqual(2.2);
+    expect(canchaY).toBeCloseTo(3.11, 2);
+
+    // Subir escaleras completas de E5 (LO -> LAND -> HI -> Piso 2 a 4.28 m) sin caer al piso 1.
+    let e5Y = 0.08;
+    for (const [x, z] of [
+      [47.48, 75.17],
+      [47.4, 76.0],
+      [47.33, 76.53],
+      [47.2, 78.0],
+      [48.3, 78.75],
+      [49.4, 78.2],
+      [49.55, 77.3],
+      [49.64, 76.7],
+      [49.7, 75.8],
+      [49.8, 75.0],
+    ]) {
+      const nextY = resolveWalkableGroundY(x, e5Y, z);
+      expect(nextY).toBeGreaterThanOrEqual(e5Y - 0.05);
+      e5Y = nextY;
+    }
+    expect(e5Y).toBeCloseTo(4.28, 2);
 
     // Subir desde el foso del anfiteatro por ANFI_Bleachers hasta el pasillo superior sin hundirse.
     let anfiY = -1.6;
     for (const x of [-3.8, -4.4, -5.0, -5.6, -6.2, -6.8]) {
-      anfiY = resolveWalkableGroundY(x, anfiY, -30.5);
+      const nextY = resolveWalkableGroundY(x, anfiY, -30.5);
+      expect(nextY).toBeGreaterThanOrEqual(anfiY);
+      anfiY = nextY;
     }
     expect(anfiY).toBeGreaterThanOrEqual(0);
   });

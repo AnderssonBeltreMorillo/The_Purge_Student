@@ -575,6 +575,8 @@ function GlbRig({
         }
       }
       if (node instanceof Mesh) {
+        node.castShadow = true;
+        node.receiveShadow = true;
         meshOriginals.push({
           mesh: node,
           material: node.material,
@@ -934,6 +936,8 @@ function OwnerGlbRig({
         node.receiveShadow = true;
       }
       if (node instanceof Mesh) {
+        node.castShadow = true;
+        node.receiveShadow = true;
         meshOriginals.push({
           mesh: node,
           material: node.material,

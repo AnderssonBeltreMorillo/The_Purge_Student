@@ -97,7 +97,7 @@ export default function App(): React.JSX.Element {
     <main className="relative h-dvh w-screen overflow-hidden bg-[#070b14] text-slate-100">
       <div className="absolute inset-0">
         <Canvas
-          shadows="basic"
+          shadows="percentage"
           camera={{ position: isBus ? [0.2, 2.2, 7.8] : [0, 6, 10], fov: 55 }}
           dpr={[1, 1.35]}
           gl={{ antialias: true, toneMapping: ACESFilmicToneMapping, toneMappingExposure: 1.05 }}

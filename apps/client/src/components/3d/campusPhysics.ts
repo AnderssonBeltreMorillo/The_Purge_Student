@@ -201,3 +201,17 @@ export function raycastCampusCameraWalls(
   }
   return closest;
 }
+
+const shadowFocusXZ = { x: -52.2, z: 129.2 };
+
+/** Actualiza el punto focal (x, z) que sigue la cámara de sombras solar cada frame. */
+export function setShadowTargetXZ(x: number, z: number): void {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  shadowFocusXZ.x = x;
+  shadowFocusXZ.z = z;
+}
+
+/** Obtiene el punto focal actual (x, z) para la cámara ortográfica de sombras del jugador. */
+export function getShadowTargetXZ(): { readonly x: number; readonly z: number } {
+  return shadowFocusXZ;
+}

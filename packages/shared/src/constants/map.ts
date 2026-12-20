@@ -881,7 +881,7 @@ export function resolveWalkableGroundY(
     bestY = 0;
   }
 
-  return bestY === -Infinity ? 0 : bestY;
+  return bestY === -Infinity ? (inAnfiZone ? clamp(currentY, -1.6, 0) : 0) : bestY;
 }
 
 /** Devuelve la zona de audio del campus para una posición (x,y,z). */

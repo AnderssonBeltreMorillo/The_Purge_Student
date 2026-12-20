@@ -1,7 +1,7 @@
 import {
-  CAMPUS_COLLIDERS, MAP_BOUNDS, MOVEMENT_TICK_S, NPC_AI, NPC_CATALOG, NPC_MODELS,
+  ALL_ORIENTED_COLLIDERS, CAMPUS_COLLIDERS, MAP_BOUNDS, MOVEMENT_TICK_S, NPC_AI, NPC_CATALOG, NPC_MODELS,
   PICKUP_MAX_DISTANCE, PLAYER_RADIUS, SPAWN_LOOT_POINTS, SPRINT_SPEED_MPS, WALK_SPEED_MPS,
-  campusSegmentFraction, isNpcRecruited, npcStats, type AnimState, type GamePhase, type NpcModel, type NpcStats,
+  campusSegmentFraction, circleIntersectsOBB, isNpcForbiddenItem, isNpcRecruited, npcStats, type AnimState, type GamePhase, type NpcModel, type NpcStats,
   type PlayerInputPayload, type Vec3,
 } from "@purge/shared";
 import { getWeaponFromHand } from "./CombatService.js";
@@ -33,26 +33,46 @@ interface Memory {
 }
 
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
-const ground = ({ x, z }: Vec3): Vec3 => ({ x, y: 0, z });
+const ground = ({ x, z }: Vec3): Vec3 => ({ x, y: 0.6, z });
 const canWalk = (a: Vec3, b: Vec3) => campusSegmentFraction(ground(a), ground(b), PLAYER_RADIUS) === 1;
 
 // Rejilla inmutable compartida entre salas, construida a partir de las mismas
-// paredes y muebles de MovementService. Cada celda reserva el diámetro del actor.
+// paredes (AABB + OBB) y 394 muebles de MovementService. Cada celda reserva el diámetro del actor.
 const cell = 2 * PLAYER_RADIUS;
 const cols = Math.floor((MAP_BOUNDS.max.x - MAP_BOUNDS.min.x) / cell);
 const rows = Math.floor((MAP_BOUNDS.max.z - MAP_BOUNDS.min.z) / cell);
 const blocked = new Uint8Array(cols * rows);
 const point = (id: number): Vec3 => ({
-  x: MAP_BOUNDS.min.x + (id % cols + .5) * cell, y: 0,
+  x: MAP_BOUNDS.min.x + (id % cols + .5) * cell, y: 0.6,
   z: MAP_BOUNDS.min.z + (Math.floor(id / cols) + .5) * cell,
 });
 const column = (x: number) => Math.floor((x - MAP_BOUNDS.min.x) / cell);
 const row = (z: number) => Math.floor((z - MAP_BOUNDS.min.z) / cell);
 for (const { min, max } of CAMPUS_COLLIDERS) {
+  if (min.y > 1.6 || max.y < 0.1) continue;
   const left = Math.max(0, column(min.x - PLAYER_RADIUS));
   const right = Math.min(cols - 1, column(max.x + PLAYER_RADIUS));
   for (let r = Math.max(0, row(min.z - PLAYER_RADIUS)); r <= Math.min(rows - 1, row(max.z + PLAYER_RADIUS)); r++) {
     blocked.fill(1, r * cols + left, r * cols + right + 1);
+  }
+}
+for (const obb of ALL_ORIENTED_COLLIDERS) {
+  const minY = obb.y - obb.height * 0.5;
+  const maxY = obb.y + obb.height * 0.5;
+  if (minY > 1.6 || maxY < 0.1) continue;
+  const rad = Math.hypot(obb.width * 0.5, obb.depth * 0.5) + PLAYER_RADIUS + cell;
+  const left = Math.max(0, column(obb.x - rad));
+  const right = Math.min(cols - 1, column(obb.x + rad));
+  const top = Math.max(0, row(obb.z - rad));
+  const bottom = Math.min(rows - 1, row(obb.z + rad));
+  for (let r = top; r <= bottom; r++) {
+    const pz = MAP_BOUNDS.min.z + (r + 0.5) * cell;
+    const base = r * cols;
+    for (let c = left; c <= right; c++) {
+      if (blocked[base + c]) continue;
+      const px = MAP_BOUNDS.min.x + (c + 0.5) * cell;
+      if (circleIntersectsOBB(px, pz, PLAYER_RADIUS, obb)) blocked[base + c] = 1;
+    }
   }
 }
 const patrol = SPAWN_LOOT_POINTS.filter((p) => !blocked[row(p.z) * cols + column(p.x)]);
@@ -327,7 +347,7 @@ export class NpcAiService {
       (!recruited ? !p.npcModel || isNpcRecruited(p.teamId) : p.teamId !== npc.teamId) &&
       (!leader || distance(leader, p) <= NPC_AI.allyLeashM);
     const enemy = nearest(npc, actors, (p) => rival(p) && distance(npc, p) <= stats.detectionM &&
-      campusSegmentFraction(npc, p) === 1 &&
+      campusSegmentFraction({ x: npc.x, y: npc.y + 1.25, z: npc.z }, { x: p.x, y: p.y + 1.25, z: p.z }) === 1 &&
       (recruited || mem.target?.id === p.sessionId || this.engaged(p.sessionId, actors, now) < NPC_AI.maxPursuers));
     if (!enemy) {
       const last = mem.target;
@@ -394,7 +414,9 @@ export class NpcAiService {
     }
     mem.target = undefined;
     if (!weapon && phase !== "PRE_PURGE") {
-      const pickup = nearest(npc, loot, (p) => !!getWeaponFromHand(p.itemKey) && p.itemKey !== "BACKPACK");
+      // Los docentes ignoran estrictamente BACKPACK y MEDKIT (exclusivos de humanos),
+      // pero pueden buscar y recoger armas válidas como CHAIR, MOP, BROOM, etc.
+      const pickup = nearest(npc, loot, (p) => !isNpcForbiddenItem(p.itemKey) && !!getWeaponFromHand(p.itemKey));
       if (pickup) return finalize(navigate(mem, npc, pickup, now, speed, PICKUP_MAX_DISTANCE / 2));
     }
     if (leader) {

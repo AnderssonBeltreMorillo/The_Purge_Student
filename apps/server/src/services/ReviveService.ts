@@ -1,11 +1,11 @@
 import {
   BASE_HEALTH,
-  CAMPUS_COLLIDERS,
+  PLAYER_HEIGHT,
   PLAYER_RADIUS,
   REVIVE_COST_POINTS,
   ZONE_INFIRMARY_ED2,
   pointInsideAABB,
-  resolveCircleAABBCollision,
+  resolveCampusCollisions,
   type GamePhase,
 } from "@purge/shared";
 import { canUseMedicalActions } from "./MedkitService.js";
@@ -55,12 +55,13 @@ export function applyRevive(params: { rescuer: RevivePlayerLike; target: ReviveP
   const { rescuer, target, team } = params;
   team.points -= REVIVE_COST_POINTS;
   rescuer.revivesDone += 1;
-  // reaparecer dentro de enfermería (zona segura)
-  const spawn = resolveCircleAABBCollision(
+  // reaparecer dentro de enfermería (zona segura, respetando muros y muebles)
+  const spawn = resolveCampusCollisions(
     (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2,
+    0,
     (ZONE_INFIRMARY_ED2.min.z + ZONE_INFIRMARY_ED2.max.z) / 2,
     PLAYER_RADIUS,
-    CAMPUS_COLLIDERS,
+    PLAYER_HEIGHT,
   );
   target.x = spawn.x;
   target.y = 0;

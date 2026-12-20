@@ -1,0 +1,195 @@
+import { Matrix3, Mesh, Object3D, Raycaster, Vector3 } from "three";
+
+/**
+ * Registro ligero de mallas del campus ITLA cargadas desde los 4 `.glb`.
+ *
+ * Nomenclatura de Blender:
+ * - Caminables (altura Y / raycast): Ground_Terrain, Roads_*, Walkways_Concrete,
+ *   Bus_Stop_*, ANFI_Floor, ANFI_Bleachers, *_Floor1/2/3, *_Stairs, CANCHA_Floor, CANCHA_Bleachers.
+ * - Paredes y estructura (colisión horizontal / cámara): *_Shell, ENV_*, ANFI_MuralWall.
+ */
+const WALKABLE_EXACT = new Set([
+  "Ground_Terrain",
+  "Walkways_Concrete",
+  "ANFI_Floor",
+  "ANFI_Bleachers",
+  "CANCHA_Floor",
+  "CANCHA_Bleachers",
+]);
+
+const WALKABLE_PREFIXES = ["Roads_", "Bus_Stop_"];
+const WALKABLE_SUFFIXES = ["_Floor1", "_Floor2", "_Floor3", "_Stairs"];
+
+const WALL_EXACT = new Set(["ANFI_MuralWall"]);
+const WALL_PREFIXES = ["ENV_"];
+const WALL_SUFFIXES = ["_Shell"];
+
+export function isWalkableCampusMeshName(name: string): boolean {
+  if (!name) return false;
+  if (WALKABLE_EXACT.has(name)) return true;
+  if (WALKABLE_PREFIXES.some((p) => name.startsWith(p))) return true;
+  if (WALKABLE_SUFFIXES.some((s) => name.endsWith(s))) return true;
+  return false;
+}
+
+export function isWallCampusMeshName(name: string): boolean {
+  if (!name) return false;
+  if (WALL_EXACT.has(name)) return true;
+  if (WALL_PREFIXES.some((p) => name.startsWith(p))) return true;
+  if (WALL_SUFFIXES.some((s) => name.endsWith(s))) return true;
+  return false;
+}
+
+/**
+ * Determina si una malla recibe sombra sin proyectarla (terreno, carreteras, pisos)
+ * para mantener buen rendimiento en web y móvil.
+ */
+export function isFlatGroundMeshName(name: string): boolean {
+  if (!name) return false;
+  return (
+    name === "Ground_Terrain" ||
+    name === "Walkways_Concrete" ||
+    name === "ANFI_Floor" ||
+    name === "CANCHA_Floor" ||
+    name === "CANCHA_Lines" ||
+    name.startsWith("Roads_") ||
+    name.startsWith("Road_Markings") ||
+    name.startsWith("Bus_Stop_") ||
+    name.startsWith("Roundabout_Islands_Grass")
+  );
+}
+
+const walkableSet = new Set<Mesh>();
+const wallSet = new Set<Mesh>();
+let walkableCache: Object3D[] = [];
+let wallCache: Object3D[] = [];
+let dirty = false;
+
+function rebuildCaches(): void {
+  if (!dirty) return;
+  walkableCache = Array.from(walkableSet);
+  wallCache = Array.from(wallSet);
+  dirty = false;
+}
+
+export function registerCampusPhysicsRoot(root: Object3D): () => void {
+  const addedWalkable: Mesh[] = [];
+  const addedWalls: Mesh[] = [];
+
+  root.traverse((node) => {
+    if (!(node instanceof Mesh)) return;
+    // Evaluar tanto el nombre de la malla como el de su padre inmediato (glTF puede dividir sub-mallas).
+    const name = node.name || node.parent?.name || "";
+    const parentName = node.parent?.name || "";
+    const isWalkable = isWalkableCampusMeshName(name) || isWalkableCampusMeshName(parentName);
+    const isWall = isWallCampusMeshName(name) || isWallCampusMeshName(parentName);
+
+    if (isWalkable) {
+      walkableSet.add(node);
+      addedWalkable.push(node);
+    }
+    if (isWall) {
+      wallSet.add(node);
+      addedWalls.push(node);
+    }
+  });
+
+  if (addedWalkable.length > 0 || addedWalls.length > 0) {
+    dirty = true;
+  }
+
+  return () => {
+    for (const m of addedWalkable) walkableSet.delete(m);
+    for (const m of addedWalls) wallSet.delete(m);
+    dirty = true;
+  };
+}
+
+export function getCampusWalkableMeshes(): readonly Object3D[] {
+  rebuildCaches();
+  return walkableCache;
+}
+
+export function getCampusWallMeshes(): readonly Object3D[] {
+  rebuildCaches();
+  return wallCache;
+}
+
+const downRaycaster = new Raycaster();
+const downOrigin = new Vector3();
+const downDir = new Vector3(0, -1, 0);
+const normalMat = new Matrix3();
+const worldNormal = new Vector3();
+
+/**
+ * Raycast vertical descendente contra mallas caminables cargadas del campus.
+ * Devuelve la altura Y más alta alcanzable dentro de `currentY + stepUp` con normal hacia arriba.
+ */
+export function sampleWalkableHeight(
+  x: number,
+  currentY: number,
+  z: number,
+  stepUp = 0.78,
+): number | null {
+  rebuildCaches();
+  if (walkableCache.length === 0) return null;
+
+  downOrigin.set(x, currentY + stepUp, z);
+  downRaycaster.set(downOrigin, downDir);
+  downRaycaster.near = 0.01;
+  downRaycaster.far = stepUp + 3.5;
+
+  const hits = downRaycaster.intersectObjects(walkableCache, false);
+  for (let i = 0; i < hits.length; i += 1) {
+    const hit = hits[i];
+    if (hit.point.y > currentY + stepUp + 0.02) continue;
+    if (hit.face) {
+      normalMat.getNormalMatrix(hit.object.matrixWorld);
+      worldNormal.copy(hit.face.normal).applyMatrix3(normalMat).normalize();
+      // Descartar caras verticales (particiones interiores dentro de *_Floor1/2/3).
+      if (worldNormal.y < 0.48) continue;
+    }
+    return hit.point.y;
+  }
+
+  return null;
+}
+
+const camRaycaster = new Raycaster();
+
+/**
+ * Raycast 3D contra paredes/estructuras del campus (`*_Shell`, `ENV_*`, `ANFI_MuralWall`, `*_Floor*`)
+ * para evitar que la cámara en tercera persona atraviese paredes o puertas.
+ */
+export function raycastCampusCameraWalls(
+  origin: Vector3,
+  direction: Vector3,
+  maxDistance: number,
+): number | null {
+  rebuildCaches();
+  if (wallCache.length === 0 && walkableCache.length === 0) return null;
+
+  camRaycaster.set(origin, direction);
+  camRaycaster.near = 0.16;
+  camRaycaster.far = maxDistance;
+
+  let closest: number | null = null;
+  if (wallCache.length > 0) {
+    const wallHits = camRaycaster.intersectObjects(wallCache, false);
+    if (wallHits.length > 0) closest = wallHits[0].distance;
+  }
+  // Comprobar también muros interiores / losas en *_Floor1/2/3 para interiores.
+  if (walkableCache.length > 0) {
+    const floorHits = camRaycaster.intersectObjects(walkableCache, false);
+    for (let i = 0; i < floorHits.length; i += 1) {
+      const h = floorHits[i];
+      const n = h.object.name || h.object.parent?.name || "";
+      if (!n.includes("_Floor") && !n.includes("_Stairs") && !n.includes("Bleachers")) continue;
+      if (closest === null || h.distance < closest) {
+        closest = h.distance;
+      }
+      break;
+    }
+  }
+  return closest;
+}

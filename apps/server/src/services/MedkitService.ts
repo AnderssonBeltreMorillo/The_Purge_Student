@@ -10,6 +10,8 @@ import { distanceXZ } from "./InventoryService.js";
 
 export interface MedkitPlayerLike {
   sessionId: string;
+  /** No vacío en docentes/NPCs: prohíbe recoger, cargar o usar botiquines. */
+  npcModel?: string;
   teamId: string;
   x: number;
   y: number;
@@ -55,7 +57,10 @@ export function consumeOneMedkit(player: Pick<MedkitPlayerLike, "handItemId" | "
   return false;
 }
 
-export function giveMedkitToPlayer(receiver: Pick<MedkitPlayerLike, "handItemId" | "pocketItemId" | "hasBackpack" | "backpackMedkits">): boolean {
+export function giveMedkitToPlayer(
+  receiver: Pick<MedkitPlayerLike, "npcModel" | "handItemId" | "pocketItemId" | "hasBackpack" | "backpackMedkits">,
+): boolean {
+  if (receiver.npcModel) return false;
   if (receiver.handItemId === "") {
     receiver.handItemId = "MEDKIT";
     return true;
@@ -72,6 +77,7 @@ export function giveMedkitToPlayer(receiver: Pick<MedkitPlayerLike, "handItemId"
 }
 
 export function startMedkitUse(player: MedkitPlayerLike, now: number, phase: GamePhase): ServiceResult {
+  if (player.npcModel) return { ok: false, reason: "Los docentes no pueden usar botiquines." };
   if (!canUseMedicalActions(phase)) return { ok: false, reason: "Solo puedes curarte durante la Purga o la Pausa." };
   if (!player.isAlive) return { ok: false, reason: "No puedes curarte estando eliminado." };
   if (player.y > 0) return { ok: false, reason: "Debes estar en el suelo para curarte." };
@@ -93,6 +99,10 @@ export function cancelMedkitUse(player: Pick<MedkitPlayerLike, "healingUntil">, 
 
 export function tickMedkitHealing(player: MedkitPlayerLike, now: number): ServiceResult & { completed?: boolean } {
   if (player.healingUntil <= 0) return { ok: true, completed: false };
+  if (player.npcModel) {
+    player.healingUntil = 0;
+    return { ok: false, reason: "Los docentes no pueden usar botiquines.", completed: false };
+  }
   if (!player.isAlive) {
     player.healingUntil = 0;
     return { ok: true, completed: false };
@@ -122,6 +132,9 @@ export function tickMedkitHealing(player: MedkitPlayerLike, now: number): Servic
 
 export function giveMedkit(params: { donor: MedkitPlayerLike; receiver: MedkitPlayerLike; now: number; phase: GamePhase }): ServiceResult {
   const { donor, receiver } = params;
+  if (donor.npcModel || receiver.npcModel) {
+    return { ok: false, reason: "Los botiquines son exclusivos de jugadores humanos." };
+  }
   if (!canUseMedicalActions(params.phase)) return { ok: false, reason: "No se puede entregar en esta fase." };
   if (donor.healingUntil > 0) return { ok: false, reason: "Cancela la curación para entregar el botiquín." };
   if (!donor.teamId || donor.teamId !== receiver.teamId) return { ok: false, reason: "Solo puedes entregar a un compañero de equipo." };

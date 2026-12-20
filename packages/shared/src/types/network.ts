@@ -62,6 +62,9 @@ export const CLIENT_MESSAGES = {
   DEBUG_SKIP_PHASE: "debug_skip_phase",
   RESET_MATCH_REQUEST: "reset_match_request",
 
+  // Fase 5B - Asientos interactuables del campus
+  SEAT_TOGGLE: "seat_toggle",
+
   // Compatibilidad / fases posteriores
   MOVE_INPUT: "move_input",
   ATTACK: "attack",
@@ -128,6 +131,11 @@ export interface ServerErrorPayload {
 
 export interface SelectSeatPayload {
   readonly seatId: string;
+}
+
+/** Payload para sentarse o levantarse en uno de los 674 `SEAT_POINTS` del campus. */
+export interface SeatTogglePayload {
+  readonly seatId?: string;
 }
 
 export interface ToggleReadyPayload {

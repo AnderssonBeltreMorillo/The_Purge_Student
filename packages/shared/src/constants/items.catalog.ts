@@ -293,3 +293,45 @@ export function getItemDefinition(id: ItemId): ItemDefinition {
 export function isItemId(value: unknown): value is ItemId {
   return typeof value === "string" && Object.hasOwn(ITEMS_CATALOG, value);
 }
+
+/** Rutas públicas de los 15 modelos `.glb` reales de armas e ítems (Draco local). */
+export const ITEM_MODEL_URLS = {
+  STONE: "/models/props/weapon_stone.glb",
+  ETHERNET_CABLE: "/models/props/weapon_ethernet_cable.glb",
+  BOOK: "/models/props/weapon_book.glb",
+  KEYBOARD: "/models/props/weapon_keyboard.glb",
+  PHOTO_CAMERA: "/models/props/weapon_photo_camera.glb",
+  MECHATRONICS_TOOLS: "/models/props/weapon_mechatronics_tools.glb",
+  MEDKIT: "/models/props/item_medkit.glb",
+  BACKPACK: "/models/props/item_backpack.glb",
+  BROOM: "/models/props/weapon_broom.glb",
+  MOP: "/models/props/weapon_mop.glb",
+  SMALL_TRASH_CAN: "/models/props/weapon_small_trash_can.glb",
+  LAPTOP: "/models/props/weapon_laptop.glb",
+  ROBOT_ARM: "/models/props/weapon_robot_arm.glb",
+  MONITOR: "/models/props/weapon_monitor.glb",
+  CHAIR: "/models/props/weapon_plastic_chair.glb",
+} as const satisfies Record<ItemId, string>;
+
+export const ITEM_MODEL_URL_LIST: readonly string[] = Object.freeze(
+  ITEM_IDS.map((id) => ITEM_MODEL_URLS[id]),
+);
+
+export function getItemModelUrl(id: ItemId): string {
+  return ITEM_MODEL_URLS[id];
+}
+
+/** Modelo `.glb` oficial del autobús universitario del ITLA. */
+export const ITLA_BUS_MODEL_URL = "/models/props/itla_bus.glb";
+
+/** Modelos `.glb` reales del campus ITLA centrados en `(0, 0, 0)` (Y-up). */
+export const CAMPUS_MODEL_URLS = {
+  ground: "/models/campus/itla_campus_ground.glb",
+  buildingsMain: "/models/campus/itla_buildings_main.glb",
+  buildingsSecondary: "/models/campus/itla_buildings_secondary.glb",
+  environment: "/models/campus/itla_campus_env.glb",
+} as const;
+
+export const CAMPUS_MODEL_URL_LIST: readonly string[] = Object.freeze(
+  Object.values(CAMPUS_MODEL_URLS),
+);

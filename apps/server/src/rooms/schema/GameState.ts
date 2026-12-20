@@ -21,6 +21,9 @@ export class GameState extends Schema {
   /** Epoch ms en que termina la fase actual (0 = sin temporizador). */
   @type("number") phaseEndsAt = 0;
 
+  /** Epoch ms en que inició el tránsito del autobús (sincroniza recorrido y desembarque uno a uno). */
+  @type("number") busTransitStartedAt = 0;
+
   /** Jugadores conectados indexados por sessionId. */
   @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
 

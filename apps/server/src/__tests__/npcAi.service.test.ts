@@ -72,10 +72,12 @@ describe("IA de campus", () => {
 
   it("no ve a través de paredes ni golpea a otros NPC sin equipo", () => {
     const ai = new NpcAiService();
-    const npc = bot("rosy_navarro", { x: 22, y: 0, z: 11 });
-    const enemy = human(22, 9);
-    expect(campusSegmentFraction(npc, enemy)).toBeLessThan(1);
-    const actors = [npc, enemy, bot("james", { ...npc, z: 12 })];
+    const wall = CAMPUS_COLLIDERS.find((b) => b.id.startsWith("ED") && b.max.y >= 2 && b.max.x - b.min.x > 2)!;
+    const wx = (wall.min.x + wall.max.x) / 2;
+    const npc = bot("rosy_navarro", { x: wx, y: 0, z: wall.max.z + 1.0 });
+    const enemy = human(wx, wall.min.z - 1.0);
+    expect(campusSegmentFraction({ x: npc.x, y: 0.6, z: npc.z }, { x: enemy.x, y: 0.6, z: enemy.z })).toBeLessThan(1);
+    const actors = [npc, enemy, bot("james", { ...npc, z: npc.z + 1.2 })];
     ai.decide(npc, actors, "PURGE_ACTIVE", 0);
     expect(ai.decide(npc, actors, "PURGE_ACTIVE", NPC_AI.memoryMs).targetSessionId).toBeUndefined();
   });

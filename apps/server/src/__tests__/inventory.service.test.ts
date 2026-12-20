@@ -149,14 +149,14 @@ describe("InventoryService", () => {
   it("escala copias equilibradas, sin solapamientos ni spawns dentro de paredes", () => {
     const small = generateWorldLoot(2).filter((item) => !item.isBackpack);
     expect(new Set(small.map((item) => item.itemKey)).size).toBe(14);
-    const mediumWeapons = generateWorldLoot(10).filter((item) => !item.isBackpack && item.itemKey !== "MEDKIT");
+    const mediumBase = generateWorldLoot(10).filter((item) => !item.isBackpack && item.itemKey !== "MEDKIT" && item.itemKey !== "CHAIR");
     const full = generateWorldLoot(20);
-    const fullWeapons = full.filter((item) => !item.isBackpack && item.itemKey !== "MEDKIT");
-    const smallWeapons = small.filter((item) => item.itemKey !== "MEDKIT");
-    expect(mediumWeapons.length).toBeGreaterThan(smallWeapons.length);
-    expect(fullWeapons.length).toBe(mediumWeapons.length * 2);
-    const uniqueWeapons = [...new Set(smallWeapons.map((item) => item.itemKey))];
-    const counts = uniqueWeapons.map((key) => fullWeapons.filter((item) => item.itemKey === key).length);
+    const fullBase = full.filter((item) => !item.isBackpack && item.itemKey !== "MEDKIT" && item.itemKey !== "CHAIR");
+    const smallBase = small.filter((item) => item.itemKey !== "MEDKIT" && item.itemKey !== "CHAIR");
+    expect(mediumBase.length).toBeGreaterThan(smallBase.length);
+    expect(fullBase.length).toBe(mediumBase.length * 2);
+    const uniqueBaseWeapons = [...new Set(smallBase.map((item) => item.itemKey))];
+    const counts = uniqueBaseWeapons.map((key) => fullBase.filter((item) => item.itemKey === key).length);
     expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
     expect(new Set(full.map(({ id }) => id)).size).toBe(full.length);
     expect(new Set(full.map(({ x, z }) => `${x},${z}`)).size).toBe(full.length);

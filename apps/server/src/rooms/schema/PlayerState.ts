@@ -18,8 +18,12 @@ export class PlayerState extends Schema {
   @type("string") displayName = "";
   /** "" = sin equipo (jugador individual). */
   @type("string") teamId = "";
-  /** "" = sin asiento asignado. */
+  /** "" = sin asiento asignado en el bus. */
   @type("string") seatId = "";
+  /** Orden secuencial de bajada del autobús (0..N solo humanos durante BUS_TRANSIT; -1 fuera de tránsito / NPCs). */
+  @type("number") disembarkOrder = -1;
+  /** ID del asiento del campus (`SEAT_POINTS`) ocupado actualmente; "" si está de pie. */
+  @type("string") seatedSeatId = "";
   @type("boolean") isReady = false;
 
   @type("number") x = 0;
@@ -118,6 +122,8 @@ export class PlayerState extends Schema {
   applySpawn(index: number): void {
     const p = getSpawnPoint(index);
     this.animState = "idle";
+    this.seatedSeatId = "";
+    this.disembarkOrder = -1;
     this.x = p.x;
     this.y = p.y;
     this.z = p.z;

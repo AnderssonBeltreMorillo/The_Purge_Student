@@ -37,6 +37,12 @@ export interface NearbyPickupPrompt {
   readonly distance: number;
 }
 
+export interface NearbySeatPrompt {
+  readonly seatId: string;
+  readonly zone: string;
+  readonly distance: number;
+}
+
 export interface HudToast {
   readonly id: string;
   readonly kind: "error" | "info";
@@ -53,7 +59,7 @@ function spectatorTargets(players: readonly PlayerSnapshot[], id: string | null)
 }
 
 const emptyEvents = {
-  feedback: null, killFeed: [], projectiles: [], spectateId: null, nearbyPickup: null,
+  feedback: null, killFeed: [], projectiles: [], spectateId: null, nearbyPickup: null, nearbySeat: null,
 };
 
 interface RequestCodeOutcome {
@@ -84,6 +90,7 @@ interface GameStore {
   readonly ranked: boolean;
   readonly playersCount: number;
   readonly phaseEndsAt: number;
+  readonly busTransitStartedAt: number;
   readonly players: readonly PlayerSnapshot[];
   readonly worldItems: readonly WorldItemSnapshot[];
   readonly corpses: readonly CorpseSnapshot[];
@@ -104,6 +111,7 @@ interface GameStore {
   readonly audioEnabled: boolean;
   readonly audioVolume: number;
   readonly nearbyPickup: NearbyPickupPrompt | null;
+  readonly nearbySeat: NearbySeatPrompt | null;
   readonly touchMode: boolean;
   readonly pointerLocked: boolean;
   readonly freeCamera: boolean;
@@ -140,6 +148,7 @@ interface GameStore {
   readonly setAudioVolume: (volume: number) => void;
   readonly dismissNotification: () => void;
   readonly setNearbyPickup: (p: NearbyPickupPrompt | null) => void;
+  readonly setNearbySeat: (s: NearbySeatPrompt | null) => void;
   readonly setTouchMode: (enabled: boolean) => void;
   readonly setPointerLocked: (locked: boolean) => void;
   readonly setFreeCamera: (active: boolean) => void;
@@ -215,6 +224,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   ranked: false,
   playersCount: 0,
   phaseEndsAt: 0,
+  busTransitStartedAt: 0,
   players: [],
   worldItems: [],
   corpses: [],
@@ -447,6 +457,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       phase: INITIAL_GAME_PHASE,
       ranked: false,
       phaseEndsAt: 0,
+      busTransitStartedAt: 0,
       players: [],
       worldItems: [],
       corpses: [],
@@ -617,6 +628,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       phase: INITIAL_GAME_PHASE,
       ranked: false,
       phaseEndsAt: 0,
+      busTransitStartedAt: 0,
       players: [],
       worldItems: [],
       corpses: [],
@@ -643,6 +655,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setAudioVolume: (volume) => set({ audioVolume: Math.max(0, Math.min(1, volume)) }),
   dismissNotification: () => set({ notification: null }),
   setNearbyPickup: (p) => set({ nearbyPickup: p }),
+  setNearbySeat: (s) => set({ nearbySeat: s }),
   setTouchMode: (enabled) => set({ touchMode: enabled }),
   setPointerLocked: (locked) => set({ pointerLocked: locked }),
   setFreeCamera: (active) => set({ freeCamera: active }),

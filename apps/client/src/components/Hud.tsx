@@ -61,6 +61,7 @@ export function Hud(): React.JSX.Element {
   const setTouch = useGameStore((s) => s.setTouchMode);
   const locked = useGameStore((s) => s.pointerLocked);
   const freeCamera = useGameStore((s) => s.freeCamera);
+  const nearbySeat = useGameStore((s) => s.nearbySeat);
   const ping = useGameStore((s) => s.pingMs);
   const offset = useGameStore((s) => s.clockOffsetMs);
   const watching = useGameStore((s) => s.spectateId);
@@ -270,6 +271,8 @@ export function Hud(): React.JSX.Element {
             <MobileTouchControls
               healing={me.animState === "heal" || me.healingUntil > now}
               crouched={me.crouch}
+              seated={Boolean(me.seatedSeatId)}
+              nearbySeatId={nearbySeat?.seatId ?? null}
               freeCamera={freeCamera}
               dodgeCooldownMs={dodgeCooldownMs}
               canUseOwnerWave={canUseOwnerWave}

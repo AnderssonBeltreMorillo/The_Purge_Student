@@ -5,37 +5,59 @@ import { useGameStore } from "../../store/useGameStore";
 import { CURRENT_ROW_CLASS } from "../LeaderboardTable";
 
 const { min, max } = MAP_BOUNDS;
+const mapSpan = Math.max(max.x - min.x, max.z - min.z);
+const scaleUnit = mapSpan / 140;
 const infirmaryX = (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2;
 const infirmaryZ = (ZONE_INFIRMARY_ED2.min.z + ZONE_INFIRMARY_ED2.max.z) / 2;
-const viewBox = [min.x - 6, min.z - 6, max.x - min.x + 12, max.z - min.z + 12].join(" ");
+const pad = 10 * scaleUnit;
+const viewBox = [min.x - pad, min.z - pad, max.x - min.x + pad * 2, max.z - min.z + pad * 2].join(" ");
 
 const CampusPlan = memo(function CampusPlan() {
+  const gridStep = Math.round(16 * scaleUnit);
   return (
     <>
       <defs>
-        <pattern id="radar-grid" width="12" height="12" patternUnits="userSpaceOnUse">
-          <path d="M12 0H0V12" stroke="#80a5bf" strokeOpacity=".18" fill="none" />
+        <pattern id="radar-grid" width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
+          <path d={`M${gridStep} 0H0V${gridStep}`} stroke="#80a5bf" strokeOpacity=".18" fill="none" strokeWidth={scaleUnit} />
         </pattern>
       </defs>
       <rect x={min.x} y={min.z} width={max.x - min.x} height={max.z - min.z} fill="url(#radar-grid)" />
-      <text x="0" y={min.z + 12} textAnchor="middle" fontSize="11" fill="#9fbfd9" fontWeight="bold">N</text>
+      <text x={(min.x + max.x) / 2} y={min.z + 12 * scaleUnit} textAnchor="middle" fontSize={11 * scaleUnit} fill="#9fbfd9" fontWeight="bold">N</text>
       {CAMPUS_BUILDINGS.map((building) => {
         const { id, minX, minZ, maxX, maxZ } = building;
         const main = id.startsWith("ED");
+        const isRes = id === "RES";
+        const isCancha = id === "CANCHA";
+        const label = main ? id.slice(2) : isRes ? "RES" : isCancha ? "C" : "";
         return (
           <g key={id}>
             <title>{building.name}</title>
-            <rect x={minX} y={minZ} width={maxX - minX} height={maxZ - minZ}
-              rx="2" fill={main ? "#315775" : "#20394c"} stroke={main ? "#81a3bf" : "#456077"} />
-            {main && (
-              <text x={(minX + maxX) / 2} y={minZ + 14} fontSize="14" fontWeight="bold" fill="white" textAnchor="middle">
-                {id.slice(2)}
+            <rect
+              x={minX}
+              y={minZ}
+              width={maxX - minX}
+              height={maxZ - minZ}
+              rx={2 * scaleUnit}
+              fill={main ? "#315775" : isRes ? "#2b4d63" : isCancha ? "#1f5a4a" : "#20394c"}
+              stroke={main ? "#81a3bf" : isCancha ? "#4fd1a5" : "#456077"}
+              strokeWidth={scaleUnit}
+            />
+            {label && (
+              <text
+                x={(minX + maxX) / 2}
+                y={(minZ + maxZ) / 2 + 4 * scaleUnit}
+                fontSize={(main ? 12 : 9) * scaleUnit}
+                fontWeight="bold"
+                fill="white"
+                textAnchor="middle"
+              >
+                {label}
               </text>
             )}
           </g>
         );
       })}
-      <g transform={`translate(${infirmaryX} ${infirmaryZ})`}>
+      <g transform={`translate(${infirmaryX} ${infirmaryZ}) scale(${scaleUnit})`}>
         <title>Enfermería · Edificio 2</title>
         <rect x="-6" y="-6" width="12" height="12" rx="2" fill="#b91c36" stroke="white" />
         <path stroke="white" strokeWidth="2.6" d="M-4 0H4 M0 -4V4" />
@@ -50,11 +72,11 @@ export function Radar({ focus, players }: { focus: PlayerSnapshot; players: read
       <CampusPlan />
       {focus.teamId && players.map((p) =>
         p.teamId === focus.teamId && p.sessionId !== focus.sessionId && p.isAlive && (
-          <circle key={p.sessionId} cx={p.x} cy={p.z} r="4.2" fill="#44ffc8" stroke="#002d30" strokeWidth="1.5">
+          <circle key={p.sessionId} cx={p.x} cy={p.z} r={4.2 * scaleUnit} fill="#44ffc8" stroke="#002d30" strokeWidth={1.5 * scaleUnit}>
             <title>{p.displayName}</title>
           </circle>
         ))}
-      <g transform={`translate(${focus.x} ${focus.z}) rotate(${-focus.rotY * 180 / Math.PI})`}>
+      <g transform={`translate(${focus.x} ${focus.z}) rotate(${-focus.rotY * 180 / Math.PI}) scale(${scaleUnit})`}>
         <path d="M0 -9L6 6L0 3L-6 6Z" fill="#ffcf52" stroke="#0d1723" strokeWidth="1.6" strokeLinejoin="round" />
       </g>
     </svg>

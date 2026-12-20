@@ -15,6 +15,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
 }) {
   const touch = useGameStore((s) => s.touchMode);
   const near = useGameStore((s) => s.nearbyPickup);
+  const nearSeat = useGameStore((s) => s.nearbySeat);
   const phase = useGameStore((s) => s.phase);
   const proposals = useGameStore((s) => s.mergeProposals);
   const isAdmin = useGameStore((s) => s.isAdmin);
@@ -73,8 +74,9 @@ export function Interactions({ me, players, canInvite, now, revive }: {
     }
   }
 
+  // Los botiquines son exclusivos de humanos: nunca sugerir entregar botiquín a un docente/NPC.
   const receiver = medical && hasMedkit && me.teamId ? closest.find((p) =>
-    p.teamId === me.teamId && distance(p) <= MEDKIT_GIVE_DISTANCE_M && campusSegmentFraction(me, p) === 1) : undefined;
+    !p.npcModel && p.teamId === me.teamId && distance(p) <= MEDKIT_GIVE_DISTANCE_M && campusSegmentFraction(me, p) === 1) : undefined;
   const showRevive = medical && me.inInfirmary && me.teamId && players.some((p) => p.teamId === me.teamId && !p.isAlive);
   const receiverId = receiver?.sessionId;
   const inviteeId = invitee?.sessionId;
@@ -114,9 +116,21 @@ export function Interactions({ me, players, canInvite, now, revive }: {
 
   const medkitInHand = me.handItemId === "MEDKIT";
   const healKeyLabel = medkitInHand ? "H / Clic" : "H";
+  const isSeated = Boolean(me.seatedSeatId);
+  const pickupWinsKeyE = Boolean(near && (!nearSeat || near.distance <= nearSeat.distance + 0.15));
 
   return (
     <div className="interaction-stack">
+      {isSeated && (
+        <button className="hud-btn confirm" onClick={() => room.sendSeatToggle()}>
+          {!touch && <kbd>E</kbd>}Levantarse
+        </button>
+      )}
+      {!isSeated && nearSeat && (
+        <button className="hud-btn" onClick={() => room.sendSeatToggle(nearSeat.seatId)}>
+          {!touch && !pickupWinsKeyE && <kbd>E</kbd>}Sentarse
+        </button>
+      )}
       {showRevive && <button className="hud-btn confirm" onClick={revive}>
         {!touch && <kbd>V</kbd>}Enfermería · Revivir ({REVIVE_COST_POINTS} pts)
       </button>}
@@ -156,7 +170,7 @@ export function Interactions({ me, players, canInvite, now, revive }: {
       </button>}
       {near && <div className="flex max-w-full gap-1">
         <button className="hud-btn loot" onClick={() => room.sendPickupItem(near.worldItemId)}>
-          {!touch && <kbd>E</kbd>}Recoger {near.label}
+          {!touch && !isSeated && pickupWinsKeyE && <kbd>E</kbd>}Recoger {near.label}
         </button>
         {near.isBackpack && !me.hasBackpack && <button className="hud-btn confirm" onClick={() => room.sendPickupItem(near.worldItemId, true)}>
           {!touch && <kbd>F</kbd>}Equipar

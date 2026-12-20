@@ -10,7 +10,9 @@ import {
   SPAWN_LOOT_POINTS,
   getItemDefinition,
   getMatchBackpackCount,
+  getMatchChairCount,
   isItemId,
+  isNpcForbiddenItem,
   LOOT_PER_PLAYER,
   LOOT_MIN_Y,
   MAP_BOUNDS,
@@ -28,10 +30,14 @@ import {
 export interface GenerateLootOptions {
   rng?: () => number;
   previousMatchSpawns?: ReadonlyMap<string, string>;
+  /** Cantidad de docentes/NPCs activos en la partida (escala sillas plásticas blancas `CHAIR`). */
+  activeNpcCount?: number;
 }
 
 export interface InventoryPlayerLike {
   sessionId: string;
+  /** No vacío en docentes/NPCs: prohíbe recoger o usar BACKPACK y MEDKIT. */
+  npcModel?: string;
   x: number;
   y: number;
   z: number;
@@ -169,10 +175,12 @@ function selectSpreadPoints(
 }
 
 /**
- * Genera el loot inicial de la partida escalado por jugadores humanos:
+ * Genera el loot inicial de la partida escalado por jugadores humanos y docentes:
  * - Mochilas: mínimo `Math.max(2, Math.ceil(humanPlayers / 2))` repartidas por edificios/zonas.
  * - Botiquines: entre 6 y 8 distribuidos en edificios y zonas distintas (nunca todos en el mismo punto).
- * - Utensilios/armas: al menos una copia de cada utensilio, rotando respecto a `previousMatchSpawns`.
+ * - Sillas plásticas blancas (`CHAIR`): escaladas a `humanPlayers + activeNpcCount` (mín. funcional en práctica),
+ *   repartidas en exteriores, corredores y zonas clave del campus.
+ * - Resto de utensilios/armas: catálogo completo equilibrado entre interior y exterior, rotando respecto a `previousMatchSpawns`.
  */
 export function generateWorldLoot(
   totalPlayers: number,
@@ -180,23 +188,38 @@ export function generateWorldLoot(
 ): WorldItemLike[] {
   const rng = typeof options === "function" ? options : (options.rng ?? Math.random);
   const previousMatchSpawns = typeof options === "function" ? undefined : options.previousMatchSpawns;
+  const activeNpcCount = typeof options === "function" ? 0 : (options.activeNpcCount ?? 0);
   const previousBackpackKeys = new Set<string>();
   const previousMedkitKeys = new Set<string>();
+  const previousChairKeys = new Set<string>();
   const previousLootKeys = new Set<string>();
   if (previousMatchSpawns) {
     for (const [key, itemKey] of previousMatchSpawns.entries()) {
       if (itemKey === "BACKPACK") previousBackpackKeys.add(key);
       else if (itemKey === "MEDKIT") previousMedkitKeys.add(key);
+      else if (itemKey === "CHAIR") previousChairKeys.add(key);
       else previousLootKeys.add(key);
     }
   }
 
   const items: WorldItemLike[] = [];
   const usedCoordKeys = new Set<string>();
+  const findFreeOffsetPos = (point: Vec3, startAttempt: number): Vec3 => {
+    const base: Vec3 = { x: point.x, y: Math.max(point.y, LOOT_MIN_Y), z: point.z };
+    if (startAttempt === 0 && !usedCoordKeys.has(spawnPointKey(base))) {
+      return base;
+    }
+    for (let step = Math.max(1, startAttempt); step <= 24; step += 1) {
+      const angle = step * 2.399963229728653; // ángulo áureo para evitar solapamientos
+      const radius = PLAYER_RADIUS * 2.2 * (1 + Math.floor(step / 6) * 0.65);
+      const cand = dropPosition(point, Math.cos(angle) * radius, Math.sin(angle) * radius);
+      if (!usedCoordKeys.has(spawnPointKey(cand))) return cand;
+    }
+    return dropPosition(point, PLAYER_RADIUS * 2 * (startAttempt + 1), 0);
+  };
+
   const placeItem = (itemKey: string, point: Vec3, seq: number, repeat = 0) => {
-    const pos = repeat === 0
-      ? { x: point.x, y: Math.max(point.y, LOOT_MIN_Y), z: point.z }
-      : dropPosition(point, PLAYER_RADIUS * 2 * repeat, 0);
+    const pos = findFreeOffsetPos(point, repeat);
     usedCoordKeys.add(spawnPointKey(pos));
     items.push({
       id: `world_${itemKey}_${seq}`,
@@ -208,7 +231,7 @@ export function generateWorldLoot(
 
   const population = Number.isFinite(totalPlayers) ? Math.max(0, Math.floor(totalPlayers)) : 0;
 
-  // 1) Mochilas: Math.max(2, Math.ceil(humanPlayers / 2)) en edificios/zonas distintas.
+  // 1) Mochilas: Math.max(2, Math.ceil(humanPlayers / 2)) en edificios/zonas distintas (solo humanos).
   const backpackCount = getMatchBackpackCount(population);
   const backpackPool = backpackCount <= SPAWN_BACKPACK_POINTS.length
     ? SPAWN_BACKPACK_POINTS
@@ -220,7 +243,7 @@ export function generateWorldLoot(
     placeItem("BACKPACK", p, i + 1, repeat);
   }
 
-  // 2) Botiquines: entre 6 y 8 distribuidos en edificios y zonas distintas del campus.
+  // 2) Botiquines: entre 6 y 8 distribuidos en edificios y zonas distintas del campus (solo humanos).
   const medkitSpan = MEDKIT_SPAWN_MAX_COUNT - MEDKIT_SPAWN_MIN_COUNT + 1;
   const medkitCount = MEDKIT_SPAWN_MIN_COUNT + Math.min(medkitSpan - 1, Math.floor(rng() * medkitSpan));
   const medkitPoints = selectSpreadPoints(SPAWN_LOOT_POINTS, medkitCount, previousMedkitKeys, rng, usedCoordKeys);
@@ -230,27 +253,43 @@ export function generateWorldLoot(
     placeItem("MEDKIT", p, i + 1, repeat);
   }
 
-  // 3) Armas/utensilios: catálogo completo barajado y equilibrado entre interior y exterior.
-  const weapons = shuffleFisherYates(
-    ITEMS.filter((item) => item.id !== "BACKPACK" && item.id !== "MEDKIT").map((item) => item.id),
+  // 3) Armas/utensilios + sillas plásticas blancas (`CHAIR`) escaladas a `humanPlayers + activeNpcCount`.
+  //    Prioriza exteriores/corredores para sillas y evita puntos fijos respecto a la partida anterior.
+  const chairCount = getMatchChairCount(population, activeNpcCount);
+  const otherWeapons = shuffleFisherYates(
+    ITEMS.filter((item) => item.id !== "BACKPACK" && item.id !== "MEDKIT" && item.id !== "CHAIR").map((item) => item.id),
     rng,
   );
+  const otherWeaponCount = Math.max(otherWeapons.length, population * LOOT_PER_PLAYER);
+  const assignedOtherWeapons = Array.from({ length: otherWeaponCount }, (_, i) => otherWeapons[i % otherWeapons.length]);
+
   const remainingLootPoints = SPAWN_LOOT_POINTS.filter((p) => !usedCoordKeys.has(spawnPointKey(p)));
   const weaponPool = remainingLootPoints.length > 0 ? remainingLootPoints : SPAWN_LOOT_POINTS;
-  const interiorPoints = weaponPool.filter((p) => isInsideMainBuilding(p));
   const exteriorPoints = weaponPool.filter((p) => !isInsideMainBuilding(p));
-  const balancedLootPoints = interleaveBalanced(
-    prioritizeRotatedSpawns(interiorPoints, previousLootKeys, rng),
-    prioritizeRotatedSpawns(exteriorPoints, previousLootKeys, rng),
+  const interiorPoints = weaponPool.filter((p) => isInsideMainBuilding(p));
+  const allPreviousWeaponKeys = new Set<string>([...previousChairKeys, ...previousLootKeys]);
+
+  // Ordenar exteriores (prioridad para sillas) intercalando interior para equilibrio global.
+  const orderedWeaponPoints = interleaveBalanced(
+    prioritizeRotatedSpawns(exteriorPoints, allPreviousWeaponKeys, rng),
+    prioritizeRotatedSpawns(interiorPoints, allPreviousWeaponKeys, rng),
   );
 
-  const weaponCount = Math.max(weapons.length, population * LOOT_PER_PLAYER);
-  const assignedWeapons = Array.from({ length: weaponCount }, (_, i) => weapons[i % weapons.length]);
-  avoidPreviousFixedItems(assignedWeapons, balancedLootPoints, previousMatchSpawns);
-  for (let i = 0; i < weaponCount; i += 1) {
-    const p = balancedLootPoints[i % balancedLootPoints.length];
-    const repeat = Math.floor(i / balancedLootPoints.length);
-    placeItem(assignedWeapons[i], p, i + 1, repeat);
+  // Combina sillas (`CHAIR`) + resto de armas manteniendo el conteo exacto y evitando puntos fijos.
+  const combinedWeapons: string[] = [
+    ...Array.from({ length: chairCount }, () => "CHAIR"),
+    ...assignedOtherWeapons,
+  ];
+  avoidPreviousFixedItems(combinedWeapons, orderedWeaponPoints, previousMatchSpawns);
+
+  const seqByKey = new Map<string, number>();
+  for (let i = 0; i < combinedWeapons.length; i += 1) {
+    const key = combinedWeapons[i];
+    const seq = (seqByKey.get(key) ?? 0) + 1;
+    seqByKey.set(key, seq);
+    const p = orderedWeaponPoints[i % orderedWeaponPoints.length];
+    const repeat = Math.floor(i / orderedWeaponPoints.length);
+    placeItem(key, p, seq, repeat);
   }
 
   return items;
@@ -291,6 +330,14 @@ export function pickupWorldItem(
   const itemKey = worldItem.itemKey;
   if (!isItemId(itemKey)) {
     return { ok: false, reason: "Objeto fuera del catálogo." };
+  }
+  if (player.npcModel && isNpcForbiddenItem(itemKey)) {
+    return {
+      ok: false,
+      reason: itemKey === "BACKPACK"
+        ? "Los docentes no pueden usar ni recoger mochilas."
+        : "Los docentes no pueden recoger ni usar botiquines.",
+    };
   }
   if (itemKey === "BACKPACK") {
     if (player.hasBackpack || player.handItemId === "BACKPACK") {
@@ -346,6 +393,9 @@ export function pickupWorldItem(
 
 /** Equipa la mochila que está en la mano. */
 export function equipBackpackFromHand(player: InventoryPlayerLike): ServiceResult {
+  if (player.npcModel) {
+    return { ok: false, reason: "Los docentes no pueden usar mochilas." };
+  }
   if (player.handItemId !== "BACKPACK") {
     return { ok: false, reason: "No tienes una mochila en la mano." };
   }
@@ -385,6 +435,10 @@ export function swapHandWithSlot(
   slotIndex = 0,
 ): ServiceResult {
   const hand = player.handItemId;
+
+  if (player.npcModel && (slotKind === "backpack_medkit" || isNpcForbiddenItem(hand) || isNpcForbiddenItem(player.pocketItemId))) {
+    return { ok: false, reason: "Los docentes no pueden cargar ni usar mochilas o botiquines." };
+  }
 
   if (slotKind === "pocket") {
     if (player.hasBackpack) {

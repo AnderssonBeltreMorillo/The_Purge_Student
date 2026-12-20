@@ -390,7 +390,7 @@ export function TelekineticWeapon({
   return (
     <group ref={rootRef} position={[0.30, 1.34, -0.66]} name="OWNER_TELEKINETIC_WEAPON">
       <group ref={itemWrapRef} scale={0.9}>
-        <ItemModel itemId={itemId} />
+        <ItemModel itemId={itemId} variant="telekinesis" />
       </group>
       {Array.from({ length: 8 }, (_, i) => (
         <sprite

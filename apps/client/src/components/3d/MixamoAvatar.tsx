@@ -69,6 +69,7 @@ import {
   subscribeExtraFbxAnims,
   type ExtraFbxAnimKey,
 } from "../../utils/fbxAnimations";
+import { DRACO_DECODER_PATH } from "../../utils/gltfLoader";
 import { ItemModel } from "./ItemModel";
 import { applyNpcVisualVariant } from "./npcVariants";
 import { OwnerHandMagicEffects, OwnerShockwaveEffect, TelekineticWeapon } from "./OwnerMagicEffects";
@@ -554,8 +555,8 @@ function GlbRig({
   props: MixamoAvatarProps & { readonly model: NpcModel };
   headTarget: MutableRefObject<Object3D | null>;
 }) {
-  const gltf = useGLTF(characterModelUrl(props.model));
-  const library = useGLTF(NPC_ANIMATIONS_URL);
+  const gltf = useGLTF(characterModelUrl(props.model), DRACO_DECODER_PATH);
+  const library = useGLTF(NPC_ANIMATIONS_URL, DRACO_DECODER_PATH);
   const extraRev = useSyncExternalStore(subscribeExtraFbxAnims, getExtraFbxRevision);
 
   const instance = useMemo(() => {
@@ -586,6 +587,10 @@ function GlbRig({
     const hips = findBone(root, ["mixamorigHips", "Hips"], /hips$/i);
     const head = findBone(root, ["mixamorigHead", "Head"], /(?:^|:)head$/i);
     const spine2 = findBone(root, ["mixamorigSpine2", "Spine2", "mixamorigSpine1", "Spine1"], /spine2$/i);
+    const leftUpLeg = findBone(root, ["mixamorigLeftUpLeg", "LeftUpLeg"], /leftupleg$/i);
+    const rightUpLeg = findBone(root, ["mixamorigRightUpLeg", "RightUpLeg"], /rightupleg$/i);
+    const leftLeg = findBone(root, ["mixamorigLeftLeg", "LeftLeg"], /leftleg$/i);
+    const rightLeg = findBone(root, ["mixamorigRightLeg", "RightLeg"], /rightleg$/i);
 
     const handWorldScale = hand ? Math.max(0.0001, hand.getWorldScale(new Vector3()).x) : 0.01;
     const headWorldScale = head ? Math.max(0.0001, head.getWorldScale(new Vector3()).x) : 0.01;
@@ -602,6 +607,10 @@ function GlbRig({
       hips,
       head,
       spine2,
+      leftUpLeg,
+      rightUpLeg,
+      leftLeg,
+      rightLeg,
       mixer,
       targetMeta,
       retargetedExtras: new Map<ExtraFbxAnimKey, AnimationClip>(),
@@ -837,6 +846,17 @@ function GlbRig({
       hips.position.y = 0;
       if (props.grounded === false) hips.position.z = instance.hipRest;
     }
+    // Respaldo procedural de postura sentado sobre cadera/muslos/rodillas si faltara el clip `Sitting_Idle`.
+    const hasSittingClip = Boolean(
+      library.animations.some((c) => c.name === "Sitting_Idle") || instance.retargetedExtras.has("Sitting_Idle" as ExtraFbxAnimKey),
+    );
+    if (effectiveState === "seated" && !hasSittingClip) {
+      if (hips) hips.position.z = instance.hipRest * 0.56;
+      if (instance.leftUpLeg) instance.leftUpLeg.rotation.x = -1.45;
+      if (instance.rightUpLeg) instance.rightUpLeg.rotation.x = -1.45;
+      if (instance.leftLeg) instance.leftLeg.rotation.x = 1.45;
+      if (instance.rightLeg) instance.rightLeg.rotation.x = 1.45;
+    }
     if (shouldHideHead && head) {
       head.scale.setScalar(0.0001);
     }
@@ -867,7 +887,7 @@ function GlbRig({
       )}
       {activeHandItem && instance.hand && createPortal(
         <group position={[0, instance.gripOffsetY, 0]} rotation={handRotation} scale={instance.gripScale}>
-          <ItemModel itemId={activeHandItem} />
+          <ItemModel itemId={activeHandItem} variant="hand" />
         </group>,
         instance.hand,
       )}
@@ -877,7 +897,7 @@ function GlbRig({
           rotation={[0, Math.PI, 0]}
           scale={instance.packScale}
         >
-          <ItemModel itemId="BACKPACK" />
+          <ItemModel itemId="BACKPACK" variant="back" />
         </group>,
         instance.spine2,
       )}
@@ -893,8 +913,8 @@ function OwnerGlbRig({
   props: MixamoAvatarProps;
   headTarget: MutableRefObject<Object3D | null>;
 }) {
-  const { scene: ownerScene } = useGLTF(OWNER_MODEL_URL);
-  const library = useGLTF(NPC_ANIMATIONS_URL);
+  const { scene: ownerScene } = useGLTF(OWNER_MODEL_URL, DRACO_DECODER_PATH);
+  const library = useGLTF(NPC_ANIMATIONS_URL, DRACO_DECODER_PATH);
   const extraRev = useSyncExternalStore(subscribeExtraFbxAnims, getExtraFbxRevision);
 
   useEffect(() => {
@@ -929,6 +949,10 @@ function OwnerGlbRig({
     const hips = findBone(root, ["Hips", "mixamorigHips"], /hips$/i);
     const head = findBone(root, ["Head", "mixamorigHead"], /(?:^|:)head$/i);
     const spine2 = findBone(root, ["Spine2", "mixamorigSpine2", "Spine1", "mixamorigSpine1"], /spine2$/i);
+    const leftUpLeg = findBone(root, ["LeftUpLeg", "mixamorigLeftUpLeg"], /leftupleg$/i);
+    const rightUpLeg = findBone(root, ["RightUpLeg", "mixamorigRightUpLeg"], /rightupleg$/i);
+    const leftLeg = findBone(root, ["LeftLeg", "mixamorigLeftLeg"], /leftleg$/i);
+    const rightLeg = findBone(root, ["RightLeg", "mixamorigRightLeg"], /rightleg$/i);
 
     const targetMeta = getCachedSkeletonMeta(ownerScene);
     const glbMeta = getCachedSkeletonMeta(library.scene);
@@ -953,6 +977,10 @@ function OwnerGlbRig({
       hips,
       head,
       spine2,
+      leftUpLeg,
+      rightUpLeg,
+      leftLeg,
+      rightLeg,
       targetMeta,
       clips,
       extraClips: new Map<ExtraFbxAnimKey, AnimationClip>(),
@@ -1184,6 +1212,16 @@ function OwnerGlbRig({
       if (props.grounded === false) hips.position.y = instance.hipRestY;
     }
 
+    // Respaldo procedural de postura sentado si faltara el clip `Sitting_Idle`.
+    const hasOwnerSittingClip = instance.clips.has("Sitting_Idle");
+    if (effectiveState === "seated" && !hasOwnerSittingClip) {
+      if (hips) hips.position.y = instance.hipRestY * 0.56;
+      if (instance.leftUpLeg) instance.leftUpLeg.rotation.x = -1.45;
+      if (instance.rightUpLeg) instance.rightUpLeg.rotation.x = -1.45;
+      if (instance.leftLeg) instance.leftLeg.rotation.x = 1.45;
+      if (instance.rightLeg) instance.rightLeg.rotation.x = 1.45;
+    }
+
     // Corrección fija post-mixer de muñecas/antebrazos (~80° hacia adentro sobre eje Y local).
     if (leftForeArm) leftForeArm.quaternion.multiply(OWNER_LEFT_FOREARM_CORRECTION);
     if (leftHand) leftHand.quaternion.multiply(OWNER_LEFT_HAND_CORRECTION);
@@ -1229,7 +1267,7 @@ function OwnerGlbRig({
       {/* Botiquín en mano derecha durante curación */}
       {holdMedkitInHand && instance.rightHand && createPortal(
         <group position={[0, instance.gripOffsetY, 0]} rotation={[0, Math.PI / 2, -1.5]} scale={instance.gripScale}>
-          <ItemModel itemId="MEDKIT" />
+          <ItemModel itemId="MEDKIT" variant="hand" />
         </group>,
         instance.rightHand,
       )}
@@ -1241,7 +1279,7 @@ function OwnerGlbRig({
           rotation={[0, Math.PI, 0]}
           scale={instance.packScale}
         >
-          <ItemModel itemId="BACKPACK" />
+          <ItemModel itemId="BACKPACK" variant="back" />
         </group>,
         instance.spine2,
       )}
@@ -1286,18 +1324,18 @@ let preloadedAllModels = false;
 export function preloadMixamoAssets(): void {
   if (preloadedAllModels) return;
   preloadedAllModels = true;
-  useGLTF.preload(NPC_ANIMATIONS_URL);
+  useGLTF.preload(NPC_ANIMATIONS_URL, DRACO_DECODER_PATH);
   const uniqueUrls = new Set(NPC_MODELS.map((model) => characterModelUrl(model)));
   for (const url of uniqueUrls) {
-    useGLTF.preload(url);
+    useGLTF.preload(url, DRACO_DECODER_PATH);
   }
   scanExtraFbxAnimations();
 }
 
 /** Precarga el GLB exclusivo del propietario (`Andy_Von_Doom.glb`) bajo demanda (solo `ADMIN_EMAILS`). */
 export function preloadOwnerAssets(): void {
-  useGLTF.preload(OWNER_MODEL_URL);
+  useGLTF.preload(OWNER_MODEL_URL, DRACO_DECODER_PATH);
   scanExtraFbxAnimations();
 }
 
-useGLTF.preload(NPC_ANIMATIONS_URL);
+useGLTF.preload(NPC_ANIMATIONS_URL, DRACO_DECODER_PATH);

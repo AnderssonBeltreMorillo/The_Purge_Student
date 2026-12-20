@@ -3,7 +3,7 @@ import { memo, useRef } from "react";
 import { RingGeometry, type Group } from "three";
 import { isItemId, LOOT_MIN_Y } from "@purge/shared";
 import type { WorldItemSnapshot } from "../../network/ColyseusClient";
-import { getItemModel, highlightColor, ItemModel } from "./ItemModel";
+import { getItemBottomOffset, highlightColor, ItemModel } from "./ItemModel";
 
 const halo = new RingGeometry(0.28, 0.322, 20);
 const shadow = new RingGeometry(0.256, 0.35, 20);
@@ -12,13 +12,13 @@ export const InteractiveItem = memo(function InteractiveItem({ item }: { item: W
   const ref = useRef<Group>(null);
   const root = useRef<Group>(null);
   const id = item.isBackpack ? "BACKPACK" : item.itemKey;
-  const bottom = isItemId(id) ? getItemModel(id).boundingBox?.min.y ?? 0 : 0;
-  const y = Math.max(item.y, LOOT_MIN_Y) - bottom * 1.105;
+  const bottom = isItemId(id) ? getItemBottomOffset(id) : 0;
+  const y = Math.max(item.y, LOOT_MIN_Y) - bottom;
   useFrame(({ clock, camera }) => {
     if (!ref.current || !root.current) return;
     const dx = camera.position.x - item.x;
     const dz = camera.position.z - item.z;
-    const near = dx * dx + dz * dz < 40 * 40;
+    const near = dx * dx + dz * dz < 48 * 48;
     root.current.visible = near;
     if (!near) return;
     const t = clock.elapsedTime;
@@ -29,7 +29,7 @@ export const InteractiveItem = memo(function InteractiveItem({ item }: { item: W
   return (
     <group ref={root} position={[item.x, 0, item.z]} name={`WORLD_ITEM_${item.id}`}>
       <group ref={ref} position={[0, y, 0]}>
-        <ItemModel itemId={id} outline />
+        <ItemModel itemId={id} variant="world" outline />
       </group>
       <mesh geometry={shadow} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.029, 0]}>
         <meshBasicMaterial color="#101d37" />

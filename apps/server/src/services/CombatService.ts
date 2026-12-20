@@ -1,6 +1,5 @@
 import {
   ATTACK_CONE_MIN_DOT,
-  CAMPUS_COLLIDERS,
   COMBO_RESET_MS,
   COMBO_STEPS,
   DEFAULT_CHARACTER_APPEARANCE,
@@ -14,6 +13,7 @@ import {
   OWNER_MAGIC_ATTACK_COOLDOWN_MS,
   OWNER_MAGIC_ATTACK_DAMAGE,
   OWNER_MAGIC_ATTACK_RANGE_M,
+  PLAYER_HEIGHT,
   PLAYER_RADIUS,
   getItemDefinition,
   isItemId,
@@ -25,7 +25,7 @@ import {
   campusSegmentFraction,
   clampToMapBounds,
   npcStats,
-  resolveCircleAABBCollision,
+  resolveCampusCollisions,
   type AttackStyle,
   type GamePhase,
   type ItemDefinition,
@@ -189,6 +189,19 @@ function isInFront(attacker: Combatant, target: Combatant): boolean {
   return dot >= ATTACK_CONE_MIN_DOT * Math.hypot(dx, dz);
 }
 
+const ATTACK_LOS_HEIGHT_M = 1.15;
+function hasAttackLineOfSight(
+  a: Pick<CombatPlayerLike, "x" | "y" | "z">,
+  b: Pick<CombatPlayerLike, "x" | "y" | "z">,
+): boolean {
+  return (
+    campusSegmentFraction(
+      { x: a.x, y: a.y + ATTACK_LOS_HEIGHT_M, z: a.z },
+      { x: b.x, y: b.y + ATTACK_LOS_HEIGHT_M, z: b.z },
+    ) === 1
+  );
+}
+
 /** Un objetivo explícito no permite seleccionar a otro si falla la validación. */
 export function resolveAttackTarget<T extends Combatant>(
   attacker: Combatant,
@@ -213,7 +226,7 @@ export function resolveAttackTarget<T extends Combatant>(
     }
     if (!p.isAlive || p.sessionId === attacker.sessionId || (p.teamId && p.teamId === attacker.teamId)) continue;
     const distance = Math.hypot(p.x - attacker.x, p.y - attacker.y, p.z - attacker.z);
-    if (distance > bestDistance || !isInFront(attacker, p) || campusSegmentFraction(attacker, p) < 1) continue;
+    if (distance > bestDistance || !isInFront(attacker, p) || !hasAttackLineOfSight(attacker, p)) continue;
     nearest = p;
     bestDistance = distance;
   }
@@ -284,7 +297,7 @@ export function performAttack(params: {
     const distance = Math.hypot(target.x - attacker.x, target.y - attacker.y, target.z - attacker.z);
     if (distance > range) return { ok: false, reason: `Fuera de alcance (máx. ${range} m).` };
     if (!isInFront(attacker, target)) return { ok: false, reason: "El objetivo no está delante de ti." };
-    if (campusSegmentFraction(attacker, target) < 1) return { ok: false, reason: "Objetivo tras un obstáculo." };
+    if (!hasAttackLineOfSight(attacker, target)) return { ok: false, reason: "Objetivo tras un obstáculo." };
   }
 
   const baseCooldownMs = useUnarmedMagic ? OWNER_MAGIC_ATTACK_COOLDOWN_MS : weapon!.cooldownMs;
@@ -407,16 +420,16 @@ export function performOwnerAreaAttack(params: {
     const flatDist = Math.hypot(dx, dz);
     const ux = flatDist > 1e-4 ? dx / flatDist : -Math.sin(attacker.rotY);
     const uz = flatDist > 1e-4 ? dz / flatDist : -Math.cos(attacker.rotY);
-    const start = { x: target.x, y: 0.5, z: target.z };
+    const start = { x: target.x, y: target.y + 0.6, z: target.z };
     const end = {
       x: target.x + ux * OWNER_AREA_ATTACK_KNOCKBACK_M,
-      y: 0.5,
+      y: target.y + 0.6,
       z: target.z + uz * OWNER_AREA_ATTACK_KNOCKBACK_M,
     };
     const frac = campusSegmentFraction(start, end, PLAYER_RADIUS);
     const rawX = target.x + ux * OWNER_AREA_ATTACK_KNOCKBACK_M * frac;
     const rawZ = target.z + uz * OWNER_AREA_ATTACK_KNOCKBACK_M * frac;
-    const resolved = resolveCircleAABBCollision(rawX, rawZ, PLAYER_RADIUS, CAMPUS_COLLIDERS);
+    const resolved = resolveCampusCollisions(rawX, target.y, rawZ, PLAYER_RADIUS, PLAYER_HEIGHT);
     const bounded = clampToMapBounds(resolved.x, resolved.z);
     target.x = bounded.x;
     target.z = bounded.z;

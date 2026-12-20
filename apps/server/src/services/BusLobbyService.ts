@@ -1,10 +1,34 @@
-import { BUS_FIRST_READY_WAIT_MS, BUS_SEAT_ASSIGNMENT_ORDER, MIN_STARTING_SIDES } from "@purge/shared";
+import {
+  BUS_DISEMBARK_STEP_MS,
+  BUS_DISEMBARK_WALK_MS,
+  BUS_DRIVE_DURATION_MS,
+  BUS_FIRST_READY_WAIT_MS,
+  BUS_SEATS_BY_ID,
+  BUS_SEAT_ASSIGNMENT_ORDER,
+  MIN_STARTING_SIDES,
+  getBusTransitDurationMs,
+} from "@purge/shared";
 
 /** Datos mínimos de jugador que necesita el lobby del bus. */
 export interface LobbyPlayerLike {
   readonly sessionId: string;
   /** "" o undefined significa jugador individual (sin equipo). */
   readonly teamId: string;
+  /** No vacío en NPCs: los docentes nunca viajan ni bajan del autobús. */
+  readonly npcModel?: string;
+}
+
+export interface DisembarkPlanEntry {
+  readonly sessionId: string;
+  readonly seatId: string;
+  /** Índice secuencial de bajada (0 = primero en salir por Door_Front). */
+  readonly order: number;
+  /** Milisegundos desde el inicio de BUS_TRANSIT en que se levanta y camina hacia Door_Front. */
+  readonly startOffsetMs: number;
+  /** Milisegundos desde el inicio de BUS_TRANSIT en que llega a Bus_Stop_Plaza. */
+  readonly finishOffsetMs: number;
+  /** Índice de spawn asignado en Bus_Stop_Plaza. */
+  readonly spawnIndex: number;
 }
 
 export interface SeatAssignment {
@@ -196,4 +220,45 @@ export function shouldTriggerBusAutoCountdown(params: {
   if (readyCount === 0) return false;
   if (readyCount * 2 > humans.length) return true;
   return firstReadyAt > 0 && now - firstReadyAt >= BUS_FIRST_READY_WAIT_MS;
+}
+
+/**
+ * Construye el orden secuencial uno a uno para el desembarque por `Door_Front`.
+ * - Filtra estrictamente a jugadores humanos (`!p.npcModel`): ningún docente sube ni baja del bus.
+ * - Ordena de adelante hacia atrás (fila 0 primero), pasillo antes que ventana y lado derecho
+ *   (junto a `Door_Front`) primero para evitar cruces en el pasillo central.
+ */
+export function buildDisembarkPlan(
+  players: readonly (LobbyPlayerLike & { readonly seatId?: string })[],
+): DisembarkPlanEntry[] {
+  const humans = players.filter((p) => !p.npcModel);
+  const ordered = [...humans].sort((a, b) => {
+    const sa = a.seatId ? BUS_SEATS_BY_ID[a.seatId] : undefined;
+    const sb = b.seatId ? BUS_SEATS_BY_ID[b.seatId] : undefined;
+    const rowDiff = (sa?.row ?? 99) - (sb?.row ?? 99);
+    if (rowDiff !== 0) return rowDiff;
+    const sideA = sa?.side === "RIGHT" ? 0 : 1;
+    const sideB = sb?.side === "RIGHT" ? 0 : 1;
+    if (sideA !== sideB) return sideA - sideB;
+    const slotDiff = (sa?.slot ?? 99) - (sb?.slot ?? 99);
+    if (slotDiff !== 0) return slotDiff;
+    return a.sessionId.localeCompare(b.sessionId);
+  });
+
+  return ordered.map((player, order) => {
+    const startOffsetMs = BUS_DRIVE_DURATION_MS + order * BUS_DISEMBARK_STEP_MS;
+    return {
+      sessionId: player.sessionId,
+      seatId: player.seatId ?? "",
+      order,
+      startOffsetMs,
+      finishOffsetMs: startOffsetMs + BUS_DISEMBARK_WALK_MS,
+      spawnIndex: order,
+    };
+  });
+}
+
+/** Duración total de `BUS_TRANSIT` para el plan de desembarque secuencial de humanos. */
+export function getTransitTotalDurationMs(plan: readonly DisembarkPlanEntry[]): number {
+  return getBusTransitDurationMs(plan.length);
 }

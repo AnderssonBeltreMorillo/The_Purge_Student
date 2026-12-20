@@ -8,6 +8,8 @@ type PadEvent = PointerEvent<HTMLDivElement>;
 export function MobileTouchControls({
   healing,
   crouched,
+  seated,
+  nearbySeatId,
   freeCamera,
   dodgeCooldownMs,
   canUseOwnerWave,
@@ -16,6 +18,8 @@ export function MobileTouchControls({
 }: {
   healing: boolean;
   crouched: boolean;
+  seated: boolean;
+  nearbySeatId: string | null;
   freeCamera: boolean;
   dodgeCooldownMs: number;
   canUseOwnerWave: boolean;
@@ -115,6 +119,15 @@ export function MobileTouchControls({
         >
           360°
         </button>
+        {(seated || nearbySeatId) && (
+          <button
+            className={seated ? "active" : ""}
+            aria-pressed={seated}
+            onPointerDown={() => purgeRoomClient.sendSeatToggle(seated ? undefined : nearbySeatId ?? undefined)}
+          >
+            {seated ? "Levantarse" : "Sentarse"}
+          </button>
+        )}
         <button className="heal" onPointerDown={() => healing ? purgeRoomClient.sendUseMedkitCancel() : purgeRoomClient.sendUseMedkitStart()}>
           {healing ? "Cancelar" : "✚ Curar"}
         </button>

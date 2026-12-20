@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ACTION_BURST_LIMIT, ACTION_WINDOW_MS, CLIENT_MESSAGES as C, MOVEMENT_TICK_MS, INPUT_TIMEOUT_MS,
-  SERVER_MESSAGES as S, campusSegmentFraction, getCampusLocationLabel,
+  ACTION_BURST_LIMIT, ACTION_WINDOW_MS, CAMPUS_COLLIDERS, CLIENT_MESSAGES as C, MOVEMENT_TICK_MS, INPUT_TIMEOUT_MS,
+  SERVER_MESSAGES as S, ZONE_INFIRMARY_ED2, campusSegmentFraction, getCampusLocationLabel,
 } from "@purge/shared";
 import { RoomAccessService } from "../services/RoomAccessService.js";
 import { roomHarness } from "./roomHarness.js";
@@ -89,13 +89,24 @@ describe("Control autoritativo de la sala", () => {
   });
 
   it("distingue vías, zonas y edificios y recorta la cámara solo ante sólidos", () => {
-    expect(getCampusLocationLabel(-63, 0, 1)).toMatch(/Panamericana/);
-    expect(getCampusLocationLabel(42, 0, -46)).toBe("Rotonda NE");
-    expect(getCampusLocationLabel(0, 0, 0)).toBe("Plazoleta");
-    expect(getCampusLocationLabel(30, 0, 30)).toMatch(/Baños/);
-    expect(getCampusLocationLabel(-24, 0, 30)).toMatch(/Enfermería/);
-    const segment = (z: number) => campusSegmentFraction({ x: -14, y: 1.5, z }, { x: -18, y: 1.5, z }, 0.2);
-    expect(segment(22)).toBe(1);
-    expect(segment(16)).toBeCloseTo(0.45);
+    expect(getCampusLocationLabel(-108, 0, 120)).toMatch(/Calle ITLA/);
+    expect(getCampusLocationLabel(-55, 0, 147)).toBe("Primera Rotonda ITLA");
+    expect(getCampusLocationLabel(-26, 0, 32)).toBe("Plazoleta Central");
+    expect(getCampusLocationLabel(-49.5, 0, 127)).toBe("Parada de Bus ITLA");
+    const infX = (ZONE_INFIRMARY_ED2.min.x + ZONE_INFIRMARY_ED2.max.x) / 2;
+    const infZ = (ZONE_INFIRMARY_ED2.min.z + ZONE_INFIRMARY_ED2.max.z) / 2;
+    expect(getCampusLocationLabel(infX, 0, infZ)).toMatch(/Enfermería/);
+
+    // Segmento libre en la plazoleta = 1; segmento cruzando un muro real del campus < 1.
+    expect(campusSegmentFraction({ x: -26, y: 1.5, z: 32 }, { x: -22, y: 1.5, z: 32 }, 0.2)).toBe(1);
+    const wall = CAMPUS_COLLIDERS.find((b) => b.id.startsWith("ED") && b.max.y >= 2 && b.max.x - b.min.x > 2)!;
+    const wx = (wall.min.x + wall.max.x) / 2;
+    const blocked = campusSegmentFraction(
+      { x: wx, y: 1.5, z: wall.max.z + 2 },
+      { x: wx, y: 1.5, z: wall.min.z - 2 },
+      0.2,
+    );
+    expect(blocked).toBeGreaterThan(0);
+    expect(blocked).toBeLessThan(1);
   });
 });

@@ -28,7 +28,7 @@ function SkyDome(): React.JSX.Element {
         uniform vec3 bottomColor;
         varying vec3 vWorldPosition;
         void main() {
-          float h = normalize(vWorldPosition + vec3(0.0, 30.0, 0.0)).y;
+          float h = normalize(vWorldPosition + vec3(0.0, 45.0, 0.0)).y;
           vec3 col;
           if (h > 0.25) {
             float t = smoothstep(0.25, 0.9, h);
@@ -48,36 +48,35 @@ function SkyDome(): React.JSX.Element {
 
   return (
     <mesh frustumCulled={false}>
-      <sphereGeometry args={[220, 24, 16]} />
+      <sphereGeometry args={[460, 24, 16]} />
       <primitive object={material} attach="material" />
     </mesh>
   );
 }
 
 interface SceneEnvironmentProps {
-  /** "campus" gets full sun+shadows; "bus" keeps a softer setup but same sky. */
+  /** "campus" gets full sun+shadows; "bus" keeps a softer setup over the real ITLA campus. */
   readonly mode: "campus" | "bus";
 }
 
 export function SceneEnvironment({ mode }: SceneEnvironmentProps): React.JSX.Element {
   const isCampus = mode === "campus";
-  // Shadow camera sized to cover ITLA campus area (~ -80..80). 
-  // Keep tight for good shadow texel density.
-  const shadowExtent = 85;
+  // Cobertura optimizada para el campus real del ITLA (~360x440 m) sin perder nitidez en móvil/web.
+  const shadowExtent = isCampus ? 155 : 95;
   return (
     <>
       <SkyDome />
       <Suspense fallback={null}>
-        <Environment files="/hdris/campus_day.hdr" environmentIntensity={isCampus ? 0.85 : 0.72} />
+        <Environment files="/hdris/campus_day.hdr" environmentIntensity={isCampus ? 0.88 : 0.78} />
       </Suspense>
-      <fog attach="fog" args={["#c8dff5", isCampus ? 70 : 34, isCampus ? 195 : 125]} />
+      <fog attach="fog" args={["#c8dff5", isCampus ? 115 : 85, isCampus ? 320 : 260]} />
 
-      {/* 3-layer lighting */}
-      <hemisphereLight args={["#dbeafe", "#6b7280", 0.75]} />
+      {/* Iluminación de 3 capas optimizada */}
+      <hemisphereLight args={["#dbeafe", "#6b7280", 0.78]} />
 
       <directionalLight
-        position={[45, 70, 35]}
-        intensity={isCampus ? 2.1 : 1.4}
+        position={[75, 110, 65]}
+        intensity={isCampus ? 2.05 : 1.55}
         color="#fff6df"
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -85,15 +84,15 @@ export function SceneEnvironment({ mode }: SceneEnvironmentProps): React.JSX.Ele
         shadow-camera-right={shadowExtent}
         shadow-camera-top={shadowExtent}
         shadow-camera-bottom={-shadowExtent}
-        shadow-camera-near={5}
-        shadow-camera-far={220}
-        shadow-bias={-0.0003}
-        shadow-normalBias={0.02}
+        shadow-camera-near={10}
+        shadow-camera-far={340}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.03}
       />
 
       <directionalLight
-        position={[-35, 25, -25]}
-        intensity={isCampus ? 0.45 : 0.35}
+        position={[-55, 35, -45]}
+        intensity={isCampus ? 0.48 : 0.38}
         color="#cfe3ff"
       />
     </>

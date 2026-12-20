@@ -2,13 +2,6 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import {
   Group,
-  InstancedMesh,
-  Material,
-  Mesh,
-  Object3D,
-  Raycaster,
-  SkinnedMesh,
-  Sprite,
   Vector3,
   type Camera,
 } from "three";
@@ -19,6 +12,7 @@ import {
 import { purgeRoomClient, type PlayerSnapshot } from "../../network/ColyseusClient";
 import { useGameStore } from "../../store/useGameStore";
 import { consumeLookDelta, movementInput, resetMovementInput } from "../../input/movementInput";
+import { raycastCampusCameraWalls, sampleWalkableHeight } from "./campusPhysics";
 import { ItemModel } from "./ItemModel";
 import { MixamoAvatar, type MixamoAnimState } from "./MixamoAvatar";
 import { NpcAvatar } from "./NpcAvatar";
@@ -37,14 +31,6 @@ function npcStatus(
   return "Hostil";
 }
 
-const SKIP_CAMERA_RAYCAST_GROUPS = new Set([
-  "WORLD_ITEMS",
-  "CORPSES_LAYER",
-  "LABELS",
-  "PLAYERS",
-  "CAMPUS_PBR_SURFACES",
-]);
-
 const GAME_MODIFIER_KEYS = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -52,33 +38,6 @@ const GAME_MODIFIER_KEYS = new Set([
   "KeyC", "KeyQ", "KeyV",
   "ControlLeft", "ControlRight", "AltLeft", "AltRight",
 ]);
-
-function collectCameraOccluders(campusRoot: Object3D): Object3D[] {
-  const targets: Object3D[] = [];
-  const walk = (node: Object3D): void => {
-    if (!node.visible || SKIP_CAMERA_RAYCAST_GROUPS.has(node.name)) return;
-    if (node instanceof SkinnedMesh || node instanceof Sprite) return;
-    if (node instanceof Mesh || node instanceof InstancedMesh) {
-      const mat = Array.isArray(node.material) ? node.material[0] : (node.material as Material | undefined);
-      const isVeryTransparent = Boolean(
-        mat && mat.transparent && typeof mat.opacity === "number" && mat.opacity < 0.35,
-      );
-      const isAlphaCutout = Boolean(mat && typeof mat.alphaTest === "number" && mat.alphaTest > 0.05);
-      const geoType = node.geometry?.type ?? "";
-      const isGroundPlane = geoType === "PlaneGeometry" && Math.abs(node.rotation.x + Math.PI / 2) < 0.05;
-      const isRing = geoType === "RingGeometry";
-      if (!isVeryTransparent && !isAlphaCutout && !isGroundPlane && !isRing) {
-        if (node instanceof InstancedMesh && !node.boundingSphere) {
-          node.computeBoundingSphere();
-        }
-        targets.push(node);
-      }
-    }
-    for (const child of node.children) walk(child);
-  };
-  walk(campusRoot);
-  return targets;
-}
 
 function Avatar({
   player,
@@ -199,7 +158,7 @@ export function CharacterController(): React.JSX.Element {
   const me = players.find((p) => p.sessionId === sessionId);
   const focus = players.find((p) => p.sessionId === watching) ?? me;
   const playing = !!me?.isAlive && phase !== "MATCH_END";
-  const { camera, gl, scene } = useThree();
+  const { camera, gl } = useThree();
   const keys = useRef(new Set<string>());
   const shiftHeld = useRef(false);
   const ctrlHeld = useRef(false);
@@ -219,12 +178,6 @@ export function CharacterController(): React.JSX.Element {
   const pivotHeight = useRef(PLAYER_HEIGHT * 0.86);
   const arm = useRef(1);
   const previousFocus = useRef<string | null>(null);
-  const occludersRef = useRef<{ root: Object3D | null; meshes: Object3D[]; checkedAt: number }>({
-    root: null,
-    meshes: [],
-    checkedAt: 0,
-  });
-  const raycaster = useMemo(() => new Raycaster(), []);
   const vectors = useMemo(() => ({
     target: new Vector3(), pivot: new Vector3(), eye: new Vector3(),
     aim: new Vector3(), orbitAim: new Vector3(), rayDir: new Vector3(), visible: new Vector3(),
@@ -467,12 +420,21 @@ export function CharacterController(): React.JSX.Element {
         }
       }
       // Rebasar siempre sobre la última posición confirmada, sin sumar dos veces un tick.
-      // Durante un esquive autoritativo seguimos directamente la trayectoria del servidor.
+      // Durante un esquive autoritativo o mientras está sentado en un SEAT_POINT, seguir directamente al servidor.
+      const isSeatedQuiet = Boolean(me.seatedSeatId) && Math.hypot(liveMoveX, liveMoveZ) <= 0.05;
       let predicted: Parameters<typeof projectMotion>[0] = me;
-      if (!me.dodge) {
+      if (!me.dodge && !isSeatedQuiet) {
         for (const input of queue) predicted = projectMotion(predicted, input);
       }
-      target.set(predicted.x, predicted.y, predicted.z);
+      // Ajuste fino de altura Y mediante raycast sobre las mallas caminables reales de los 4 GLBs (salvo sentado).
+      let visualY = predicted.y;
+      if (predicted.grounded && !isSeatedQuiet) {
+        const sampled = sampleWalkableHeight(predicted.x, predicted.y, predicted.z);
+        if (sampled !== null && Math.abs(sampled - predicted.y) <= 0.85) {
+          visualY = sampled;
+        }
+      }
+      target.set(predicted.x, visualY, predicted.z);
     } else {
       localAnimStateRef.current = null;
       orbitYaw.current = 0;
@@ -487,7 +449,8 @@ export function CharacterController(): React.JSX.Element {
     const freeTarget = freeCamActive || Math.abs(orbitYaw.current) > 0.04 ? 1 : 0;
     freeBlend.current += (freeTarget - freeBlend.current) * (1 - Math.exp(-12 * delta));
 
-    const targetPivotH = focusCrouched ? PLAYER_HEIGHT * 0.62 : PLAYER_HEIGHT * 0.86;
+    const focusSeated = Boolean(focus.seatedSeatId) || focus.animState === "seated";
+    const targetPivotH = focusCrouched || focusSeated ? PLAYER_HEIGHT * 0.62 : PLAYER_HEIGHT * 0.86;
     pivotHeight.current += (targetPivotH - pivotHeight.current) * (1 - Math.exp(-14 * delta));
 
     visible.lerp(target, visible.distanceToSquared(target) > 16 ? 1 : 1 - Math.exp(-(playing ? 24 : 15) * delta));
@@ -504,35 +467,16 @@ export function CharacterController(): React.JSX.Element {
       pivot.z + cos * distance - sin * shoulder,
     );
 
-    // Colisión combinada de cámara: AABBs del campus + Raycast 3D contra paredes, puertas y columnas.
+    // Colisión combinada de cámara: AABBs + muros/muebles OBB + Raycast 3D contra mallas *_Shell / ENV_*.
     let free = campusSegmentFraction(pivot, eye, 0.2);
     rayDir.subVectors(eye, pivot);
     const rayLen = rayDir.length();
     if (rayLen > 0.25) {
-      const campusRoot = scene.getObjectByName("CAMPUS") ?? null;
-      const nowMs = performance.now();
-      if (
-        campusRoot &&
-        (occludersRef.current.root !== campusRoot ||
-          (occludersRef.current.meshes.length === 0 && nowMs - occludersRef.current.checkedAt > 500))
-      ) {
-        occludersRef.current = {
-          root: campusRoot,
-          meshes: collectCameraOccluders(campusRoot),
-          checkedAt: nowMs,
-        };
-      }
-      const occluders = occludersRef.current.meshes;
-      if (occluders.length > 0) {
-        rayDir.divideScalar(rayLen);
-        raycaster.set(pivot, rayDir);
-        raycaster.near = 0.18;
-        raycaster.far = rayLen;
-        const hits = raycaster.intersectObjects(occluders, false);
-        if (hits.length > 0) {
-          const hitFrac = clamp((hits[0].distance - 0.26) / rayLen, 0.08, 1);
-          if (hitFrac < free) free = hitFrac;
-        }
+      rayDir.divideScalar(rayLen);
+      const hitDist = raycastCampusCameraWalls(pivot, rayDir, rayLen);
+      if (hitDist !== null) {
+        const hitFrac = clamp((hitDist - 0.26) / rayLen, 0.08, 1);
+        if (hitFrac < free) free = hitFrac;
       }
     }
 
@@ -546,7 +490,7 @@ export function CharacterController(): React.JSX.Element {
     firstPersonRef.current = freeBlend.current > 0.15 ? arm.current <= 0.30 : arm.current <= 0.55;
     if (local.current) {
       local.current.position.copy(visible);
-      local.current.rotation.y = yaw.current;
+      local.current.rotation.y = me?.seatedSeatId ? me.rotY : yaw.current;
       local.current.visible = arm.current > 0.22;
     }
     const { feedback, clockOffsetMs } = useGameStore.getState();

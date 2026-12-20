@@ -46,6 +46,8 @@ export interface PlayerSnapshot {
   readonly displayName: string;
   readonly teamId: string;
   readonly seatId: string;
+  readonly disembarkOrder: number;
+  readonly seatedSeatId: string;
   readonly isReady: boolean;
   readonly x: number;
   readonly y: number;
@@ -160,6 +162,7 @@ export interface PurgeRoomSnapshot {
   readonly ranked: boolean;
   readonly playersCount: number;
   readonly phaseEndsAt: number;
+  readonly busTransitStartedAt: number;
   readonly players: readonly PlayerSnapshot[];
   readonly worldItems: readonly WorldItemSnapshot[];
   readonly corpses: readonly CorpseSnapshot[];
@@ -203,6 +206,8 @@ interface PlayerStateLike {
   displayName?: string;
   teamId?: string;
   seatId?: string;
+  disembarkOrder?: number;
+  seatedSeatId?: string;
   isReady?: boolean;
   x?: number;
   y?: number;
@@ -296,6 +301,7 @@ interface PurgeRoomStateLike {
   ranked?: boolean;
   playersCount?: number;
   phaseEndsAt?: number;
+  busTransitStartedAt?: number;
   players?: { forEach?: (cb: (p: PlayerStateLike, key: string) => void) => void };
   worldItems?: { forEach?: (cb: (it: WorldItemLike, key: string) => void) => void };
   corpses?: { forEach?: (cb: (c: CorpseLike, key: string) => void) => void };
@@ -328,6 +334,8 @@ function toPlayerSnapshot(p: PlayerStateLike, key: string): PlayerSnapshot {
     displayName: typeof p.displayName === "string" ? p.displayName : "Jugador",
     teamId: typeof p.teamId === "string" ? p.teamId : "",
     seatId: typeof p.seatId === "string" ? p.seatId : "",
+    disembarkOrder: typeof p.disembarkOrder === "number" ? p.disembarkOrder : -1,
+    seatedSeatId: typeof p.seatedSeatId === "string" ? p.seatedSeatId : "",
     isReady: p.isReady === true,
     x: typeof p.x === "number" ? p.x : 0,
     y: typeof p.y === "number" ? p.y : 0,
@@ -472,6 +480,7 @@ function toSnapshot(state: PurgeRoomStateLike | undefined): PurgeRoomSnapshot {
     ranked: state?.ranked === true,
     playersCount: typeof state?.playersCount === "number" ? state.playersCount : players.length,
     phaseEndsAt: typeof state?.phaseEndsAt === "number" ? state.phaseEndsAt : 0,
+    busTransitStartedAt: typeof state?.busTransitStartedAt === "number" ? state.busTransitStartedAt : 0,
     players,
     worldItems,
     corpses,
@@ -687,6 +696,9 @@ export class ColyseusRoomClient {
     this.send(CLIENT_MESSAGES.SWAP_HAND_WITH_SLOT, { slotKind, slotIndex });
   }
   sendDropActiveItem(): void { this.send(CLIENT_MESSAGES.DROP_ACTIVE_ITEM, {}); }
+  sendSeatToggle(seatId?: string): void {
+    this.send(CLIENT_MESSAGES.SEAT_TOGGLE, seatId ? { seatId } : {});
+  }
 
   // Fase 3 / Bloque 2
   sendAttackIntent(payload: AttackIntentPayload = {}): void {

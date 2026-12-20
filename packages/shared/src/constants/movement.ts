@@ -1,5 +1,6 @@
 import {
-  CAMPUS_COLLIDERS, MAP_BOUNDS, clamp, resolveCircleAABBCollision, type AABB, type Vec3,
+  ALL_ORIENTED_COLLIDERS, CAMPUS_COLLIDERS, MAP_BOUNDS, clamp, resolveCampusCollisions,
+  resolveWalkableGroundY, type AABB, type Vec3,
 } from "./map.js";
 import type { PlayerInputPayload } from "../types/network.js";
 
@@ -159,13 +160,24 @@ export function projectMotion(
   // Anti-teleport/exceso de velocidad (defensa en profundidad).
   const limited = clampDisplacement(player.x, player.z, requestedX, requestedZ);
 
-  // Colisión contra muros.
-  const resolved = resolveCircleAABBCollision(limited.x, limited.z, PLAYER_RADIUS, colliders);
+  // Colisión contra muros (AABB + OBB) y muebles (394 OBBs) filtrados por piso.
+  const resolved = resolveCampusCollisions(
+    limited.x,
+    player.y,
+    limited.z,
+    PLAYER_RADIUS,
+    PLAYER_HEIGHT,
+    colliders,
+    colliders === CAMPUS_COLLIDERS ? ALL_ORIENTED_COLLIDERS : [],
+  );
 
   // Clamp a límites del mapa.
   const bounded = clampToMapBounds(resolved.x, resolved.z);
 
-  // Gravedad / salto simple.
+  // Gravedad / salto / escaleras y niveles caminables (pisos 1/2/3, gradas, anfiteatro).
+  const groundY = colliders === CAMPUS_COLLIDERS
+    ? resolveWalkableGroundY(bounded.x, player.y, bounded.z)
+    : 0;
   let velocityY = player.velocityY;
   let y = player.y;
   let grounded = player.grounded;
@@ -178,13 +190,23 @@ export function projectMotion(
   if (!grounded || velocityY !== 0) {
     velocityY -= GRAVITY_MPS2 * MOVEMENT_TICK_S;
     y += velocityY * MOVEMENT_TICK_S;
-    if (y <= 0) {
-      y = 0;
+    if (y <= groundY) {
+      y = groundY;
+      velocityY = 0;
+      grounded = true;
+    }
+  } else if (y - groundY > 0.45) {
+    // Al bajar de un desnivel/balcón, caer con gravedad.
+    grounded = false;
+    velocityY = -GRAVITY_MPS2 * MOVEMENT_TICK_S;
+    y += velocityY * MOVEMENT_TICK_S;
+    if (y <= groundY) {
+      y = groundY;
       velocityY = 0;
       grounded = true;
     }
   } else {
-    y = 0;
+    y = groundY;
   }
 
   return {

@@ -110,14 +110,14 @@ describe("NPC server rules", () => {
     expect(NPC_CATALOG.chofer.spawn.x).toBeLessThan(-20);
     expect(NPC_CATALOG.chofer.spawn.z).toBeGreaterThan(20);
 
-    // Spawns iniciales definidos (catálogo = fuente de verdad)
+    // Spawns iniciales definidos (catálogo = fuente de verdad recalibrado al campus real ITLA)
     const expected = {
-      rector_jimmy: { x: -30, y: 0, z: -14 },
-      francisco_genao: { x: 20, y: 0, z: 16 },
-      werner_olmos: { x: 24, y: 0, z: 29 },
-      virginia_mercedes_rymer: { x: -21, y: 0, z: 22 },
-      rosy_navarro: { x: 16, y: 0, z: -19 },
-      chofer: { x: -43, y: 0, z: 48 },
+      rector_jimmy: { x: -57, y: 0, z: 8 },
+      francisco_genao: { x: -23, y: 0, z: 110 },
+      werner_olmos: { x: -3, y: 0, z: 90 },
+      virginia_mercedes_rymer: { x: -70, y: 0, z: 101 },
+      rosy_navarro: { x: -3, y: 0, z: 32 },
+      chofer: { x: -56, y: 0, z: 132 },
     } as const;
     for (const [model, spawn] of Object.entries(expected)) {
       expect(NPC_CATALOG[model as keyof typeof expected].spawn).toEqual(spawn);

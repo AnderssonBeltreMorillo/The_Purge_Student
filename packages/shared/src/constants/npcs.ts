@@ -1,10 +1,12 @@
 import { BASE_HEALTH, XP_KILL } from "./balance.js";
 import type { ItemId } from "./items.catalog.js";
 import {
+  ALL_ORIENTED_COLLIDERS,
   CAMPUS_COLLIDERS,
   SPAWN_BACKPACK_POINTS,
   SPAWN_LOOT_POINTS,
   circleIntersectsAABB,
+  circleIntersectsOBB,
   prioritizeRotatedSpawns,
   shuffleFisherYates,
   spawnPointKey,
@@ -92,31 +94,31 @@ function entry(
   };
 }
 
-/** Catálogo completo de 20 NPCs del campus (13 base + 7 variantes). */
+/** Catálogo completo de 20 NPCs del campus real del ITLA (13 base + 7 variantes). */
 export const NPC_CATALOG = {
-  rosy_navarro: entry("Rosy Navarro", 16, -19, "BROOM", rosy, "rosy_navarro"),
-  rector_jimmy: entry("Rector Jimmy Rosario", -30, -14, "MOP", rector, "rector_jimmy"),
-  francisco_genao: entry("Francisco Genao", 20, 16, "BROOM", coordinator, "francisco_genao"),
-  werner_olmos: entry("Werner Olmos", 24, 29, "MOP", coordinator, "werner_olmos"),
-  virginia_mercedes_rymer: entry("Virginia Mercedes Rymer", -21, 22, "BROOM", coordinator, "virginia_mercedes_rymer"),
-  chofer: entry("Chofer", -43, 48, "KEYBOARD", driver, "chofer"),
+  rosy_navarro: entry("Rosy Navarro", -3, 32, "BROOM", rosy, "rosy_navarro"),
+  rector_jimmy: entry("Rector Jimmy Rosario", -57, 8, "MOP", rector, "rector_jimmy"),
+  francisco_genao: entry("Francisco Genao", -23, 110, "BROOM", coordinator, "francisco_genao"),
+  werner_olmos: entry("Werner Olmos", -3, 90, "MOP", coordinator, "werner_olmos"),
+  virginia_mercedes_rymer: entry("Virginia Mercedes Rymer", -70, 101, "BROOM", coordinator, "virginia_mercedes_rymer"),
+  chofer: entry("Chofer", -56, 132, "KEYBOARD", driver, "chofer"),
   // 5 choferes adicionales con atuendos distintos reemplazando la camisa habitual
-  chofer_ruta_2: entry("Ramón Peguero", -8, 2, "KEYBOARD", driver, "chofer", "chofer_polo_navy"),
-  chofer_ruta_3: entry("Dionisio Vargas", 0, 3, "KEYBOARD", driver, "chofer", "chofer_sport_black"),
-  chofer_ruta_4: entry("Kelvin Santana", 8, 2, "KEYBOARD", driver, "chofer", "chofer_shirt_gray"),
-  chofer_ruta_5: entry("Eusebio Mejía", 0, -2, "KEYBOARD", driver, "chofer", "chofer_sweater_green"),
-  chofer_ruta_6: entry("Héctor Polanco", 6, -2, "KEYBOARD", driver, "chofer", "chofer_shirt_wine"),
+  chofer_ruta_2: entry("Ramón Peguero", -42, 58, "KEYBOARD", driver, "chofer", "chofer_polo_navy"),
+  chofer_ruta_3: entry("Dionisio Vargas", -38, 18, "KEYBOARD", driver, "chofer", "chofer_sport_black"),
+  chofer_ruta_4: entry("Kelvin Santana", 0, 126, "KEYBOARD", driver, "chofer", "chofer_shirt_gray"),
+  chofer_ruta_5: entry("Eusebio Mejía", -18, -18, "KEYBOARD", driver, "chofer", "chofer_sweater_green"),
+  chofer_ruta_6: entry("Héctor Polanco", 28, 20, "KEYBOARD", driver, "chofer", "chofer_shirt_wine"),
   // Variantes de Rosy Navarro y Francisco Genao
-  variante_rosy: entry("Camila Almonte", 24, 24, "BROOM", coordinator, "rosy_navarro", "rosy_alt"),
-  variante_genao: entry("Roberto Alcántara", 35, 24, "BROOM", coordinator, "francisco_genao", "genao_bald"),
+  variante_rosy: entry("Camila Almonte", 11, 8, "BROOM", coordinator, "rosy_navarro", "rosy_alt"),
+  variante_genao: entry("Roberto Alcántara", 40, 76, "BROOM", coordinator, "francisco_genao", "genao_bald"),
   // 7 docentes genéricos
-  alex: entry("Docente Alex", 13, 25, "KEYBOARD", normal, "alex"),
-  james: entry("Docente James", -34, 21, "ETHERNET_CABLE", normal, "james"),
-  jody: entry("Docente Jody", -39, -23, "PHOTO_CAMERA", normal, "jody"),
-  leonard: entry("Docente Leonard", 11, -25, "KEYBOARD", normal, "leonard"),
-  louise: entry("Docente Louise", 49, 6, "PHOTO_CAMERA", normal, "louise"),
-  megan: entry("Docente Megan", 43, 26, "ETHERNET_CABLE", normal, "megan"),
-  roth: entry("Docente Roth", -8, -3, "KEYBOARD", normal, "roth"),
+  alex: entry("Docente Alex", -58, 63, "KEYBOARD", normal, "alex"),
+  james: entry("Docente James", 36, 102, "ETHERNET_CABLE", normal, "james"),
+  jody: entry("Docente Jody", -35, -14, "PHOTO_CAMERA", normal, "jody"),
+  leonard: entry("Docente Leonard", 33, 131, "KEYBOARD", normal, "leonard"),
+  louise: entry("Docente Louise", 64, -1, "PHOTO_CAMERA", normal, "louise"),
+  megan: entry("Docente Megan", 78, -13, "ETHERNET_CABLE", normal, "megan"),
+  roth: entry("Docente Roth", -26, 18, "KEYBOARD", normal, "roth"),
 } as const satisfies Record<string, NpcCatalogEntry>;
 
 export type NpcModel = keyof typeof NPC_CATALOG;
@@ -208,15 +210,26 @@ export const npcStats = (
   return alliedOrTeamId ? scaleAlliedNpcStats(entryDef.allied, leaderLevel) : entryDef.hostile;
 };
 
+/** Ítems estrictamente prohibidos para docentes/NPCs (exclusivos de jugadores humanos). */
+export const NPC_FORBIDDEN_ITEMS: ReadonlySet<ItemId> = new Set<ItemId>(["BACKPACK", "MEDKIT"]);
+
+/** True si un objeto está prohibido para docentes/NPCs (mochilas y botiquines). */
+export function isNpcForbiddenItem(itemKey: string): boolean {
+  return itemKey === "BACKPACK" || itemKey === "MEDKIT";
+}
+
 export const NPC_AI = {
   repathMs: 600, memoryMs: 2300, patrolWaitMs: 1400, dodgeMs: 410,
   allyLeashM: 12, followM: 2.4, allyCatchupDistanceM: 3.5, allySprintSpeed: 1, maxPursuers: 3,
   separationM: 1.1, leaderSeparationM: 1.1, formationMinM: 1.85, formationMaxM: 2.15,
   spawnMinSeparationM: 1.5,
-  driverExit: { x: -42, y: 0, z: 51 }, disembarkMs: 1100,
+  driverExit: { x: -56, y: 0, z: 129.8 }, disembarkMs: 1100,
 } as const;
 
 const NPC_SPAWN_CLEARANCE_M = 0.45;
+const FLOOR1_ORIENTED_COLLIDERS = ALL_ORIENTED_COLLIDERS.filter(
+  (o) => o.y - o.height * 0.5 <= 1.6 && o.y + o.height * 0.5 >= 0.1,
+);
 
 /** Pool deduplicado de todos los puntos transitables válidos del campus para spawns dinámicos de NPCs. */
 function buildNpcSpawnPool(): Vec3[] {
@@ -232,6 +245,9 @@ function buildNpcSpawnPool(): Vec3[] {
     const key = spawnPointKey(candidate);
     if (seen.has(key)) continue;
     if (CAMPUS_COLLIDERS.some((box) => circleIntersectsAABB(candidate.x, candidate.z, NPC_SPAWN_CLEARANCE_M, box))) {
+      continue;
+    }
+    if (FLOOR1_ORIENTED_COLLIDERS.some((obb) => circleIntersectsOBB(candidate.x, candidate.z, NPC_SPAWN_CLEARANCE_M, obb))) {
       continue;
     }
     seen.add(key);

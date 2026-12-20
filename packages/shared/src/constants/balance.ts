@@ -69,6 +69,19 @@ export function getMatchBackpackCount(humanPlayers: number): number {
 export const MEDKIT_SPAWN_MIN_COUNT = 6;
 export const MEDKIT_SPAWN_MAX_COUNT = 8;
 
+/** Cantidad mínima funcional de sillas plásticas blancas (`CHAIR`) en modo práctica. */
+export const CHAIR_SPAWN_MIN_COUNT = 6;
+
+/**
+ * Calcula dinámicamente la cantidad de sillas plásticas blancas (`CHAIR`) a generar al inicio
+ * de cada partida en función de `humanPlayers + activeNpcs`, garantizando el mínimo funcional.
+ */
+export function getMatchChairCount(humanPlayers: number, activeNpcs: number): number {
+  const safeHumans = Number.isFinite(humanPlayers) ? Math.max(0, Math.floor(humanPlayers)) : 0;
+  const safeNpcs = Number.isFinite(activeNpcs) ? Math.max(0, Math.floor(activeNpcs)) : 0;
+  return Math.max(CHAIR_SPAWN_MIN_COUNT, safeHumans + safeNpcs);
+}
+
 /** Distancia máxima (m) para mostrar el cuadro de enfrentamiento `<Rival> vs Tú`. */
 export const HEAD_TO_HEAD_RANGE_M = 18;
 
@@ -223,6 +236,25 @@ export const XP_REVIVE = 40;
 export const XP_VICTORY = 100;
 
 export const BUS_TRANSIT_DURATION_MS = 6_000;
+/** Tiempo de recorrido del autobús ITLA hasta detenerse y abrir `Door_Front` en `Bus_Stop_Plaza` (ms). */
+export const BUS_DRIVE_DURATION_MS = 4_600;
+/** Intervalo escalonado entre la bajada de cada pasajero humano del autobús (0.5 s). */
+export const BUS_DISEMBARK_STEP_MS = 500;
+/** Duración de caminata de cada jugador humano desde su asiento hasta `Bus_Stop_Plaza` (ms). */
+export const BUS_DISEMBARK_WALK_MS = 1_400;
+
+/** Duración total autoritativa de `BUS_TRANSIT` (recorrido + desembarque uno a uno de humanos). */
+export function getBusTransitDurationMs(humanCount: number): number {
+  const safeHumans = Number.isFinite(humanCount) ? Math.max(1, Math.floor(humanCount)) : 1;
+  return BUS_DRIVE_DURATION_MS + (safeHumans - 1) * BUS_DISEMBARK_STEP_MS + BUS_DISEMBARK_WALK_MS;
+}
+
+/** Distancia máxima (m) para interactuar y sentarse en un `SEAT_POINT` del campus. */
+export const SEAT_INTERACT_MAX_DISTANCE_M = 2.2;
+/** Diferencia vertical máxima (m) entre el piso del jugador y el piso base del asiento (evita cruzar pisos). */
+export const SEAT_MAX_FLOOR_DIFF_M = 1.25;
+/** Altura estándar del asiento respecto al piso donde apoyan los pies del avatar sentado (m). */
+export const SEAT_CUSHION_HEIGHT_M = 0.46;
 export const TEAM_MERGE_DISTANCE_M = 5;
 export const ATTACK_CONE_MIN_DOT = 0.5;
 export const LOOT_PER_PLAYER = 3;

@@ -1,13 +1,13 @@
 import { Room, ServerError, type AuthContext, type Client } from "@colyseus/core";
 import {
-  getItemDefinition, isItemId, CLIENT_MESSAGES, SERVER_MESSAGES, BUS_SEAT_COUNT, BUS_SEATS_BY_ID, BASE_HEALTH,
-  BUS_AUTO_START_COUNTDOWN_MS, BUS_TRANSIT_DURATION_MS, INPUT_TIMEOUT_MS, ATTACK_ANIMATION_MS, REVIVE_POINTS_COST,
+  getItemDefinition, isItemId, isNpcForbiddenItem, CLIENT_MESSAGES, SERVER_MESSAGES, BUS_SEAT_COUNT, BUS_SEATS_BY_ID, BASE_HEALTH,
+  BUS_AUTO_START_COUNTDOWN_MS, INPUT_TIMEOUT_MS, ATTACK_ANIMATION_MS, REVIVE_POINTS_COST,
   PLAYER_RECONNECT_TIMEOUT_S, ROOM_CLOSE_CODES,
-  CAMPUS_COLLIDERS, DODGE_COOLDOWN_MS, DODGE_DURATION_MS, DODGE_SPEED_MPS, HIT_ANIMATION_MS, INJURED_HP_RATIO,
-  OWNER_AREA_ATTACK_ANIM_MS, PICKUP_ANIMATION_MS, PLAYER_RADIUS, clampToMapBounds, resolveCircleAABBCollision,
+  DODGE_COOLDOWN_MS, DODGE_DURATION_MS, DODGE_SPEED_MPS, HIT_ANIMATION_MS, INJURED_HP_RATIO,
+  OWNER_AREA_ATTACK_ANIM_MS, PICKUP_ANIMATION_MS, PLAYER_HEIGHT, PLAYER_RADIUS, clampToMapBounds, resolveCampusCollisions,
   type AttackIntentPayload, type ClientMessageType, type CombatFeedbackPayload,
   type ProjectilePayload, type KillFeedPayload, type PongPayload, type GiveMedkitPayload,
-  type PickupItemPayload, type SwapHandWithSlotPayload, type TeamMergeVotePayload,
+  type PickupItemPayload, type SeatTogglePayload, type SwapHandWithSlotPayload, type TeamMergeVotePayload,
   type TeamMergeRequestPayload, type ReviveTeammateRequestPayload,
   ROOM_NAME,
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -45,10 +45,13 @@ import {
   applySeatAssignments,
   areAllReady,
   assignBusSeats,
+  buildDisembarkPlan,
   canStartMatch,
   evaluateBusStart,
+  getTransitTotalDurationMs,
   shouldTriggerBusAutoCountdown,
 } from "../services/BusLobbyService.js";
+import { releaseSeatForSession, standUpFromSeat, toggleSeat } from "../services/SeatService.js";
 import { applyMovementResult, sanitizeInput, simulateMovementTick } from "../services/MovementService.js";
 import {
   dropActiveItem,
@@ -119,6 +122,10 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   private readonly npcAi = new NpcAiService();
   /** Sesiones verificadas como administradoras (`ADMIN_EMAILS`). Nunca confiar en flags del cliente. */
   private readonly adminSessionIds = new Set<string>();
+  /** Asientos del campus (`SEAT_POINTS`) actualmente ocupados (`seatId -> sessionId`). */
+  private readonly occupiedCampusSeats = new Map<string, string>();
+  /** Índice de spawn asignado por orden secuencial de desembarque del autobús (`sessionId -> spawnIndex`). */
+  private readonly disembarkSpawnIndex = new Map<string, number>();
 
   private isOwnerAdmin(sessionId: string): boolean {
     return this.adminSessionIds.has(sessionId);
@@ -217,6 +224,10 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
     this.listen(CLIENT_MESSAGES.DROP_ACTIVE_ITEM, (client) => {
       this.handleDropActiveItem(client);
+    });
+
+    this.listen(CLIENT_MESSAGES.SEAT_TOGGLE, (client, payload: Partial<SeatTogglePayload> | undefined) => {
+      this.handleSeatToggle(client, payload);
     });
 
     this.listen(CLIENT_MESSAGES.ATTACK_INTENT, (client, payload: AttackIntentPayload) => {
@@ -404,6 +415,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
     const leaving = this.state.players.get(client.sessionId);
     if (leaving) {
+      this.releasePlayerSeat(leaving);
       if (this.isGameplayPhase() && leaving.isAlive) {
         const result: AttackResult = { ok: true };
         killPlayer(this.toCombatPlayer(leaving), (suffix) => this.nextWorldItemId(suffix), result);
@@ -424,6 +436,8 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       for (const id of ready) this.resolveMergeProposalById(id);
     }
 
+    releaseSeatForSession(client.sessionId, this.occupiedCampusSeats);
+    this.disembarkSpawnIndex.delete(client.sessionId);
     this.adminSessionIds.delete(client.sessionId);
     this.latestInputs.delete(client.sessionId);
     this.syncPlayersCount();
@@ -676,16 +690,72 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     }
   }
 
+  private releasePlayerSeat(player: PlayerState, nudgeForward = false): void {
+    if (!player.seatedSeatId) return;
+    standUpFromSeat(player, this.occupiedCampusSeats, { nudgeForward });
+    this.refreshPlayerZone(player);
+  }
+
+  private handleSeatToggle(client: Client, payload: Partial<SeatTogglePayload> | undefined): void {
+    if (!this.isGameplayPhase()) return;
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return;
+
+    const result = toggleSeat({
+      player,
+      occupiedSeats: this.occupiedCampusSeats,
+      requestedSeatId: typeof payload?.seatId === "string" ? payload.seatId : undefined,
+    });
+    if (!result.ok) {
+      client.send(SERVER_MESSAGES.ERROR, {
+        code: result.code ?? "SEAT_REJECTED",
+        message: result.reason ?? "No se pudo cambiar el estado del asiento.",
+      });
+      return;
+    }
+
+    // Limpia movimiento residual para que pulsar E al frenar no levante al instante en el siguiente tick.
+    const prevInput = this.latestInputs.get(client.sessionId);
+    this.latestInputs.set(client.sessionId, {
+      ...sanitizeInput(null),
+      seq: prevInput?.seq ?? player.lastProcessedSeq,
+      yaw: player.rotY,
+    });
+    this.refreshPlayerZone(player);
+  }
+
   private beginBusTransit(ranked = canStartMatch(this.humanPlayers().map((p) => ({ sessionId: p.sessionId, teamId: p.teamId }))).ok): void {
     this.clearPhaseTimer();
     void this.lock();
     this.firstReadyAt = 0;
+    this.occupiedCampusSeats.clear();
+    this.disembarkSpawnIndex.clear();
+
+    // Plan de desembarque secuencial uno a uno EXCLUSIVO para jugadores humanos (docentes nunca viajan en el bus).
+    const humans = this.humanPlayers();
+    const plan = buildDisembarkPlan(humans);
+    const transitDurationMs = getTransitTotalDurationMs(plan);
+    const now = Date.now();
+
+    for (const p of this.state.players.values()) {
+      p.disembarkOrder = -1;
+      p.seatedSeatId = "";
+    }
+    for (const entry of plan) {
+      const human = this.state.players.get(entry.sessionId);
+      if (human && !human.npcModel) {
+        human.disembarkOrder = entry.order;
+        this.disembarkSpawnIndex.set(entry.sessionId, entry.spawnIndex);
+      }
+    }
+
     this.state.ranked = ranked;
     this.state.phase = "BUS_TRANSIT";
-    this.state.phaseEndsAt = Date.now() + BUS_TRANSIT_DURATION_MS;
+    this.state.busTransitStartedAt = now;
+    this.state.phaseEndsAt = now + transitDurationMs;
     if (!this.matchId) {
-      this.matchId = `match_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-      this.matchStartedAt = Date.now();
+      this.matchId = `match_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      this.matchStartedAt = now;
     }
 
     // Congelar inputs de movimiento residuales.
@@ -695,22 +765,26 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
     this.phaseTimer = setTimeout(() => {
       this.beginPrePurge();
-    }, BUS_TRANSIT_DURATION_MS);
+    }, transitDurationMs);
   }
 
   private beginPrePurge(): void {
     this.clearPhaseTimer();
+    this.state.busTransitStartedAt = 0;
+    this.occupiedCampusSeats.clear();
     this.setPhase("PRE_PURGE", PRE_PURGE_MS);
 
-    // Desplegar jugadores humanos en puntos de spawn.
-    let index = 0;
+    // Desplegar únicamente jugadores humanos en sus posiciones de inicio siguiendo el orden de desembarque.
+    let fallbackIndex = 0;
     for (const player of this.state.players.values()) {
       if (player.npcModel) continue;
-      player.applySpawn(index);
+      const spawnIndex = this.disembarkSpawnIndex.get(player.sessionId) ?? fallbackIndex;
+      player.applySpawn(spawnIndex);
       this.refreshPlayerZone(player);
       player.isReady = false;
-      index += 1;
+      fallbackIndex += 1;
     }
+    this.disembarkSpawnIndex.clear();
 
     this.spawnNpcs();
     this.spawnWorldLoot();
@@ -740,6 +814,31 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     if (npcs.length === 0) return;
     const players = [...this.state.players.values()].filter((p) => p.isAlive);
     for (const npc of npcs) {
+      // Si un docente está desarmado durante Purga/Pausa, puede recoger armas válidas (ej. CHAIR),
+      // pero nunca BACKPACK ni MEDKIT (validado tanto aquí como en InventoryService).
+      if (!npc.handItemId && this.state.phase !== "PRE_PURGE") {
+        for (const worldItem of this.state.worldItems.values()) {
+          if (isNpcForbiddenItem(worldItem.itemKey)) continue;
+          const plainNpc = this.toInventoryPlayer(npc);
+          const pick = pickupWorldItem(plainNpc, {
+            id: worldItem.id,
+            itemKey: worldItem.itemKey,
+            x: worldItem.x,
+            y: worldItem.y,
+            z: worldItem.z,
+            isBackpack: worldItem.isBackpack,
+          });
+          if (pick.ok) {
+            this.applyInventoryPlayer(npc, plainNpc);
+            this.state.worldItems.delete(worldItem.id);
+            npc.pickup = true;
+            npc.lastPickupAt = now;
+            npc.pickupUntil = now + PICKUP_ANIMATION_MS;
+            break;
+          }
+        }
+      }
+
       const decision = this.npcAi.decide(npc as any, players as any, this.state.phase as any, now, this.state.worldItems.values() as any);
       this.latestInputs.set(npc.sessionId, decision.input);
       npc.inputReceivedAt = now;
@@ -770,6 +869,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       this.applyCombatPlayer(target, targetPlain);
       const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
       if ((result.damage ?? 0) > 0) {
+        this.releasePlayerSeat(target);
         target.hit = true;
         target.lastHitAt = now;
         target.heavyHit = result.heavyHit === true;
@@ -780,6 +880,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         targetClient?.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_INTERRUPTED", message: "Curación interrumpida por daño." });
       }
       if (!result.killed) continue;
+      this.releasePlayerSeat(target);
       target.dead = true;
       target.diedMoving = target.wasMoving;
       target.animState = "dead";
@@ -823,16 +924,36 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
       const dodging = !isNpc && player.dodgeUntil > now;
       player.dodge = dodging;
+
+      // Si el jugador está sentado en un SEAT_POINT del campus:
+      // - Al moverse o saltar, se levanta automáticamente liberando el asiento.
+      // - Mientras permanece quieto, se mantiene anclado al asiento sin que muebles cercanos lo expulsen.
+      if (player.seatedSeatId) {
+        const wantsToMove = !isNpc && (Math.abs(input.moveX) > 0 || Math.abs(input.moveZ) > 0 || input.jump);
+        if (wantsToMove || dodging) {
+          this.releasePlayerSeat(player, true);
+        } else {
+          player.crouch = false;
+          player.wasMoving = false;
+          player.hit = now < player.hitUntil;
+          player.pickup = now < player.pickupUntil;
+          player.lastProcessedSeq = input.seq;
+          player.animState = "seated";
+          continue;
+        }
+      }
+
       let stepDist = 0;
       let running = false;
 
       if (dodging) {
         const dashStep = DODGE_SPEED_MPS * MOVEMENT_TICK_S;
-        const resolved = resolveCircleAABBCollision(
+        const resolved = resolveCampusCollisions(
           player.x + player.dodgeDirX * dashStep,
+          player.y,
           player.z + player.dodgeDirZ * dashStep,
           PLAYER_RADIUS,
-          CAMPUS_COLLIDERS,
+          PLAYER_HEIGHT,
         );
         const bounded = clampToMapBounds(resolved.x, resolved.z);
         stepDist = Math.hypot(bounded.x - player.x, bounded.z - player.z);
@@ -935,7 +1056,11 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   private spawnWorldLoot(): void {
     // Idempotente por partida: solo si no hay loot.
     if (this.state.worldItems.size > 0) return;
-    const loot = generateWorldLoot(this.humanPlayers().length, { previousMatchSpawns: this.previousMatchSpawns });
+    const activeNpcCount = [...this.state.players.values()].filter((p) => Boolean(p.npcModel) && p.isAlive).length;
+    const loot = generateWorldLoot(this.humanPlayers().length, {
+      previousMatchSpawns: this.previousMatchSpawns,
+      activeNpcCount,
+    });
     const nextSpawns = new Map<string, string>();
     for (const item of loot) {
       this.state.worldItems.set(item.id, new WorldItemState(item.id, item.itemKey, item.x, item.y, item.z, item.isBackpack));
@@ -1026,6 +1151,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   private toInventoryPlayer(player: PlayerState) {
     return {
       sessionId: player.sessionId,
+      npcModel: player.npcModel,
       x: player.x,
       y: player.y,
       z: player.z,
@@ -1080,6 +1206,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       client.send(SERVER_MESSAGES.ERROR, { code: "DODGE_COOLDOWN", message: `Esquive en enfriamiento (${secs} s).` });
       return;
     }
+    this.releasePlayerSeat(player, true);
     player.dodge = true;
     player.crouch = false;
     player.dodgeUntil = now + DODGE_DURATION_MS;
@@ -1122,6 +1249,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     }
 
     this.applyCombatPlayer(attacker, attackerPlain);
+    this.releasePlayerSeat(attacker, true);
     attacker.attackStyle = "magic_area";
     attacker.animState = "attack";
 
@@ -1135,6 +1263,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         continue;
       }
       const wasHealing = target.healingUntil > 0;
+      this.releasePlayerSeat(target);
       this.applyCombatPlayer(target, hit.target);
       target.x = hit.target.x;
       target.z = hit.target.z;
@@ -1183,6 +1312,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   private handleAttackIntent(client: Client, payload: AttackIntentPayload): void {
     const attacker = this.state.players.get(client.sessionId);
     if (!attacker || !attacker.isAlive || !this.isGameplayPhase()) return;
+    this.releasePlayerSeat(attacker, true);
     const itemId = attacker.handItemId;
     const throwStone = payload?.throwStone === true;
     if (!throwStone && itemId === "MEDKIT") {
@@ -1224,6 +1354,9 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       return;
     }
     const wasHealing = target.healingUntil > 0;
+    if ((result.damage ?? 0) > 0 || result.killed) {
+      this.releasePlayerSeat(target);
+    }
     this.applyCombatPlayer(target, targetPlain);
     if ((result.damage ?? 0) > 0) {
       target.hit = true;
@@ -1270,6 +1403,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     if (!this.isGameplayPhase()) return;
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
+    this.releasePlayerSeat(player, true);
     const plain = this.toMedkitPlayer(player);
     const result = startMedkitUse(plain, Date.now(), this.state.phase);
     this.applyMedkitPlayer(player, plain);
@@ -1431,6 +1565,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     return {
       teamId: player.teamId,
       sessionId: player.sessionId,
+      npcModel: player.npcModel,
       x: player.x,
       y: player.y,
       z: player.z,
@@ -1502,7 +1637,10 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     void this.unlock();
     this.state.phase = "LOBBY_BUS";
     this.state.phaseEndsAt = 0;
+    this.state.busTransitStartedAt = 0;
     this.state.purgeCycleCount = 0;
+    this.occupiedCampusSeats.clear();
+    this.disembarkSpawnIndex.clear();
     this.state.winnerType = "";
     this.state.winnerId = "";
     this.state.winnerName = "";
@@ -1536,7 +1674,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       p.handItemId = ""; p.pocketItemId = ""; p.hasBackpack = false; p.backpackMedkits = 0;
       p.backpackWeapons = new ArraySchema<string>();
       p.uniqueToolsUsed = new ArraySchema<string>();
-      p.teamId = ""; p.isReady = false;
+      p.teamId = ""; p.isReady = false; p.seatedSeatId = ""; p.disembarkOrder = -1;
       // reset position to bus-ish neutral; actual bus seat will be reassigned
       p.x = 0; p.y = 0; p.z = 0; p.rotY = 0; p.velocityY = 0; p.grounded = true;
       this.latestInputs.set(p.sessionId, sanitizeInput(null));

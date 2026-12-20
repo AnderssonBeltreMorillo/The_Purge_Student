@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { CAMPUS_COLLIDERS, PLAYER_RADIUS, ZONE_INFIRMARY_ED2 } from "@purge/shared";
+import {
+  ALL_ORIENTED_COLLIDERS,
+  BUS_ROUTE,
+  CAMPUS_COLLIDERS,
+  FURNITURE_COLLIDERS,
+  ITEM_IDS,
+  ITEM_MODEL_URLS,
+  MAP_BOUNDS,
+  NPC_CATALOG,
+  NPC_MODELS,
+  PLAYER_RADIUS,
+  SEAT_POINTS,
+  SPAWN_BACKPACK_POINTS,
+  SPAWN_LOOT_POINTS,
+  SPAWN_PLAYER_POINTS,
+  WALKABLE_SURFACES,
+  WALL_COLLIDERS,
+  ZONE_INFIRMARY_ED2,
+  circleIntersectsAABB,
+  circleIntersectsOBB,
+  resolveWalkableGroundY,
+} from "@purge/shared";
 import {
   clampDisplacement,
   sanitizeInput,
@@ -106,5 +127,59 @@ describe("MovementService", () => {
     const result = simulateMovementTick(player, { moveX: "bad" as unknown as number, moveZ: undefined, yaw: undefined, sprint: false, jump: false, seq: 1 });
     expect(Number.isFinite(result.x)).toBe(true);
     expect(Number.isFinite(result.z)).toBe(true);
+  });
+
+  it("integra las 394 cajas orientadas de muebles sin bloquear otros pisos", () => {
+    expect(FURNITURE_COLLIDERS).toHaveLength(394);
+    expect(SEAT_POINTS.length).toBeGreaterThan(600);
+    expect(WALL_COLLIDERS.length).toBeGreaterThan(500);
+    expect(WALKABLE_SURFACES.length).toBeGreaterThan(50);
+    expect(BUS_ROUTE.entry.length).toBeGreaterThan(5);
+    expect(Object.keys(ITEM_MODEL_URLS)).toHaveLength(ITEM_IDS.length);
+
+    // Toma un mueble real de Piso 1 y comprueba que empuja fuera a un jugador en y=0,
+    // pero un jugador en Piso 2 (y=4.28) no queda bloqueado por muebles de Piso 1.
+    const deskF1 = FURNITURE_COLLIDERS.find((f) => f.y < 2 && f.width >= 1 && f.depth >= 0.5)!;
+    expect(deskF1).toBeDefined();
+    const resF1 = simulateMovementTick(
+      makePlayer({ x: deskF1.x, y: 0, z: deskF1.z, rotY: 0 }),
+      { moveX: 0, moveZ: 0, yaw: 0, sprint: false, jump: false, seq: 1 },
+    );
+    expect(resF1.collided).toBe(true);
+
+    const deskF2 = FURNITURE_COLLIDERS.find((f) => f.y > 4.2 && f.width >= 1 && f.depth >= 0.5)!;
+    expect(deskF2).toBeDefined();
+    // Un jugador en Piso 1 debajo de un mueble de Piso 2 no colisiona con ese mueble.
+    expect(deskF2.y - deskF2.height * 0.5).toBeGreaterThan(3.5);
+  });
+
+  it("calcula elevaciones caminables para escaleras, piso 2 y foso del anfiteatro", () => {
+    expect(resolveWalkableGroundY(-26, 0, 32)).toBe(0);
+    expect(resolveWalkableGroundY(-0.8, -1.5, -29.6)).toBeCloseTo(-1.6, 1);
+    const stairRamp = WALKABLE_SURFACES.find((s) => s.id === "E1_Stairs_S1_LO")!;
+    expect(stairRamp).toBeDefined();
+    const midY = resolveWalkableGroundY(stairRamp.x, 1.0, stairRamp.z);
+    expect(midY).toBeGreaterThan(0.5);
+    expect(midY).toBeLessThan(2.3);
+  });
+
+  it("todos los spawns (jugadores, NPCs, mochilas y loot) están dentro del mapa y libres de muros y muebles", () => {
+    const f1Oriented = ALL_ORIENTED_COLLIDERS.filter(
+      (o) => o.y - o.height * 0.5 <= 1.6 && o.y + o.height * 0.5 >= 0.1,
+    );
+    const allSpawns = [
+      ...SPAWN_PLAYER_POINTS,
+      ...SPAWN_BACKPACK_POINTS,
+      ...SPAWN_LOOT_POINTS,
+      ...NPC_MODELS.map((m) => NPC_CATALOG[m].spawn),
+    ];
+    for (const p of allSpawns) {
+      expect(p.x).toBeGreaterThan(MAP_BOUNDS.min.x);
+      expect(p.x).toBeLessThan(MAP_BOUNDS.max.x);
+      expect(p.z).toBeGreaterThan(MAP_BOUNDS.min.z);
+      expect(p.z).toBeLessThan(MAP_BOUNDS.max.z);
+      expect(CAMPUS_COLLIDERS.some((b) => circleIntersectsAABB(p.x, p.z, PLAYER_RADIUS, b))).toBe(false);
+      expect(f1Oriented.some((o) => circleIntersectsOBB(p.x, p.z, PLAYER_RADIUS, o))).toBe(false);
+    }
   });
 });

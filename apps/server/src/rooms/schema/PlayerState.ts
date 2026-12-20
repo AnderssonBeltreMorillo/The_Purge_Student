@@ -104,6 +104,7 @@ export class PlayerState extends Schema {
   inputReceivedAt = 0;
   /** Posición al iniciar canalización de botiquín (server-only). */
   healingStartX = 0;
+  healingStartY = 0;
   healingStartZ = 0;
   /** Estado auxiliar server-only para esquive, impacto, recogida y muerte en movimiento. */
   dodgeDirX = 0;

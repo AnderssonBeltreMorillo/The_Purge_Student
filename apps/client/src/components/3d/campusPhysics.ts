@@ -12,13 +12,14 @@ import { Matrix3, Mesh, Object3D, Raycaster, Vector3 } from "three";
 const WALKABLE_EXACT = new Set([
   "Ground_Terrain",
   "Walkways_Concrete",
+  "Bus_Stop_Plaza",
   "ANFI_Floor",
   "ANFI_Bleachers",
   "CANCHA_Floor",
   "CANCHA_Bleachers",
 ]);
 
-const WALKABLE_PREFIXES = ["Roads_", "Bus_Stop_"];
+const WALKABLE_PREFIXES = ["Roads_", "Bus_Stop_Pad_"];
 const WALKABLE_SUFFIXES = ["_Floor1", "_Floor2", "_Floor3", "_Stairs"];
 
 const WALL_EXACT = new Set(["ANFI_MuralWall"]);
@@ -178,7 +179,7 @@ export function raycastCampusCameraWalls(
   if (wallCache.length === 0 && walkableCache.length === 0) return null;
 
   camRaycaster.set(origin, direction);
-  camRaycaster.near = 0.16;
+  camRaycaster.near = 0.05;
   camRaycaster.far = maxDistance;
 
   let closest: number | null = null;
@@ -186,13 +187,24 @@ export function raycastCampusCameraWalls(
     const wallHits = camRaycaster.intersectObjects(wallCache, false);
     if (wallHits.length > 0) closest = wallHits[0].distance;
   }
-  // Comprobar también muros interiores / losas en *_Floor1/2/3 para interiores.
+  // Comprobar muros interiores/losas en *_Floor1/2/3 y suelo exterior si la cámara mira hacia abajo.
   if (walkableCache.length > 0) {
     const floorHits = camRaycaster.intersectObjects(walkableCache, false);
+    const downward = direction.y < -0.04;
     for (let i = 0; i < floorHits.length; i += 1) {
       const h = floorHits[i];
       const n = h.object.name || h.object.parent?.name || "";
-      if (!n.includes("_Floor") && !n.includes("_Stairs") && !n.includes("Bleachers")) continue;
+      const isInteriorFloor = n.includes("_Floor") || n.includes("_Stairs") || n.includes("Bleachers");
+      const isExteriorGround =
+        n === "Ground_Terrain" ||
+        n === "Walkways_Concrete" ||
+        n === "Bus_Stop_Plaza" ||
+        n === "ANFI_Floor" ||
+        n.startsWith("Roads_");
+      if (!isInteriorFloor) {
+        if (!downward || !isExteriorGround || h.distance <= 0.35) continue;
+        if (h.face && h.face.normal.y <= 0.45) continue;
+      }
       if (closest === null || h.distance < closest) {
         closest = h.distance;
       }

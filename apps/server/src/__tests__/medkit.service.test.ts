@@ -1,3 +1,4 @@
+import { MEDKIT_USE_MS } from "@purge/shared";
 import { describe, expect, it } from "vitest";
 import { giveMedkit, startMedkitUse, tickMedkitHealing, type MedkitPlayerLike } from "../services/MedkitService.js";
 
@@ -108,14 +109,31 @@ describe("MedkitService", () => {
   });
 
   it("saltar o intentar entregar interrumpe o impide acciones incompatibles con la canalización", () => {
-    const donor = makePlayer();
-    const receiver = makePlayer({ sessionId: "p2", handItemId: "" });
+    const donor = makePlayer({ grounded: true });
+    const receiver = makePlayer({ sessionId: "p2", handItemId: "", grounded: true });
     expect(startMedkitUse(donor, 10, "PURGE_PAUSE").ok).toBe(true);
     expect(giveMedkit({ phase: "PURGE_PAUSE", donor, receiver, now: 11 }).ok).toBe(false);
     donor.y = 0.2;
+    donor.grounded = false;
     expect(tickMedkitHealing(donor, 12).ok).toBe(false);
     expect(donor.healingUntil).toBe(0);
     expect(donor.handItemId).toBe("MEDKIT");
     expect(startMedkitUse(donor, 13, "PURGE_ACTIVE").ok).toBe(false);
+  });
+
+  it("permite curarse en Piso 2 (4.28 m), Piso 3 (7.08 m) y anfiteatro hundido (-1.60 m) si grounded=true, y cancela si cae", () => {
+    for (const elevation of [4.28, 7.08, -1.6]) {
+      const p = makePlayer({ y: elevation, grounded: true });
+      expect(startMedkitUse(p, 100, "PURGE_ACTIVE").ok).toBe(true);
+      expect(tickMedkitHealing(p, 100 + MEDKIT_USE_MS)).toEqual({ ok: true, completed: true });
+      expect(p.hp).toBe(100);
+    }
+
+    const climber = makePlayer({ y: 4.28, grounded: true });
+    expect(startMedkitUse(climber, 200, "PURGE_ACTIVE").ok).toBe(true);
+    climber.y = 4.1; // bajó > 0.05 m durante canalización
+    expect(tickMedkitHealing(climber, 250).ok).toBe(false);
+    expect(climber.healingUntil).toBe(0);
+    expect(climber.handItemId).toBe("MEDKIT");
   });
 });

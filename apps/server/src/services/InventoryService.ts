@@ -21,6 +21,7 @@ import {
   clamp,
   isInsideMainBuilding,
   prioritizeRotatedSpawns,
+  resolveWalkableGroundY,
   shuffleFisherYates,
   spawnPointKey,
   type SwapHandWithSlotPayload,
@@ -68,19 +69,35 @@ export function distanceXZ(ax: number, az: number, bx: number, bz: number): numb
   return Math.hypot(ax - bx, az - bz);
 }
 
-export function canPickupDistance(player: Pick<InventoryPlayerLike, "x" | "z">, item: Pick<WorldItemLike, "x" | "z">, maxDistance = PICKUP_MAX_DISTANCE): boolean {
+export function canPickupDistance(
+  player: Pick<InventoryPlayerLike, "x" | "z"> & Partial<Pick<InventoryPlayerLike, "y">>,
+  item: Pick<WorldItemLike, "x" | "z"> & Partial<Pick<WorldItemLike, "y">>,
+  maxDistance = PICKUP_MAX_DISTANCE,
+): boolean {
+  if (typeof player.y === "number" && typeof item.y === "number" && Math.abs(player.y - item.y) > 1.65) {
+    return false;
+  }
   return distanceXZ(player.x, player.z, item.x, item.z) <= maxDistance;
 }
 
 /** Ajusta la caída antes de cualquier pared sin atravesar los límites del mapa. */
-export function dropPosition(origin: Pick<Vec3, "x" | "z">, dx: number, dz: number): Vec3 {
-  const start = { x: origin.x, y: LOOT_MIN_Y, z: origin.z };
-  const end = { x: origin.x + dx, y: LOOT_MIN_Y, z: origin.z + dz };
+export function dropPosition(
+  origin: Pick<Vec3, "x" | "z"> & Partial<Pick<Vec3, "y">>,
+  dx: number,
+  dz: number,
+): Vec3 {
+  const originY = typeof origin.y === "number" && Number.isFinite(origin.y) ? origin.y : 0;
+  const rayY = originY + 0.5;
+  const start = { x: origin.x, y: rayY, z: origin.z };
+  const end = { x: origin.x + dx, y: rayY, z: origin.z + dz };
   const t = campusSegmentFraction(start, end, PLAYER_RADIUS / 2);
+  const nextX = clamp(origin.x + dx * t, MAP_BOUNDS.min.x + PLAYER_RADIUS, MAP_BOUNDS.max.x - PLAYER_RADIUS);
+  const nextZ = clamp(origin.z + dz * t, MAP_BOUNDS.min.z + PLAYER_RADIUS, MAP_BOUNDS.max.z - PLAYER_RADIUS);
+  const groundY = resolveWalkableGroundY(nextX, originY + 0.4, nextZ);
   return {
-    x: clamp(origin.x + dx * t, MAP_BOUNDS.min.x + PLAYER_RADIUS, MAP_BOUNDS.max.x - PLAYER_RADIUS),
-    y: LOOT_MIN_Y,
-    z: clamp(origin.z + dz * t, MAP_BOUNDS.min.z + PLAYER_RADIUS, MAP_BOUNDS.max.z - PLAYER_RADIUS),
+    x: nextX,
+    y: Number((groundY + LOOT_MIN_Y).toFixed(3)),
+    z: nextZ,
   };
 }
 

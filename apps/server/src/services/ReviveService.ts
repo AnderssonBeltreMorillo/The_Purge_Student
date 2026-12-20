@@ -4,6 +4,8 @@ import {
   PLAYER_RADIUS,
   REVIVE_COST_POINTS,
   ZONE_INFIRMARY_ED2,
+  isNpcModel,
+  npcStats,
   pointInsideAABB,
   resolveCampusCollisions,
   type GamePhase,
@@ -12,6 +14,7 @@ import { canUseMedicalActions } from "./MedkitService.js";
 
 export interface RevivePlayerLike {
   sessionId: string;
+  npcModel?: string;
   teamId: string;
   x: number;
   y: number;
@@ -66,8 +69,14 @@ export function applyRevive(params: { rescuer: RevivePlayerLike; target: ReviveP
   target.x = spawn.x;
   target.y = 0;
   target.z = spawn.z;
-  target.hp = BASE_HEALTH;
-  target.maxHp = BASE_HEALTH;
+  if (target.npcModel && isNpcModel(target.npcModel)) {
+    const stats = npcStats(target.npcModel, target.teamId);
+    target.hp = stats.hp;
+    target.maxHp = stats.hp;
+  } else {
+    target.hp = BASE_HEALTH;
+    target.maxHp = BASE_HEALTH;
+  }
   target.isAlive = true;
   target.handItemId = "";
   target.pocketItemId = "";

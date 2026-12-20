@@ -235,6 +235,8 @@ export const XP_TEAM_FORMED = 30;
 export const XP_REVIVE = 40;
 export const XP_VICTORY = 100;
 
+/** Altura del piso interior del autobús `itla_bus.glb` sobre Y=0 (m). */
+export const BUS_INTERIOR_FLOOR_Y = 0.77;
 export const BUS_DRIVE_DURATION_MS = 3_800;
 /** Tiempo de apertura hidráulica de `Door_Front` al detenerse en `Bus_Stop_Plaza` (ms). */
 export const BUS_DOOR_OPEN_DURATION_MS = 400;
@@ -273,6 +275,8 @@ export const SEAT_CUSHION_HEIGHT_M = 0.46;
 export const SEAT_CANCHA_BLEACHER_HEIGHT_M = 0.44;
 /** Altura de contrahuella por escalón de las gradas del Anfiteatro ITLA (m). */
 export const SEAT_ANFI_BLEACHER_HEIGHT_M = 0.40;
+/** Desfase vertical entre las butacas de E4_Auditorio_4 y sus gradas en `E4_Floor1` (m). */
+export const SEAT_AUDITORIO4_HEIGHT_M = 0.69;
 
 /** Altura máxima de escalón que puede subir un jugador en gradas y escaleras (m, >= 0.70 m). */
 export const WALKABLE_MAX_STEP_UP_M = 0.92;

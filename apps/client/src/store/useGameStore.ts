@@ -498,9 +498,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const res = await fetch(`${base}/api/leaderboard?limit=${Math.max(1, Math.floor(limit))}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
+        const parsed = res.status === 403 ? await parseErrorMessage(res, "Cuenta suspendida.") : null;
         saveStoredToken("");
-        set({ authToken: "", profile: null, leaderboardLoading: false });
+        set({
+          authToken: "",
+          profile: null,
+          isAdmin: false,
+          hasExclusiveSkins: false,
+          adminPanelOpen: false,
+          leaderboardLoading: false,
+          ...(parsed?.message ? { error: parsed.message } : {}),
+        });
         return;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

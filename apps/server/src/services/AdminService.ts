@@ -55,7 +55,9 @@ export class InMemoryGameStateRepository implements GameStateRepository {
 }
 
 export class FirestoreGameStateRepository implements GameStateRepository {
+  private static readonly CACHE_TTL_MS = 10_000;
   private cached: GameGlobalState | null = null;
+  private cachedAtMs = 0;
 
   constructor(
     private readonly collectionName = "system_config",
@@ -69,10 +71,14 @@ export class FirestoreGameStateRepository implements GameStateRepository {
   }
 
   async getState(): Promise<GameGlobalState> {
-    if (this.cached) return { ...this.cached };
+    const now = Date.now();
+    if (this.cached && now - this.cachedAtMs < FirestoreGameStateRepository.CACHE_TTL_MS) {
+      return { ...this.cached };
+    }
     const snap = await this.docRef().get();
     const state = snap.exists ? sanitizeGameState(snap.data() as Partial<GameGlobalState>) : { ...DEFAULT_GAME_STATE };
     this.cached = state;
+    this.cachedAtMs = now;
     return { ...state };
   }
 
@@ -87,6 +93,7 @@ export class FirestoreGameStateRepository implements GameStateRepository {
       { merge: true },
     );
     this.cached = clean;
+    this.cachedAtMs = Date.now();
     return { ...clean };
   }
 }

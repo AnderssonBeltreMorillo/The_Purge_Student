@@ -156,7 +156,7 @@ class SmtpLineReader {
 export async function sendViaSmtp(config: SmtpConfig, from: ParsedFrom, message: MailMessage): Promise<void> {
   const timeoutMs = 15_000;
   let socket: net.Socket | tls.TLSSocket = config.secure
-    ? tls.connect({ host: config.host, port: config.port, servername: config.host })
+    ? tls.connect({ host: config.host, port: config.port, servername: config.host, rejectUnauthorized: true })
     : net.connect({ host: config.host, port: config.port });
 
   const reader = new SmtpLineReader(socket);
@@ -174,11 +174,14 @@ export async function sendViaSmtp(config: SmtpConfig, from: ParsedFrom, message:
 
     let ehlo = await reader.command("EHLO purge-student-itla.local", [250]);
     const supportsStartTls = ehlo.lines.some((line) => /\bSTARTTLS\b/i.test(line));
-    if (!config.secure && supportsStartTls && config.explicitStartTls) {
+    if (!config.secure && config.explicitStartTls) {
+      if (!supportsStartTls) {
+        throw new Error("El servidor SMTP no anunció STARTTLS; conexión abortada para proteger credenciales.");
+      }
       await reader.command("STARTTLS", [220]);
       reader.detach();
       socket = await new Promise<tls.TLSSocket>((resolve, reject) => {
-        const upgraded = tls.connect({ socket, servername: config.host });
+        const upgraded = tls.connect({ socket, servername: config.host, rejectUnauthorized: true });
         upgraded.once("secureConnect", () => resolve(upgraded));
         upgraded.once("error", reject);
       });
@@ -239,6 +242,7 @@ async function sendViaBrevo(
 ): Promise<void> {
   const res = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       "api-key": apiKey,
       "Content-Type": "application/json",

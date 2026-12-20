@@ -428,7 +428,10 @@ export function CharacterController(): React.JSX.Element {
       }
       // Rebasar siempre sobre la última posición confirmada, sin sumar dos veces un tick.
       // Durante un esquive autoritativo o mientras está sentado en un SEAT_POINT, seguir directamente al servidor.
-      const isSeatedQuiet = Boolean(me.seatedSeatId) && Math.hypot(liveMoveX, liveMoveZ) <= 0.05;
+      const isSeatedQuiet =
+        Boolean(me.seatedSeatId) &&
+        Math.hypot(liveMoveX, liveMoveZ) <= 0.05 &&
+        !queue.some((q) => q.jump || Math.abs(q.moveX) > 0.05 || Math.abs(q.moveZ) > 0.05);
       let predicted: Parameters<typeof projectMotion>[0] = me;
       if (!me.dodge && !isSeatedQuiet) {
         for (const input of queue) predicted = projectMotion(predicted, input);

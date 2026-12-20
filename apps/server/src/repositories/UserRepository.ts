@@ -4,6 +4,7 @@ import {
   computeLevelProgression,
   createDefaultPersistentUserStats,
   extractMatricula,
+  isValidEmailFormat,
   normalizeEmail,
   sanitizeAppearance,
   sanitizeDisplayName,
@@ -23,6 +24,7 @@ export interface EmailUserInput {
 
 export interface MatchResultInput {
   readonly userId: string;
+  readonly matchId?: string;
   readonly email?: string;
   readonly displayName?: string;
   /** Alias de `displayName` mantenido por compatibilidad. */
@@ -224,15 +226,17 @@ function toBannedSummary(raw: Partial<StoredUserDoc> & { userId: string }): Bann
 export class InMemoryUserRepository implements UserRepository {
   private readonly users = new Map<string, StoredUserDoc>();
   private readonly headToHead = new Map<string, Map<string, HeadToHeadRecord>>();
+  private readonly processedMatchKeys = new Set<string>();
 
   clear(): void {
     this.users.clear();
     this.headToHead.clear();
+    this.processedMatchKeys.clear();
   }
 
   async getOrCreateByEmail(input: EmailUserInput): Promise<UserProfileRecord> {
     const email = normalizeEmail(input.email);
-    if (!email) throw new Error("Correo requerido.");
+    if (!email || !isValidEmailFormat(email)) throw new Error("Correo inválido.");
     const matricula = extractMatricula(email);
     const requestedName = input.displayName ? sanitizeDisplayName(input.displayName) : "";
     const existing = this.users.get(email);
@@ -261,7 +265,8 @@ export class InMemoryUserRepository implements UserRepository {
 
   async getUserByEmail(email: string): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(email);
-    const doc = key ? this.users.get(key) : undefined;
+    if (!key || !isValidEmailFormat(key)) return null;
+    const doc = this.users.get(key);
     return doc ? toProfileRecord(doc) : null;
   }
 
@@ -271,6 +276,7 @@ export class InMemoryUserRepository implements UserRepository {
 
   async updateDisplayName(userIdOrEmail: string, displayName: string): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
+    if (!key || !isValidEmailFormat(key)) return null;
     const doc = this.users.get(key);
     if (!doc) return null;
     const clean = sanitizeDisplayName(displayName);
@@ -287,9 +293,14 @@ export class InMemoryUserRepository implements UserRepository {
     options?: { readonly allowExclusive?: boolean },
   ): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
+    if (!key || !isValidEmailFormat(key)) return null;
     const doc = this.users.get(key);
     if (!doc) return null;
-    doc.appearance = sanitizeAppearance(appearance, { allowExclusive: options?.allowExclusive === true });
+    const next = sanitizeAppearance(appearance, { allowExclusive: options?.allowExclusive === true });
+    if (JSON.stringify(doc.appearance) === JSON.stringify(next)) {
+      return toProfileRecord(doc);
+    }
+    doc.appearance = next;
     doc.updatedAt = nowIso();
     return toProfileRecord(doc);
   }
@@ -299,7 +310,7 @@ export class InMemoryUserRepository implements UserRepository {
     params: { readonly banned: boolean; readonly banReason?: string },
   ): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
-    if (!key) return null;
+    if (!key || !isValidEmailFormat(key)) return null;
     const now = nowIso();
     const existing = this.users.get(key);
     if (!existing) {
@@ -333,8 +344,15 @@ export class InMemoryUserRepository implements UserRepository {
 
   async applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(input.email || input.userId);
-    if (!key) return null;
+    if (!key || !isValidEmailFormat(key)) return null;
     const existing = this.users.get(key);
+    if (input.matchId) {
+      const dedupeKey = `${key}::${input.matchId}`;
+      if (this.processedMatchKeys.has(dedupeKey)) {
+        return existing ? toProfileRecord(existing) : null;
+      }
+      this.processedMatchKeys.add(dedupeKey);
+    }
     const now = nowIso();
     const prevStats = existing ? normalizeStats(existing.stats) : createDefaultPersistentUserStats();
     const mergedTools = new Set<string>([
@@ -374,7 +392,7 @@ export class InMemoryUserRepository implements UserRepository {
     currentUserIdOrEmail?: string | null,
   ): Promise<LeaderboardResponse> {
     const profiles = [...this.users.values()]
-      .filter((doc) => doc.email.length > 0)
+      .filter((doc) => doc.email.length > 0 && doc.banned !== true)
       .map((doc) => toProfileRecord(doc));
     return buildLeaderboardResponse(profiles, limit, currentUserIdOrEmail);
   }
@@ -385,7 +403,7 @@ export class InMemoryUserRepository implements UserRepository {
   ): Promise<{ readonly killer: HeadToHeadRecord; readonly victim: HeadToHeadRecord } | null> {
     const killerKey = normalizeEmail(killerEmail);
     const victimKey = normalizeEmail(victimEmail);
-    if (!killerKey || !victimKey || killerKey === victimKey) return null;
+    if (!killerKey || !victimKey || killerKey === victimKey || !isValidEmailFormat(killerKey) || !isValidEmailFormat(victimKey)) return null;
     const updatedAt = nowIso();
 
     let killerMap = this.headToHead.get(killerKey);
@@ -419,7 +437,7 @@ export class InMemoryUserRepository implements UserRepository {
 
   async getHeadToHead(email: string): Promise<Record<string, HeadToHeadRecord>> {
     const key = normalizeEmail(email);
-    if (!key) return {};
+    if (!key || !isValidEmailFormat(key)) return {};
     const map = this.headToHead.get(key);
     if (!map) return {};
     const out: Record<string, HeadToHeadRecord> = {};
@@ -431,6 +449,9 @@ export class InMemoryUserRepository implements UserRepository {
 }
 
 export class FirestoreUserRepository implements UserRepository {
+  private static readonly LEADERBOARD_CACHE_TTL_MS = 15_000;
+  private leaderboardCache: { fetchedAtMs: number; profiles: UserProfileRecord[] } | null = null;
+
   constructor(private readonly collectionName = "users") {}
 
   private col() {
@@ -439,56 +460,67 @@ export class FirestoreUserRepository implements UserRepository {
     return db.collection(this.collectionName);
   }
 
+  private invalidateLeaderboardCache(): void {
+    this.leaderboardCache = null;
+  }
+
   async getOrCreateByEmail(input: EmailUserInput): Promise<UserProfileRecord> {
     const email = normalizeEmail(input.email);
-    if (!email) throw new Error("Correo requerido.");
+    if (!email || !isValidEmailFormat(email)) throw new Error("Correo inválido.");
+    const db = getFirestoreDb();
+    if (!db) throw new Error("Firestore no configurado");
     const matricula = extractMatricula(email);
     const requestedName = input.displayName ? sanitizeDisplayName(input.displayName) : "";
     const ref = this.col().doc(email);
-    const snap = await ref.get();
     const now = nowIso();
 
-    if (snap.exists) {
-      const data = snap.data() as Partial<StoredUserDoc> | undefined;
-      const mergedName = requestedName || data?.displayName || data?.username || matricula;
-      const normalized = buildStoredDoc({
+    const stored = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.exists) {
+        const data = snap.data() as Partial<StoredUserDoc> | undefined;
+        const mergedName = requestedName || data?.displayName || data?.username || matricula;
+        const normalized = buildStoredDoc({
+          email,
+          displayName: mergedName,
+          xp: Number(data?.xp ?? data?.totalXp ?? 0),
+          banned: data?.banned === true,
+          banReason: typeof data?.banReason === "string" ? data.banReason : "",
+          bannedAt: typeof data?.bannedAt === "string" ? data.bannedAt : undefined,
+          appearance: data?.appearance,
+          allowExclusive: true,
+          stats: normalizeStats(data?.stats, {
+            totalKills: typeof data?.totalKills === "number" ? data.totalKills : undefined,
+            totalDeaths: typeof data?.totalDeaths === "number" ? data.totalDeaths : undefined,
+            matchesPlayed: typeof data?.matchesPlayed === "number" ? data.matchesPlayed : undefined,
+            wins: typeof data?.wins === "number" ? data.wins : undefined,
+            totalPoints: typeof data?.totalPoints === "number" ? data.totalPoints : undefined,
+          }),
+          createdAt: typeof data?.createdAt === "string" ? data.createdAt : now,
+          updatedAt: now,
+        });
+        tx.set(ref, normalized, { merge: true });
+        return normalized;
+      }
+
+      const created = buildStoredDoc({
         email,
-        displayName: mergedName,
-        xp: Number(data?.xp ?? data?.totalXp ?? 0),
-        banned: data?.banned === true,
-        banReason: typeof data?.banReason === "string" ? data.banReason : "",
-        bannedAt: typeof data?.bannedAt === "string" ? data.bannedAt : undefined,
-        appearance: data?.appearance,
-        allowExclusive: true,
-        stats: normalizeStats(data?.stats, {
-          totalKills: typeof data?.totalKills === "number" ? data.totalKills : undefined,
-          totalDeaths: typeof data?.totalDeaths === "number" ? data.totalDeaths : undefined,
-          matchesPlayed: typeof data?.matchesPlayed === "number" ? data.matchesPlayed : undefined,
-          wins: typeof data?.wins === "number" ? data.wins : undefined,
-          totalPoints: typeof data?.totalPoints === "number" ? data.totalPoints : undefined,
-        }),
-        createdAt: typeof data?.createdAt === "string" ? data.createdAt : now,
+        displayName: requestedName || matricula,
+        xp: 0,
+        stats: createDefaultPersistentUserStats(),
+        createdAt: now,
         updatedAt: now,
       });
-      await ref.set(normalized, { merge: true });
-      return toProfileRecord(normalized);
-    }
-
-    const created = buildStoredDoc({
-      email,
-      displayName: requestedName || matricula,
-      xp: 0,
-      stats: createDefaultPersistentUserStats(),
-      createdAt: now,
-      updatedAt: now,
+      tx.set(ref, created);
+      return created;
     });
-    await ref.set(created);
-    return toProfileRecord(created);
+
+    this.invalidateLeaderboardCache();
+    return toProfileRecord(stored);
   }
 
   async getUserByEmail(email: string): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(email);
-    if (!key) return null;
+    if (!key || !isValidEmailFormat(key)) return null;
     const snap = await this.col().doc(key).get();
     if (!snap.exists) return null;
     const data = snap.data() as Partial<StoredUserDoc> | undefined;
@@ -501,14 +533,25 @@ export class FirestoreUserRepository implements UserRepository {
 
   async updateDisplayName(userIdOrEmail: string, displayName: string): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
+    if (!key || !isValidEmailFormat(key)) return null;
+    const db = getFirestoreDb();
+    if (!db) throw new Error("Firestore no configurado");
     const ref = this.col().doc(key);
-    const snap = await ref.get();
-    if (!snap.exists) return null;
-    const data = snap.data() as Partial<StoredUserDoc> | undefined;
     const clean = sanitizeDisplayName(displayName);
-    if (!clean) return toProfileRecord({ ...(data ?? {}), userId: snap.id });
-    await ref.set({ displayName: clean, username: clean, updatedAt: nowIso() }, { merge: true });
-    return toProfileRecord({ ...(data ?? {}), userId: snap.id, displayName: clean, username: clean });
+
+    const updated = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const data = snap.data() as Partial<StoredUserDoc> | undefined;
+      if (!clean || clean === data?.displayName) {
+        return toProfileRecord({ ...(data ?? {}), userId: snap.id });
+      }
+      tx.set(ref, { displayName: clean, username: clean, updatedAt: nowIso() }, { merge: true });
+      return toProfileRecord({ ...(data ?? {}), userId: snap.id, displayName: clean, username: clean });
+    });
+
+    if (updated) this.invalidateLeaderboardCache();
+    return updated;
   }
 
   async updateAppearance(
@@ -517,13 +560,23 @@ export class FirestoreUserRepository implements UserRepository {
     options?: { readonly allowExclusive?: boolean },
   ): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
+    if (!key || !isValidEmailFormat(key)) return null;
+    const db = getFirestoreDb();
+    if (!db) throw new Error("Firestore no configurado");
     const ref = this.col().doc(key);
-    const snap = await ref.get();
-    if (!snap.exists) return null;
     const clean = sanitizeAppearance(appearance, { allowExclusive: options?.allowExclusive === true });
-    await ref.set({ appearance: clean, updatedAt: nowIso() }, { merge: true });
-    const data = snap.data() as Partial<StoredUserDoc> | undefined;
-    return toProfileRecord({ ...(data ?? {}), userId: snap.id, appearance: clean });
+
+    return db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const data = snap.data() as Partial<StoredUserDoc> | undefined;
+      const existingAppearance = sanitizeAppearance(data?.appearance, { allowExclusive: options?.allowExclusive === true });
+      if (JSON.stringify(existingAppearance) === JSON.stringify(clean)) {
+        return toProfileRecord({ ...(data ?? {}), userId: snap.id, appearance: existingAppearance });
+      }
+      tx.set(ref, { appearance: clean, updatedAt: nowIso() }, { merge: true });
+      return toProfileRecord({ ...(data ?? {}), userId: snap.id, appearance: clean });
+    });
   }
 
   async setBanStatus(
@@ -531,39 +584,46 @@ export class FirestoreUserRepository implements UserRepository {
     params: { readonly banned: boolean; readonly banReason?: string },
   ): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(userIdOrEmail);
-    if (!key) return null;
+    if (!key || !isValidEmailFormat(key)) return null;
+    const db = getFirestoreDb();
+    if (!db) throw new Error("Firestore no configurado");
     const ref = this.col().doc(key);
-    const snap = await ref.get();
     const now = nowIso();
     const banned = params.banned === true;
     const banReason = banned ? (params.banReason ?? "").trim().slice(0, 200) : "";
 
-    if (!snap.exists) {
-      if (!banned) return null;
-      const created = buildStoredDoc({
-        email: key,
-        displayName: extractMatricula(key) || "Estudiante ITLA",
-        xp: 0,
-        banned: true,
-        banReason,
-        bannedAt: now,
-        stats: createDefaultPersistentUserStats(),
-        createdAt: now,
-        updatedAt: now,
-      });
-      await ref.set(created);
-      return toProfileRecord(created);
-    }
+    const updated = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        if (!banned) return null;
+        const created = buildStoredDoc({
+          email: key,
+          displayName: extractMatricula(key) || "Estudiante ITLA",
+          xp: 0,
+          banned: true,
+          banReason,
+          bannedAt: now,
+          stats: createDefaultPersistentUserStats(),
+          createdAt: now,
+          updatedAt: now,
+        });
+        tx.set(ref, created);
+        return toProfileRecord(created);
+      }
 
-    const data = snap.data() as Partial<StoredUserDoc> | undefined;
-    const patch = {
-      banned,
-      banReason,
-      bannedAt: banned ? now : "",
-      updatedAt: now,
-    };
-    await ref.set(patch, { merge: true });
-    return toProfileRecord({ ...(data ?? {}), ...patch, userId: snap.id });
+      const data = snap.data() as Partial<StoredUserDoc> | undefined;
+      const patch = {
+        banned,
+        banReason,
+        bannedAt: banned ? now : "",
+        updatedAt: now,
+      };
+      tx.set(ref, patch, { merge: true });
+      return toProfileRecord({ ...(data ?? {}), ...patch, userId: snap.id });
+    });
+
+    if (updated) this.invalidateLeaderboardCache();
+    return updated;
   }
 
   async getBannedUsers(): Promise<BannedAccountSummary[]> {
@@ -576,14 +636,22 @@ export class FirestoreUserRepository implements UserRepository {
 
   async applyMatchResult(input: MatchResultInput): Promise<UserProfileRecord | null> {
     const key = normalizeEmail(input.email || input.userId);
-    if (!key) return null;
+    if (!key || !isValidEmailFormat(key)) return null;
     const db = getFirestoreDb();
     if (!db) throw new Error("Firestore no configurado");
     const ref = this.col().doc(key);
 
     const result = await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
-      const base = snap.exists ? (snap.data() as Partial<StoredUserDoc>) : null;
+      const rawData = snap.exists ? (snap.data() as Record<string, unknown>) : null;
+      const base = rawData as Partial<StoredUserDoc> | null;
+      const recentMatchIds = Array.isArray(rawData?.recentMatchIds)
+        ? rawData.recentMatchIds.filter((id): id is string => typeof id === "string")
+        : [];
+      if (input.matchId && recentMatchIds.includes(input.matchId) && base) {
+        return { ...(base as StoredUserDoc), userId: key };
+      }
+
       const prevStats = normalizeStats(base?.stats, {
         totalKills: typeof base?.totalKills === "number" ? base.totalKills : undefined,
         totalDeaths: typeof base?.totalDeaths === "number" ? base.totalDeaths : undefined,
@@ -616,10 +684,12 @@ export class FirestoreUserRepository implements UserRepository {
         createdAt: typeof base?.createdAt === "string" ? base.createdAt : now,
         updatedAt: now,
       });
-      tx.set(ref, next, { merge: true });
+      const nextRecent = input.matchId ? [...recentMatchIds, input.matchId].slice(-25) : recentMatchIds;
+      tx.set(ref, { ...next, ...(nextRecent.length > 0 ? { recentMatchIds: nextRecent } : {}) }, { merge: true });
       return next;
     });
 
+    this.invalidateLeaderboardCache();
     return toProfileRecord(result);
   }
 
@@ -627,13 +697,30 @@ export class FirestoreUserRepository implements UserRepository {
     limit = DEFAULT_LEADERBOARD_LIMIT,
     currentUserIdOrEmail?: string | null,
   ): Promise<LeaderboardResponse> {
-    const snap = await this.col().get();
-    const profiles: UserProfileRecord[] = [];
-    for (const doc of snap.docs) {
-      const data = doc.data() as Partial<StoredUserDoc>;
-      const email = normalizeEmail(typeof data.email === "string" ? data.email : "");
-      if (!email) continue;
-      profiles.push(toProfileRecord({ ...data, userId: doc.id, email }));
+    const now = Date.now();
+    if (!this.leaderboardCache || now - this.leaderboardCache.fetchedAtMs >= FirestoreUserRepository.LEADERBOARD_CACHE_TTL_MS) {
+      let snap;
+      try {
+        snap = await this.col().orderBy("totalPoints", "desc").limit(500).get();
+      } catch {
+        snap = await this.col().get();
+      }
+      const profiles: UserProfileRecord[] = [];
+      for (const doc of snap.docs) {
+        const data = doc.data() as Partial<StoredUserDoc>;
+        if (data.banned === true) continue;
+        const email = normalizeEmail(typeof data.email === "string" ? data.email : "");
+        if (!email) continue;
+        profiles.push(toProfileRecord({ ...data, userId: doc.id, email }));
+      }
+      this.leaderboardCache = { fetchedAtMs: now, profiles };
+    }
+
+    const profiles = [...this.leaderboardCache.profiles];
+    const target = currentUserIdOrEmail ? normalizeEmail(currentUserIdOrEmail) : "";
+    if (target && isValidEmailFormat(target) && !profiles.some((p) => normalizeEmail(p.email) === target)) {
+      const me = await this.getUserByEmail(target);
+      if (me && !me.banned) profiles.push(me);
     }
     return buildLeaderboardResponse(profiles, limit, currentUserIdOrEmail);
   }
@@ -644,7 +731,7 @@ export class FirestoreUserRepository implements UserRepository {
   ): Promise<{ readonly killer: HeadToHeadRecord; readonly victim: HeadToHeadRecord } | null> {
     const killerKey = normalizeEmail(killerEmail);
     const victimKey = normalizeEmail(victimEmail);
-    if (!killerKey || !victimKey || killerKey === victimKey) return null;
+    if (!killerKey || !victimKey || killerKey === victimKey || !isValidEmailFormat(killerKey) || !isValidEmailFormat(victimKey)) return null;
     const db = getFirestoreDb();
     if (!db) throw new Error("Firestore no configurado");
 
@@ -674,7 +761,7 @@ export class FirestoreUserRepository implements UserRepository {
 
   async getHeadToHead(email: string): Promise<Record<string, HeadToHeadRecord>> {
     const key = normalizeEmail(email);
-    if (!key) return {};
+    if (!key || !isValidEmailFormat(key)) return {};
     const snap = await this.col().doc(key).collection("head_to_head").get();
     const out: Record<string, HeadToHeadRecord> = {};
     for (const doc of snap.docs) {

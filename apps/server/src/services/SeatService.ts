@@ -7,6 +7,7 @@ import {
   clampToMapBounds,
   findNearestSeatPoint,
   getSeatFloorY,
+  hasSeatLineOfSight,
   resolveCampusCollisions,
   resolveWalkableGroundY,
   type AnimState,
@@ -26,6 +27,7 @@ export interface SeatPlayerLike {
   healingUntil: number;
   crouch: boolean;
   dodge: boolean;
+  dodgeUntil?: number;
   seatedSeatId: string;
   animState: AnimState;
 }
@@ -59,21 +61,68 @@ export function standUpFromSeat(
   }
 
   if (options.nudgeForward) {
-    const seat = SEAT_POINTS_BY_ID[prevSeatId];
+    const seat = Object.hasOwn(SEAT_POINTS_BY_ID, prevSeatId) ? SEAT_POINTS_BY_ID[prevSeatId] : undefined;
     const yaw = seat ? seat.facingYaw : player.rotY;
     // Dirección frontal del avatar en Three.js (yaw=0 mira hacia -Z): (-sin, -cos).
     const fx = -Math.sin(yaw);
     const fz = -Math.cos(yaw);
+    const rx = fz;
+    const rz = -fx;
     const baseY = seat ? getSeatFloorY(seat) : player.y;
     const isBleacher = Boolean(seat && seat.zone.endsWith("_Gradas"));
     const stepForward = isBleacher ? 0.55 : 0.68;
-    const desiredX = player.x + fx * stepForward;
-    const desiredZ = player.z + fz * stepForward;
-    const resolved = resolveCampusCollisions(desiredX, baseY, desiredZ, PLAYER_RADIUS, PLAYER_HEIGHT);
-    const bounded = clampToMapBounds(resolved.x, resolved.z);
-    player.x = bounded.x;
-    player.y = isBleacher ? resolveWalkableGroundY(bounded.x, baseY + 0.15, bounded.z) : baseY;
-    player.z = bounded.z;
+
+    const offsets: ReadonlyArray<readonly [number, number]> = isBleacher
+      ? [
+          [fx * 0.55, fz * 0.55],
+          [rx * 0.6, rz * 0.6],
+          [-rx * 0.6, -rz * 0.6],
+          [-fx * 0.55, -fz * 0.55],
+        ]
+      : [
+          [fx * stepForward, fz * stepForward],
+          [fx * 0.55, fz * 0.55],
+          [-fx * 0.55, -fz * 0.55],
+          [-fx * 0.68, -fz * 0.68],
+          [rx * 0.65, rz * 0.65],
+          [-rx * 0.65, -rz * 0.65],
+          [fx * 0.4, fz * 0.4],
+          [-fx * 0.4, -fz * 0.4],
+        ];
+
+    let chosen: { x: number; y: number; z: number } | null = null;
+    for (const [dx, dz] of offsets) {
+      const clamped = clampToMapBounds(player.x + dx, player.z + dz);
+      const rawGroundY = resolveWalkableGroundY(clamped.x, baseY + 0.15, clamped.z);
+      // Piso 1 interior (0.08 m) no está listado en WALKABLE_SURFACES y devuelve 0; conservar `baseY` allí.
+      const gy =
+        !isBleacher && seat?.zone !== "E4_Auditorio_4" && rawGroundY === 0 && baseY > 0 && baseY <= 0.12
+          ? baseY
+          : rawGroundY;
+      if (Math.abs(gy - baseY) > 0.46) continue;
+      if (resolveCampusCollisions(clamped.x, gy, clamped.z, PLAYER_RADIUS, PLAYER_HEIGHT).collided) continue;
+      if (seat && !hasSeatLineOfSight(clamped.x, gy, clamped.z, seat)) continue;
+      chosen = { x: clamped.x, y: gy, z: clamped.z };
+      break;
+    }
+
+    if (chosen) {
+      player.x = chosen.x;
+      player.y = chosen.y;
+      player.z = chosen.z;
+    } else {
+      const desiredX = player.x + fx * stepForward;
+      const desiredZ = player.z + fz * stepForward;
+      const resolved = resolveCampusCollisions(desiredX, baseY, desiredZ, PLAYER_RADIUS, PLAYER_HEIGHT);
+      const bounded = clampToMapBounds(resolved.x, resolved.z);
+      const rawFallbackY = resolveWalkableGroundY(bounded.x, baseY + 0.15, bounded.z);
+      player.x = bounded.x;
+      player.y =
+        !isBleacher && seat?.zone !== "E4_Auditorio_4" && rawFallbackY === 0 && baseY > 0 && baseY <= 0.12
+          ? baseY
+          : rawFallbackY;
+      player.z = bounded.z;
+    }
     player.velocityY = 0;
     player.grounded = true;
   }
@@ -124,7 +173,7 @@ export function toggleSeat(params: {
 
   let seat: SeatPoint | undefined;
   if (trimmedId) {
-    seat = SEAT_POINTS_BY_ID[trimmedId];
+    seat = Object.hasOwn(SEAT_POINTS_BY_ID, trimmedId) ? SEAT_POINTS_BY_ID[trimmedId] : undefined;
     if (!seat) {
       return { ok: false, code: "SEAT_NOT_FOUND", reason: "Asiento no encontrado." };
     }
@@ -143,8 +192,17 @@ export function toggleSeat(params: {
   const seatFloorY = getSeatFloorY(seat);
   const distXZ = Math.hypot(seat.x - player.x, seat.z - player.z);
   const diffY = Math.abs(player.y - seatFloorY);
-  if (distXZ > SEAT_INTERACT_MAX_DISTANCE_M || diffY > SEAT_MAX_FLOOR_DIFF_M) {
+  if (
+    !Number.isFinite(distXZ) ||
+    !Number.isFinite(diffY) ||
+    distXZ > SEAT_INTERACT_MAX_DISTANCE_M ||
+    diffY > SEAT_MAX_FLOOR_DIFF_M
+  ) {
     return { ok: false, code: "SEAT_TOO_FAR", reason: `Acércate a ${SEAT_INTERACT_MAX_DISTANCE_M} m o menos del asiento.` };
+  }
+
+  if (!hasSeatLineOfSight(player.x, seatFloorY, player.z, seat)) {
+    return { ok: false, code: "SEAT_BLOCKED", reason: "No hay paso directo hacia ese asiento." };
   }
 
   const owner = occupiedSeats.get(seat.id);
@@ -167,6 +225,7 @@ export function toggleSeat(params: {
   player.grounded = true;
   player.crouch = false;
   player.dodge = false;
+  player.dodgeUntil = 0;
   player.animState = "seated";
 
   return { ok: true, action: "SIT", seat };

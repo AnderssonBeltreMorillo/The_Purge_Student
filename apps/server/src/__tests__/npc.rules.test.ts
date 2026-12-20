@@ -162,7 +162,7 @@ describe("NPC server rules", () => {
       werner_olmos: { x: -3, y: 0, z: 90 },
       virginia_mercedes_rymer: { x: -70, y: 0, z: 101 },
       rosy_navarro: { x: -3, y: 0, z: 32 },
-      chofer: { x: -56, y: 0, z: 132 },
+      chofer: { x: -51.5, y: 0, z: 129.8 },
     } as const;
     for (const [model, spawn] of Object.entries(expected)) {
       expect(NPC_CATALOG[model as keyof typeof expected].spawn).toEqual(spawn);

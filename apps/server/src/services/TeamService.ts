@@ -252,6 +252,43 @@ export function disconnectFromTeams(params: {
   return ready;
 }
 
+/** Permite a un estudiante humano salir de su equipo en LOBBY_BUS (evita soft-lock en 1 bando). */
+export function leaveTeamInLobby(params: {
+  teams: Map<string, TeamLike>;
+  players: Map<string, TeamPlayerLike>;
+  proposals: Map<string, MergeProposalLike>;
+  sessionId: string;
+  phase: GamePhase;
+}): TeamServiceResult<{ readyProposalIds: string[]; previousTeamId: string }> {
+  const { teams, players, proposals, sessionId, phase } = params;
+  if (phase !== "LOBBY_BUS") {
+    return { ok: false, reason: "Solo puedes salir del equipo durante el lobby del autobús." };
+  }
+  const player = players.get(sessionId);
+  if (!player || player.npcModel) {
+    return { ok: false, reason: "Jugador no encontrado." };
+  }
+  if (!player.teamId) {
+    return { ok: false, reason: "No perteneces a ningún equipo." };
+  }
+  const previousTeamId = player.teamId;
+  const readyProposalIds: string[] = [];
+  for (const [id, proposal] of proposals) {
+    if (proposal.requesterSessionId === sessionId) {
+      proposals.delete(id);
+      continue;
+    }
+    const other = (member: string) => member !== sessionId;
+    proposal.pendingVoterIds = proposal.pendingVoterIds.filter(other);
+    proposal.acceptedIds = proposal.acceptedIds.filter(other);
+    proposal.rejectedIds = proposal.rejectedIds.filter(other);
+    if (!proposal.pendingVoterIds.length) readyProposalIds.push(id);
+  }
+  detachPlayer(teams, players, sessionId);
+  pruneIncompleteTeams(teams, players, proposals);
+  return { ok: true, value: { readyProposalIds, previousTeamId } };
+}
+
 export function createMergeProposal(params: {
   proposals: Map<string, MergeProposalLike>;
   teams: Map<string, TeamLike>;
@@ -309,12 +346,10 @@ export function createMergeProposal(params: {
     return { ok: false, reason: `No se puede fusionar: máximo ${MAX_TEAM_SIZE} jugadores por equipo.` };
   }
 
-  const pending = isDirectNpcRecruit
-    ? sideA.filter((id) => {
-        const member = players.get(id);
-        return id !== requesterSessionId && Boolean(member && member.isAlive && !member.npcModel);
-      })
-    : [...unique].filter((id) => id !== requesterSessionId && !players.get(id)?.npcModel);
+  const pending = [...unique].filter((id) => {
+    const member = players.get(id);
+    return id !== requesterSessionId && Boolean(member && member.isAlive && !member.npcModel);
+  });
   const proposal: MergeProposalLike = {
     id: `merge_${now}_${requesterSessionId}`,
     kind: isDirectNpcRecruit ? "NPC_RECRUIT" : "MERGE",
@@ -460,16 +495,36 @@ export function resolveMergeProposal(params: {
   const oldTeams = new Set(accepted.map((id) => players.get(id)!.teamId));
   if (oldTeams.size === 1 && !oldTeams.has("")) return { mergedTeamId: null, affectedIds };
 
+  // Conserva también a compañeros humanos caídos de los equipos que se fusionan (sin obligarlos a votar).
+  const deadHumanTeammates: string[] = [];
+  for (const tid of oldTeams) {
+    if (!tid) continue;
+    const oldTeam = teams.get(tid);
+    if (!oldTeam) continue;
+    for (const memberId of oldTeam.memberSessionIds) {
+      const member = players.get(memberId);
+      if (member && !member.isAlive && !member.npcModel && !accepted.includes(memberId)) {
+        deadHumanTeammates.push(memberId);
+      }
+    }
+  }
+  const mergedMembers = [...accepted, ...deadHumanTeammates];
+  for (const id of deadHumanTeammates) {
+    if (!affectedIds.includes(id)) affectedIds.push(id);
+  }
+
   let balance = 0;
   for (const id of oldTeams) balance += teams.get(id)?.points ?? 0;
-  for (const id of accepted) detachPlayer(teams, players, id);
-  const team = createTeam(teams, accepted, reserved);
+  for (const id of mergedMembers) detachPlayer(teams, players, id);
+  const team = createTeam(teams, mergedMembers, reserved);
   team.points = balance;
-  for (const id of accepted) {
+  for (const id of mergedMembers) {
     const player = players.get(id)!;
     player.teamId = team.id;
     player.teamsFormedCount += 1;
-    if (phase === "PURGE_ACTIVE") player.immunityUntil = Math.max(player.immunityUntil, now + TEAM_MERGE_IMMUNITY_MS);
+    if (phase === "PURGE_ACTIVE" && player.isAlive) {
+      player.immunityUntil = Math.max(player.immunityUntil, now + TEAM_MERGE_IMMUNITY_MS);
+    }
   }
   return { mergedTeamId: team.id, affectedIds };
 }

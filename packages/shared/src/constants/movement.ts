@@ -51,8 +51,8 @@ export function sanitizeAxis(value: unknown): number {
 
 /** Normaliza yaw a número finito. */
 export function sanitizeYaw(value: unknown, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return value;
+  if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 1e6) return fallback;
+  return Math.atan2(Math.sin(value), Math.cos(value));
 }
 
 export function sanitizeInput(input: Partial<PlayerInputPayload> | null | undefined): PlayerInputPayload {
@@ -209,8 +209,27 @@ export function projectMotion(
     y = groundY;
   }
 
+  let finalX = bounded.x;
+  let finalZ = bounded.z;
+  let collided = resolved.collided;
+  if (Math.abs(y - player.y) > 0.05 && colliders === CAMPUS_COLLIDERS) {
+    const resolvedAtNewY = resolveCampusCollisions(
+      finalX,
+      y,
+      finalZ,
+      PLAYER_RADIUS,
+      PLAYER_HEIGHT,
+      colliders,
+      ALL_ORIENTED_COLLIDERS,
+    );
+    const clampedAtNewY = clampToMapBounds(resolvedAtNewY.x, resolvedAtNewY.z);
+    finalX = clampedAtNewY.x;
+    finalZ = clampedAtNewY.z;
+    collided = collided || resolvedAtNewY.collided;
+  }
+
   return {
-    x: bounded.x, y, z: bounded.z, rotY: yaw, velocityY, grounded,
-    collided: resolved.collided, rejectedTeleport: limited.rejectedTeleport,
+    x: finalX, y, z: finalZ, rotY: yaw, velocityY, grounded,
+    collided, rejectedTeleport: limited.rejectedTeleport,
   };
 }

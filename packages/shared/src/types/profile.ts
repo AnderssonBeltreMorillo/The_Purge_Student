@@ -181,7 +181,8 @@ export function buildLeaderboardResponse(
 ): LeaderboardResponse {
   const safeLimit = Math.max(1, Math.min(MAX_LEADERBOARD_LIMIT, Math.floor(Number.isFinite(limit) ? limit : DEFAULT_LEADERBOARD_LIMIT)));
   const target = currentUserIdOrEmail ? normalizeEmail(currentUserIdOrEmail) : "";
-  const sorted = [...profiles].sort((a, b) =>
+  const eligible = profiles.filter((p) => !p.banned);
+  const sorted = [...eligible].sort((a, b) =>
     compareRankable(
       { points: a.totalPoints, kills: a.totalKills, deaths: a.totalDeaths, xp: a.xp },
       { points: b.totalPoints, kills: b.totalKills, deaths: b.totalDeaths, xp: b.xp },

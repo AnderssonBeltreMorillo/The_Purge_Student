@@ -16,6 +16,7 @@ import {
   PLAYER_HEIGHT,
   PLAYER_RADIUS,
   getItemDefinition,
+  getNpcWeaponCooldownMs,
   isItemId,
   POINTS_PER_INDIVIDUAL_KILL,
   POINTS_PER_TEAM_KILL,
@@ -193,18 +194,35 @@ export function resolveAttackTarget<T extends Combatant>(
       : attacker.allowUnarmedMagic
         ? OWNER_MAGIC_ATTACK_RANGE_M
         : 0;
-  let nearest: T | null = null;
-  let bestDistance = range ?? 0;
-  for (const p of players) {
-    if (targetSessionId) {
-      if (p.sessionId === targetSessionId) return p;
-      continue;
-    }
-    if (!p.isAlive || p.sessionId === attacker.sessionId || (p.teamId && p.teamId === attacker.teamId)) continue;
+  const maxRange = range ?? 0;
+  if (maxRange <= 0) return null;
+
+  const isValidTarget = (p: T): boolean => {
+    if (!p.isAlive || p.sessionId === attacker.sessionId || (p.teamId && p.teamId === attacker.teamId)) return false;
     const distance = Math.hypot(p.x - attacker.x, p.y - attacker.y, p.z - attacker.z);
-    if (distance > bestDistance || !isInFront(attacker, p) || !hasAttackLineOfSight(attacker, p)) continue;
-    nearest = p;
-    bestDistance = distance;
+    return distance <= maxRange && isInFront(attacker, p) && hasAttackLineOfSight(attacker, p);
+  };
+
+  if (targetSessionId) {
+    for (const p of players) {
+      if (p.sessionId === targetSessionId) {
+        if (isValidTarget(p)) return p;
+        // Al lanzar un proyectil contra un objetivo inválido/fuera de alcance, lanzar al frente en vez de bloquear.
+        if (throwStone) return null;
+        break;
+      }
+    }
+  }
+
+  let nearest: T | null = null;
+  let bestDistance = maxRange;
+  for (const p of players) {
+    if (!isValidTarget(p)) continue;
+    const distance = Math.hypot(p.x - attacker.x, p.y - attacker.y, p.z - attacker.z);
+    if (distance <= bestDistance) {
+      nearest = p;
+      bestDistance = distance;
+    }
   }
   return nearest;
 }
@@ -252,6 +270,7 @@ export function performAttack(params: {
   if (phase !== "PURGE_ACTIVE") return { ok: false, reason: "Solo puedes atacar durante la Purga Activa." };
   if (!attacker.isAlive) return { ok: false, reason: "No puedes atacar estando eliminado." };
   if ((attacker.immunityUntil ?? 0) > now) return { ok: false, reason: "Tienes inmunidad temporal tras la fusión." };
+  if ((attacker.dodgeUntil ?? 0) > now) return { ok: false, reason: "No puedes atacar mientras esquivas." };
   if (attacker.healingUntil > 0) return { ok: false, reason: "Cancela la curación para atacar." };
   if (now < attacker.attackReadyAt) return { ok: false, reason: "Ataque en cooldown." };
 
@@ -292,7 +311,11 @@ export function performAttack(params: {
 
   // Incluso un fallo consume el enfriamiento del arma usada, no el de la siguiente.
   attacker.lastAttackAt = now;
-  attacker.attackReadyAt = now + Math.round(baseCooldownMs * getNpcAttackCooldownMultiplier(attacker));
+  const attackCooldownMs =
+    attacker.npcModel && weapon
+      ? getNpcWeaponCooldownMs(attacker.npcModel, attacker.teamId, weapon.id, attacker.leaderLevel ?? 1)
+      : Math.round(baseCooldownMs * getNpcAttackCooldownMultiplier(attacker));
+  attacker.attackReadyAt = now + attackCooldownMs;
   const result: AttackResult = { ok: true, killed: false, attackStyle, comboStep: nextComboStep };
   if (throwStone && weapon) {
     const dx = target ? target.x - attacker.x : -Math.sin(attacker.rotY) * range;
@@ -353,6 +376,9 @@ export function performOwnerAreaAttack(params: {
   if ((attacker.immunityUntil ?? 0) > now) {
     return { ok: false, code: "IMMUNE", reason: "Tienes inmunidad temporal tras la fusión.", hits: [] };
   }
+  if ((attacker.dodgeUntil ?? 0) > now) {
+    return { ok: false, code: "DODGING", reason: "No puedes usar la onda expansiva mientras esquivas.", hits: [] };
+  }
   if (attacker.healingUntil > 0) {
     return { ok: false, code: "HEALING", reason: "Cancela la curación para usar la onda expansiva.", hits: [] };
   }
@@ -373,9 +399,11 @@ export function performOwnerAreaAttack(params: {
     if ((target.immunityUntil ?? 0) > now) continue;
 
     const dx = target.x - attacker.x;
+    const dy = target.y - attacker.y;
     const dz = target.z - attacker.z;
-    const dist = Math.hypot(dx, target.y - attacker.y, dz);
+    const dist = Math.hypot(dx, dy, dz);
     if (dist > OWNER_AREA_ATTACK_RADIUS_M) continue;
+    if (Math.abs(dy) > 2.2 || !hasAttackLineOfSight(attacker, target)) continue;
 
     const hitResult: AttackResult = { ok: true, killed: false, attackStyle: "magic_area" };
     if ((target.dodgeUntil ?? 0) > now) {

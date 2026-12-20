@@ -58,6 +58,7 @@ export const CLIENT_MESSAGES = {
   // Fase 4 - Equipos / Match
   TEAM_MERGE_REQUEST: "team_merge_request",
   TEAM_MERGE_VOTE: "team_merge_vote",
+  TEAM_LEAVE: "team_leave",
   REVIVE_TEAMMATE_REQUEST: "revive_teammate_request",
   DEBUG_SKIP_PHASE: "debug_skip_phase",
   RESET_MATCH_REQUEST: "reset_match_request",

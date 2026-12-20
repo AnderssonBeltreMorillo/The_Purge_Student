@@ -24,14 +24,28 @@ describe("Control autoritativo de la sala", () => {
     expect(room.state.phase).toBe("PRE_PURGE");
   });
 
-  it("habilita los dos atajos solo con el valor exacto true", async () => {
+  it("habilita los dos atajos solo para admins verificados con ALLOW_DEBUG_COMMANDS=true y nunca en producción", async () => {
     vi.stubEnv("ALLOW_DEBUG_COMMANDS", "true");
-    const { room, send } = await roomHarness(["a", "b"]);
+    vi.stubEnv("ADMIN_EMAILS", "a@itla.edu.do,b@itla.edu.do");
+    const { room, send, clients } = await roomHarness(["a", "b", "c"]);
     room.state.phase = "PRE_PURGE";
+
+    // No admin es rechazado incluso con ALLOW_DEBUG_COMMANDS="true"
+    send("c", C.DEBUG_START_PURGE);
+    expect(room.state.phase).toBe("PRE_PURGE");
+    expect(clients.get("c")!.send).toHaveBeenCalledWith(S.ERROR, expect.objectContaining({ code: "FORBIDDEN" }));
+
+    // Admins verificados funcionan fuera de producción
     send("a", C.DEBUG_START_PURGE);
     expect(room.state.phase).toBe("PURGE_ACTIVE");
     send("b", C.DEBUG_SKIP_PHASE);
     expect(room.state.phase).toBe("PURGE_PAUSE");
+
+    // En producción quedan estrictamente deshabilitados aunque sea admin
+    vi.stubEnv("NODE_ENV", "production");
+    send("a", C.DEBUG_SKIP_PHASE);
+    expect(room.state.phase).toBe("PURGE_PAUSE");
+    expect(clients.get("a")!.send).toHaveBeenCalledWith(S.ERROR, expect.objectContaining({ code: "FORBIDDEN" }));
   });
 
   it("solo el primer conectado que sigue en la sala puede reiniciar y solo al final", async () => {

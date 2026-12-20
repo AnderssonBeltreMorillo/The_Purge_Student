@@ -33,60 +33,114 @@ interface Memory {
 }
 
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
-const ground = ({ x, z }: Vec3): Vec3 => ({ x, y: 0.6, z });
-const canWalk = (a: Vec3, b: Vec3) => campusSegmentFraction(ground(a), ground(b), PLAYER_RADIUS) === 1;
+const actorGround = ({ x, y, z }: Vec3): Vec3 => ({ x, y: y + 0.6, z });
+const canWalk = (a: Vec3, b: Vec3) => campusSegmentFraction(actorGround(a), actorGround(b), PLAYER_RADIUS) === 1;
 
-// Rejilla inmutable compartida entre salas, construida a partir de las mismas
-// paredes (AABB + OBB) y 394 muebles de MovementService. Cada celda reserva el diámetro del actor.
+// Rejillas de navegación por banda vertical compartidas entre salas, construidas a partir
+// de AABBs, muros OBB y muebles de cada piso. Cada celda reserva el diámetro del actor.
 const cell = 2 * PLAYER_RADIUS;
 const cols = Math.floor((MAP_BOUNDS.max.x - MAP_BOUNDS.min.x) / cell);
 const rows = Math.floor((MAP_BOUNDS.max.z - MAP_BOUNDS.min.z) / cell);
-const blocked = new Uint8Array(cols * rows);
-const point = (id: number): Vec3 => ({
-  x: MAP_BOUNDS.min.x + (id % cols + .5) * cell, y: 0.6,
-  z: MAP_BOUNDS.min.z + (Math.floor(id / cols) + .5) * cell,
-});
 const column = (x: number) => Math.floor((x - MAP_BOUNDS.min.x) / cell);
 const row = (z: number) => Math.floor((z - MAP_BOUNDS.min.z) / cell);
-for (const { min, max } of CAMPUS_COLLIDERS) {
-  if (min.y > 1.6 || max.y < 0.1) continue;
-  const left = Math.max(0, column(min.x - PLAYER_RADIUS));
-  const right = Math.min(cols - 1, column(max.x + PLAYER_RADIUS));
-  for (let r = Math.max(0, row(min.z - PLAYER_RADIUS)); r <= Math.min(rows - 1, row(max.z + PLAYER_RADIUS)); r++) {
-    blocked.fill(1, r * cols + left, r * cols + right + 1);
-  }
+
+type NavBandId = 0 | 1 | 2 | 3;
+interface NavGrid {
+  readonly band: NavBandId;
+  readonly footY: number;
+  readonly blocked: Uint8Array;
 }
-for (const obb of ALL_ORIENTED_COLLIDERS) {
-  const minY = obb.y - obb.height * 0.5;
-  const maxY = obb.y + obb.height * 0.5;
-  if (minY > 1.6 || maxY < 0.1) continue;
-  const rad = Math.hypot(obb.width * 0.5, obb.depth * 0.5) + PLAYER_RADIUS + cell;
-  const left = Math.max(0, column(obb.x - rad));
-  const right = Math.min(cols - 1, column(obb.x + rad));
-  const top = Math.max(0, row(obb.z - rad));
-  const bottom = Math.min(rows - 1, row(obb.z + rad));
-  for (let r = top; r <= bottom; r++) {
-    const pz = MAP_BOUNDS.min.z + (r + 0.5) * cell;
-    const base = r * cols;
-    for (let c = left; c <= right; c++) {
-      if (blocked[base + c]) continue;
-      const px = MAP_BOUNDS.min.x + (c + 0.5) * cell;
-      if (circleIntersectsOBB(px, pz, PLAYER_RADIUS, obb)) blocked[base + c] = 1;
+
+const BAND_SPECS: Readonly<Record<NavBandId, { readonly minY: number; readonly maxY: number; readonly footY: number }>> = {
+  0: { minY: 0.1, maxY: 1.6, footY: 0 },
+  1: { minY: 3.68, maxY: 5.18, footY: 3.58 },
+  2: { minY: 4.38, maxY: 5.88, footY: 4.28 },
+  3: { minY: 7.18, maxY: 8.68, footY: 7.08 },
+};
+
+function floorBandForY(y: number): NavBandId {
+  if (y < 2.6) return 0;
+  if (y < 4.05) return 1;
+  if (y < 6.2) return 2;
+  return 3;
+}
+
+const navGridCache = new Map<NavBandId, NavGrid>();
+
+function buildNavGrid(band: NavBandId): NavGrid {
+  const { minY: bandMinY, maxY: bandMaxY, footY } = BAND_SPECS[band];
+  const blocked = new Uint8Array(cols * rows);
+  for (const { min, max } of CAMPUS_COLLIDERS) {
+    if (min.y > bandMaxY || max.y < bandMinY) continue;
+    const left = Math.max(0, column(min.x - PLAYER_RADIUS));
+    const right = Math.min(cols - 1, column(max.x + PLAYER_RADIUS));
+    for (let r = Math.max(0, row(min.z - PLAYER_RADIUS)); r <= Math.min(rows - 1, row(max.z + PLAYER_RADIUS)); r++) {
+      blocked.fill(1, r * cols + left, r * cols + right + 1);
     }
   }
+  for (const obb of ALL_ORIENTED_COLLIDERS) {
+    const minY = obb.y - obb.height * 0.5;
+    const maxY = obb.y + obb.height * 0.5;
+    if (minY > bandMaxY || maxY < bandMinY) continue;
+    const rad = Math.hypot(obb.width * 0.5, obb.depth * 0.5) + PLAYER_RADIUS + cell;
+    const left = Math.max(0, column(obb.x - rad));
+    const right = Math.min(cols - 1, column(obb.x + rad));
+    const top = Math.max(0, row(obb.z - rad));
+    const bottom = Math.min(rows - 1, row(obb.z + rad));
+    for (let r = top; r <= bottom; r++) {
+      const pz = MAP_BOUNDS.min.z + (r + 0.5) * cell;
+      const base = r * cols;
+      for (let c = left; c <= right; c++) {
+        if (blocked[base + c]) continue;
+        const px = MAP_BOUNDS.min.x + (c + 0.5) * cell;
+        if (circleIntersectsOBB(px, pz, PLAYER_RADIUS, obb)) blocked[base + c] = 1;
+      }
+    }
+  }
+  return { band, footY, blocked };
 }
-const patrol = SPAWN_LOOT_POINTS.filter((p) => !blocked[row(p.z) * cols + column(p.x)]);
 
-function nearestCell(p: Vec3): number {
+function getNavGrid(y: number): NavGrid {
+  const band = floorBandForY(y);
+  let grid = navGridCache.get(band);
+  if (!grid) {
+    grid = buildNavGrid(band);
+    navGridCache.set(band, grid);
+  }
+  return grid;
+}
+
+const point = (id: number, footY: number): Vec3 => ({
+  x: MAP_BOUNDS.min.x + (id % cols + .5) * cell, y: footY,
+  z: MAP_BOUNDS.min.z + (Math.floor(id / cols) + .5) * cell,
+});
+
+const basePatrol = SPAWN_LOOT_POINTS.filter(
+  (p) => p.y < 2.6 && !getNavGrid(0).blocked[row(p.z) * cols + column(p.x)],
+);
+const patrolByBand: Readonly<Record<NavBandId, readonly Vec3[]>> = {
+  0: basePatrol,
+  1: SPAWN_LOOT_POINTS.filter((p) => floorBandForY(p.y) === 1 && !getNavGrid(p.y).blocked[row(p.z) * cols + column(p.x)]),
+  2: SPAWN_LOOT_POINTS.filter((p) => floorBandForY(p.y) === 2 && !getNavGrid(p.y).blocked[row(p.z) * cols + column(p.x)]),
+  3: SPAWN_LOOT_POINTS.filter((p) => floorBandForY(p.y) === 3 && !getNavGrid(p.y).blocked[row(p.z) * cols + column(p.x)]),
+};
+
+function patrolListForY(y: number): readonly Vec3[] {
+  const list = patrolByBand[floorBandForY(y)];
+  return list.length > 0 ? list : basePatrol;
+}
+
+function nearestCell(p: Vec3, grid: NavGrid): number {
   let best = -1;
   let shortest = Infinity;
+  const projectedP: Vec3 = { x: p.x, y: grid.footY, z: p.z };
   for (let r = Math.max(0, row(p.z) - 2); r <= Math.min(rows - 1, row(p.z) + 2); r++) {
     for (let c = Math.max(0, column(p.x) - 2); c <= Math.min(cols - 1, column(p.x) + 2); c++) {
       const id = r * cols + c;
-      if (blocked[id]) continue;
-      const center = point(id);
-      const d = distance(p, center);
-      if (d < shortest && campusSegmentFraction(ground(p), center) === 1) {
+      if (grid.blocked[id]) continue;
+      const center = point(id, grid.footY);
+      const d = distance(projectedP, center);
+      if (d < shortest && canWalk(projectedP, center)) {
         shortest = d;
         best = id;
       }
@@ -98,17 +152,19 @@ function nearestCell(p: Vec3): number {
 /** BFS de cuatro vecinos solo al cambiar de ruta. Al suavizar atajos se
  * comprueba también el ancho del actor para no recortar las esquinas. */
 function plan(start: Vec3, goal: Vec3): Vec3[] {
-  const from = nearestCell(start), to = nearestCell(goal);
+  const grid = getNavGrid(start.y);
+  const from = nearestCell(start, grid);
+  const to = nearestCell(goal, grid);
   if (from < 0 || to < 0) return [];
-  const previous = new Int32Array(blocked.length).fill(-1);
-  const queue = new Int32Array(blocked.length);
+  const previous = new Int32Array(grid.blocked.length).fill(-1);
+  const queue = new Int32Array(grid.blocked.length);
   let tail = 0;
   queue[tail++] = from;
   previous[from] = from;
   for (let head = 0; head < tail && previous[to] < 0; head++) {
     const id = queue[head];
     for (const next of [id - 1, id + 1, id - cols, id + cols]) {
-      if (blocked[next] !== 0 || previous[next] !== -1) continue;
+      if (grid.blocked[next] !== 0 || previous[next] !== -1) continue;
       if (Math.abs(next % cols - id % cols) > 1) continue;
       previous[next] = id;
       queue[tail++] = next;
@@ -116,10 +172,10 @@ function plan(start: Vec3, goal: Vec3): Vec3[] {
   }
   if (previous[to] < 0) return [];
   const path: Vec3[] = [];
-  for (let id = to; id !== from; id = previous[id]) path.push(point(id));
-  path.push(point(from));
+  for (let id = to; id !== from; id = previous[id]) path.push(point(id, grid.footY));
+  path.push(point(from, grid.footY));
   const route: Vec3[] = [];
-  let current = start;
+  let current: Vec3 = { x: start.x, y: grid.footY, z: start.z };
   while (path.length) {
     while (path.length > 1 && canWalk(current, path[path.length - 2])) path.pop();
     current = path.pop()!;
@@ -137,7 +193,7 @@ function navigate(memory: Memory, npc: NpcActor, goal: Vec3, now: number, speed:
   } else {
     const route = memory.route;
     if (!route || (now >= route.refreshAt && (distance(route.goal, goal) > cell || !route.waypoints.length))) {
-      memory.route = { goal: ground(goal), waypoints: plan(npc, goal), refreshAt: now + NPC_AI.repathMs };
+      memory.route = { goal: { x: goal.x, y: goal.y, z: goal.z }, waypoints: plan(npc, goal), refreshAt: now + NPC_AI.repathMs };
     }
     const waypoints = memory.route!.waypoints;
     while (waypoints.length && distance(npc, waypoints[0]) <= PLAYER_RADIUS / 2) waypoints.shift();
@@ -188,7 +244,7 @@ function formationSlot(npc: NpcActor, leader: NpcActor, actors: readonly NpcActo
   const spread = count <= 1 ? 0 : Math.min(Math.PI * 1.2, (count - 1) * 0.95);
   const baseAngle = count <= 1 ? 0 : -spread / 2 + (spread * index) / (count - 1);
   const radius = index % 2 === 0 ? NPC_AI.formationMinM : NPC_AI.formationMaxM;
-  const origin = ground(leader);
+  const origin = actorGround(leader);
   const cos = Math.cos(leader.rotY);
   const sin = Math.sin(leader.rotY);
 
@@ -207,10 +263,10 @@ function formationSlot(npc: NpcActor, leader: NpcActor, actors: readonly NpcActo
     const lz = Math.cos(angle) * radius;
     const target: Vec3 = {
       x: origin.x + lx * cos + lz * sin,
-      y: 0,
+      y: leader.y,
       z: origin.z - lx * sin + lz * cos,
     };
-    const frac = campusSegmentFraction(origin, target, PLAYER_RADIUS);
+    const frac = campusSegmentFraction(origin, actorGround(target), PLAYER_RADIUS);
     if (frac === 1) return { goal: target, stop: 0.25 };
     const safeDist = frac * radius - 0.12;
     if (safeDist >= NPC_AI.leaderSeparationM && safeDist > bestDist) {
@@ -218,13 +274,13 @@ function formationSlot(npc: NpcActor, leader: NpcActor, actors: readonly NpcActo
       const ratio = safeDist / radius;
       best = {
         x: origin.x + (target.x - origin.x) * ratio,
-        y: 0,
+        y: leader.y,
         z: origin.z + (target.z - origin.z) * ratio,
       };
     }
   }
 
-  return best ? { goal: best, stop: 0.25 } : { goal: origin, stop: NPC_AI.formationMinM };
+  return best ? { goal: best, stop: 0.25 } : { goal: { x: leader.x, y: leader.y, z: leader.z }, stop: NPC_AI.formationMinM };
 }
 
 /** Aplica separación suave entre NPCs vivos (< 1.1 m) y respecto al líder aliado, respetando colliders. */
@@ -239,6 +295,7 @@ function applySeparation(
 
   for (const other of actors) {
     if (!other.isAlive || other.sessionId === npc.sessionId) continue;
+    if (Math.abs(npc.y - other.y) > 2.2) continue;
     const isOtherNpc = Boolean(other.npcModel);
     const isLeader = leader !== undefined && other.sessionId === leader.sessionId;
     if (!isOtherNpc && !isLeader) continue;
@@ -261,12 +318,12 @@ function applySeparation(
   if (sepLen <= 1e-4) return decision;
 
   // Evita empujar directamente contra un muro; si está bloqueado, desliza por la tangente o eje libre.
-  const origin = ground(npc);
+  const origin = actorGround(npc);
   const probeDist = 0.4;
   const dirX = sepX / sepLen;
   const dirZ = sepZ / sepLen;
   const clearance = (vx: number, vz: number) =>
-    campusSegmentFraction(origin, { x: origin.x + vx * probeDist, y: 0, z: origin.z + vz * probeDist }, PLAYER_RADIUS);
+    campusSegmentFraction(origin, { x: origin.x + vx * probeDist, y: origin.y, z: origin.z + vz * probeDist }, PLAYER_RADIUS);
 
   if (clearance(dirX, dirZ) < 0.5) {
     const candidates: ReadonlyArray<[number, number]> = [
@@ -346,22 +403,24 @@ export class NpcAiService {
     const rival = (p: NpcActor) => p.isAlive && p.sessionId !== npc.sessionId &&
       (!recruited ? !p.npcModel || isNpcRecruited(p.teamId) : p.teamId !== npc.teamId) &&
       (!leader || distance(leader, p) <= NPC_AI.allyLeashM);
-    const enemy = nearest(npc, actors, (p) => rival(p) && distance(npc, p) <= stats.detectionM &&
+    const enemy = nearest(npc, actors, (p) => rival(p) && Math.abs(npc.y - p.y) <= 3.2 &&
+      distance(npc, p) <= stats.detectionM &&
       campusSegmentFraction({ x: npc.x, y: npc.y + 1.25, z: npc.z }, { x: p.x, y: p.y + 1.25, z: p.z }) === 1 &&
       (recruited || mem.target?.id === p.sessionId || this.engaged(p.sessionId, actors, now) < NPC_AI.maxPursuers));
     if (!enemy) {
       const last = mem.target;
-      if (last && now - last.seenAt < NPC_AI.memoryMs && actors.some((p) => p.sessionId === last.id && rival(p))) {
+      if (last && now - last.seenAt < NPC_AI.memoryMs &&
+          actors.some((p) => p.sessionId === last.id && rival(p) && Math.abs(npc.y - p.y) <= 3.2)) {
         return navigate(mem, npc, last.position, now, speed, PLAYER_RADIUS);
       }
       mem.target = undefined;
       return;
     }
     if (mem.target?.id !== enemy.sessionId) {
-      mem.target = { id: enemy.sessionId, reactAt: now + stats.reactionMs, position: ground(enemy), seenAt: now };
+      mem.target = { id: enemy.sessionId, reactAt: now + stats.reactionMs, position: { x: enemy.x, y: enemy.y, z: enemy.z }, seenAt: now };
       mem.route = undefined;
     }
-    mem.target.position = ground(enemy);
+    mem.target.position = { x: enemy.x, y: enemy.y, z: enemy.z };
     mem.target.seenAt = now;
     const yaw = Math.atan2(npc.x - enemy.x, npc.z - enemy.z);
     const input = { seq: mem.seq, moveX: 0, moveZ: 0, yaw, sprint: true, jump: false };
@@ -390,15 +449,17 @@ export class NpcAiService {
       return { input: { seq: 0, moveX: 0, moveZ: 0, yaw: npc.rotY, sprint: false, jump: false } };
     }
     let mem = this.minds.get(npc.sessionId);
+    const patrol = patrolListForY(npc.y);
     if (!mem) {
       mem = {
         seq: 0,
-        home: ground(npc),
+        home: { x: npc.x, y: npc.y, z: npc.z },
         patrolIndex: Math.floor(NPC_MODELS.indexOf(model) * patrol.length / NPC_MODELS.length),
         waitUntil: 0,
       };
       this.minds.set(npc.sessionId, mem);
     }
+    if (mem.patrolIndex >= patrol.length) mem.patrolIndex = 0;
     mem.seq++;
     const recruited = isNpcRecruited(npc.teamId);
     const leader = recruited ? nearest(npc, actors, (p) => !p.npcModel && p.teamId === npc.teamId && p.isAlive) : undefined;

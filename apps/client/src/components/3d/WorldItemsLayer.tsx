@@ -1,6 +1,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import {
+  LOOT_MIN_Y,
   PICKUP_MAX_DISTANCE,
   SEAT_INTERACT_MAX_DISTANCE_M,
   findNearestSeatPoint,
@@ -53,9 +54,10 @@ export function WorldItemsLayer(): React.JSX.Element {
     for (const item of worldItems) {
       if (projectiles.some((p) => p.worldItemId === item.id)) continue;
       const dx = item.x - me.x;
+      const dy = item.y - (me.y + LOOT_MIN_Y);
       const dz = item.z - me.z;
       const d = Math.hypot(dx, dz);
-      if (d <= PICKUP_MAX_DISTANCE && (!best || d < best.distance)) {
+      if (Math.abs(dy) <= 1.65 && d <= PICKUP_MAX_DISTANCE && (!best || d < best.distance)) {
         best = {
           id: item.id,
           label: getLabel(item.itemKey, item.isBackpack),

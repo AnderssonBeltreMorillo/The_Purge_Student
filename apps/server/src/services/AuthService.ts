@@ -19,10 +19,13 @@ import {
   type UserProfileRecord,
 } from "@purge/shared";
 import { userRepository as defaultUserRepository, type UserRepository } from "../repositories/index.js";
+import { getFirestoreDb } from "../config/firebase.js";
 import { createMailService, sendOtpEmail, type MailService } from "./MailService.js";
 
-const DEV_FALLBACK_SECRET = "dev-only-purge-student-auth-secret-do-not-use-in-prod";
+let ephemeralDevSecret: string | null = null;
 let warnedDevSecret = false;
+const OTP_MAX_STORE_ENTRIES = 10_000;
+const REVOKED_TOKENS_COLLECTION = "revoked_tokens";
 
 interface OtpRecord {
   codeHash: string;
@@ -81,9 +84,7 @@ function safeEqualStrings(a: string, b: string): boolean {
 }
 
 function defaultCodeGenerator(): string {
-  const min = 10 ** (OTP_LENGTH - 1);
-  const max = 10 ** OTP_LENGTH;
-  return String(randomInt(min, max));
+  return String(randomInt(0, 10 ** OTP_LENGTH)).padStart(OTP_LENGTH, "0");
 }
 
 export function extractBearerToken(authorizationHeader: string | undefined): string | null {
@@ -97,6 +98,7 @@ export class AuthService {
   private readonly mail: MailService;
   private readonly otpStore = new Map<string, OtpRecord>();
   private readonly lastSentByEmail = new Map<string, number>();
+  private readonly inFlightOtpEmails = new Set<string>();
   private readonly revokedTokens = new Map<string, number>();
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly codeGenerator: () => string;
@@ -117,6 +119,7 @@ export class AuthService {
   clearState(): void {
     this.otpStore.clear();
     this.lastSentByEmail.clear();
+    this.inFlightOtpEmails.clear();
     this.revokedTokens.clear();
   }
 
@@ -152,9 +155,12 @@ export class AuthService {
     }
     if (!warnedDevSecret) {
       warnedDevSecret = true;
-      console.warn("[auth] AUTH_SECRET no definido; usando clave temporal solo para desarrollo.");
+      console.warn("[auth] AUTH_SECRET no definido; usando clave aleatoria efímera para desarrollo.");
     }
-    return DEV_FALLBACK_SECRET;
+    if (!ephemeralDevSecret) {
+      ephemeralDevSecret = randomBytes(32).toString("hex");
+    }
+    return ephemeralDevSecret;
   }
 
   private hashOtp(email: string, salt: string, code: string): string {
@@ -169,11 +175,28 @@ export class AuthService {
     }
   }
 
+  private pruneOtpState(now: number): void {
+    for (const [key, rec] of this.otpStore.entries()) {
+      if (now >= rec.expiresAt) this.otpStore.delete(key);
+    }
+    for (const [key, sentAt] of this.lastSentByEmail.entries()) {
+      if (now - sentAt >= OTP_RESEND_COOLDOWN_MS && !this.otpStore.has(key)) {
+        this.lastSentByEmail.delete(key);
+      }
+    }
+    while (this.otpStore.size > OTP_MAX_STORE_ENTRIES) {
+      const oldest = this.otpStore.keys().next().value;
+      if (oldest === undefined) break;
+      this.otpStore.delete(oldest);
+    }
+  }
+
   isEmailAllowed(rawEmail: string): boolean {
     return isAllowedInstitutionalEmail(rawEmail, this.getAllowedExtraEmails());
   }
 
   async requestCode(rawEmail: string, now = Date.now()): Promise<AuthActionResult<AuthRequestCodeResponse>> {
+    this.pruneOtpState(now);
     const email = normalizeEmail(rawEmail);
     if (!this.isEmailAllowed(email)) {
       return {
@@ -183,12 +206,12 @@ export class AuthService {
       };
     }
 
-    const existing = await this.users.getUserByEmail(email);
-    if (existing?.banned) {
+    if (this.inFlightOtpEmails.has(email)) {
       return {
         ok: false,
-        status: 403,
-        error: formatBanMessage(existing.banReason),
+        status: 429,
+        error: "Ya se está procesando una solicitud para este correo.",
+        retryAfterSeconds: 5,
       };
     }
 
@@ -203,46 +226,66 @@ export class AuthService {
       };
     }
 
-    const code = this.codeGenerator();
-    if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code)) {
-      throw new Error(`El generador OTP devolvió un código inválido de longitud ${code.length}.`);
-    }
-
-    const salt = randomBytes(16).toString("hex");
-    const codeHash = this.hashOtp(email, salt, code);
-    const expiresMinutes = Math.round(OTP_EXPIRY_MS / 60_000);
-
-    try {
-      await sendOtpEmail(this.mail, { to: email, code, expiresMinutes });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        ok: false,
-        status: 503,
-        error: `No se pudo enviar el código de verificación: ${message}`,
-      };
-    }
-
-    this.otpStore.set(email, {
-      codeHash,
-      salt,
-      expiresAt: now + OTP_EXPIRY_MS,
-      attempts: 0,
-    });
+    this.inFlightOtpEmails.add(email);
+    const previousLastSent = lastSent;
     this.lastSentByEmail.set(email, now);
 
-    return {
-      ok: true,
-      status: 200,
-      data: {
+    try {
+      const existing = await this.users.getUserByEmail(email);
+      if (existing?.banned) {
+        if (previousLastSent === undefined) this.lastSentByEmail.delete(email);
+        else this.lastSentByEmail.set(email, previousLastSent);
+        return {
+          ok: false,
+          status: 403,
+          error: formatBanMessage(existing.banReason),
+        };
+      }
+
+      const code = this.codeGenerator();
+      if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code)) {
+        throw new Error(`El generador OTP devolvió un código inválido de longitud ${code.length}.`);
+      }
+
+      const salt = randomBytes(16).toString("hex");
+      const codeHash = this.hashOtp(email, salt, code);
+      const expiresMinutes = Math.round(OTP_EXPIRY_MS / 60_000);
+
+      try {
+        await sendOtpEmail(this.mail, { to: email, code, expiresMinutes });
+      } catch (error) {
+        if (previousLastSent === undefined) this.lastSentByEmail.delete(email);
+        else this.lastSentByEmail.set(email, previousLastSent);
+        console.error("[auth] Error al enviar código OTP:", error);
+        return {
+          ok: false,
+          status: 503,
+          error: "No se pudo enviar el código de verificación. Intenta nuevamente en unos minutos.",
+        };
+      }
+
+      this.otpStore.set(email, {
+        codeHash,
+        salt,
+        expiresAt: now + OTP_EXPIRY_MS,
+        attempts: 0,
+      });
+
+      return {
         ok: true,
-        email,
-        matricula: extractMatricula(email),
-        expiresInSeconds: Math.round(OTP_EXPIRY_MS / 1000),
-        resendCooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
-        isExistingUser: existing !== null,
-      },
-    };
+        status: 200,
+        data: {
+          ok: true,
+          email,
+          matricula: extractMatricula(email),
+          expiresInSeconds: Math.round(OTP_EXPIRY_MS / 1000),
+          resendCooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+          isExistingUser: existing !== null,
+        },
+      };
+    } finally {
+      this.inFlightOtpEmails.delete(email);
+    }
   }
 
   async verifyCode(
@@ -251,6 +294,7 @@ export class AuthService {
     rawDisplayName?: string,
     now = Date.now(),
   ): Promise<AuthActionResult<AuthVerifyCodeResponse>> {
+    this.pruneOtpState(now);
     const email = normalizeEmail(rawEmail);
     const code = rawCode.trim();
 
@@ -425,6 +469,20 @@ export class AuthService {
     const payload = this.verifyToken(token, now);
     if (!payload) return null;
     if (!this.isEmailAllowed(payload.email)) return null;
+
+    const db = process.env.VITEST ? null : getFirestoreDb();
+    if (db) {
+      try {
+        const revokedSnap = await db.collection(REVOKED_TOKENS_COLLECTION).doc(payload.jti).get();
+        if (revokedSnap.exists) {
+          this.revokedTokens.set(payload.jti, payload.exp * 1000);
+          return null;
+        }
+      } catch (error) {
+        console.warn("[auth] No se pudo verificar lista de tokens revocados en Firestore:", error);
+      }
+    }
+
     const profile = await this.users.getUserByEmail(payload.email);
     if (!profile) return null;
     const expectedMatricula = extractMatricula(profile.email);
@@ -439,7 +497,21 @@ export class AuthService {
     this.pruneRevoked(now);
     const payload = this.verifyToken(token, now);
     if (payload) {
-      this.revokedTokens.set(payload.jti, payload.exp * 1000);
+      const expiresAtMs = payload.exp * 1000;
+      this.revokedTokens.set(payload.jti, expiresAtMs);
+      const db = process.env.VITEST ? null : getFirestoreDb();
+      if (db) {
+        void db.collection(REVOKED_TOKENS_COLLECTION).doc(payload.jti).set(
+          {
+            email: payload.email,
+            expiresAtMs,
+            revokedAt: new Date(now).toISOString(),
+          },
+          { merge: true },
+        ).catch((error: unknown) => {
+          console.warn("[auth] No se pudo persistir la revocación de sesión en Firestore:", error);
+        });
+      }
     }
   }
 }

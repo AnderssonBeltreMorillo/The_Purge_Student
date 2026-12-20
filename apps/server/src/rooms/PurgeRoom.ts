@@ -3,8 +3,8 @@ import {
   getItemDefinition, isItemId, isNpcForbiddenItem, CLIENT_MESSAGES, SERVER_MESSAGES, BUS_SEAT_COUNT, BUS_SEATS_BY_ID, BASE_HEALTH,
   BUS_AUTO_START_COUNTDOWN_MS, INPUT_TIMEOUT_MS, ATTACK_ANIMATION_MS, REVIVE_POINTS_COST,
   PLAYER_RECONNECT_TIMEOUT_S, ROOM_CLOSE_CODES,
-  DODGE_COOLDOWN_MS, DODGE_DURATION_MS, DODGE_SPEED_MPS, HIT_ANIMATION_MS, INJURED_HP_RATIO,
-  OWNER_AREA_ATTACK_ANIM_MS, PICKUP_ANIMATION_MS, PLAYER_HEIGHT, PLAYER_RADIUS, clampToMapBounds, resolveCampusCollisions,
+  DODGE_COOLDOWN_MS, DODGE_DURATION_MS, DODGE_SPEED_MPS, GRAVITY_MPS2, HIT_ANIMATION_MS, INJURED_HP_RATIO,
+  OWNER_AREA_ATTACK_ANIM_MS, PICKUP_ANIMATION_MS, PLAYER_HEIGHT, PLAYER_RADIUS, clampToMapBounds, resolveCampusCollisions, resolveWalkableGroundY,
   type AttackIntentPayload, type ClientMessageType, type CombatFeedbackPayload,
   type ProjectilePayload, type KillFeedPayload, type PongPayload, type GiveMedkitPayload,
   type PickupItemPayload, type SeatTogglePayload, type SwapHandWithSlotPayload, type TeamMergeVotePayload,
@@ -81,7 +81,9 @@ import {
   getNpcRecruitVoteStatus,
   groupFreeNpcsIntoTeam,
   isNpcRecruitProposal,
+  leaveTeamInLobby,
   proposalHasNpc,
+  pruneIncompleteTeams,
   resolveMergeProposal,
   voteMergeProposal,
   type MergeProposalLike,
@@ -104,6 +106,8 @@ import { matchRepository, userRepository } from "../repositories/index.js";
 export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   /** Último input recibido por jugador (sessionId -> input). */
   private latestInputs = new Map<string, PlayerInputPayload>();
+  /** Cola FIFO acotada de inputs por jugador para no perder pasos intermedios entre ticks. */
+  private inputQueues = new Map<string, PlayerInputPayload[]>();
   /** Timer de transición BUS_TRANSIT -> PRE_PURGE. */
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
   /** Intervalo de simulación de movimiento (20 Hz). */
@@ -120,6 +124,28 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   private firstReadyAt = 0;
   /** Sesiones expulsadas/baneadas/desconectadas por mantenimiento (nunca entran en ventana de reconexión). */
   private readonly kickedSessionIds = new Set<string>();
+  /** Lock sincrónico de correos institucionales actualmente dentro de `onJoin` (evita doble sesión concurrente). */
+  private readonly joiningEmails = new Set<string>();
+  /** Instantánea de humanos que salieron antes de `MATCH_END` para no perder muertes/kills/XP en Ranked. */
+  private readonly leftMatchParticipants = new Map<string, {
+    readonly userId: string;
+    readonly email: string;
+    readonly matricula: string;
+    readonly sessionId: string;
+    readonly username: string;
+    readonly teamId: string;
+    readonly kills: number;
+    readonly deaths: number;
+    readonly pointsEarned: number;
+    readonly revivesDone: number;
+    readonly teamsFormedCount: number;
+    readonly uniqueToolsUsed: string[];
+    readonly npcBonusXp: number;
+    readonly appearance: CharacterAppearance;
+    readonly allowExclusive: boolean;
+    readonly leftAlive: boolean;
+  }>();
+  private persistedMatchId = "";
 
   private readonly access = new RoomAccessService();
   private readonly npcAi = new NpcAiService();
@@ -141,7 +167,10 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   private listen<T>(type: ClientMessageType, handler: (client: Client, payload: T) => void): void {
     this.onMessage(type, (client, payload: T) => {
       if (!this.state.players.has(client.sessionId) || !this.access.allow(client.sessionId, type, Date.now())) return;
-      if (!canControlRoom(type, this.state.phase, client.sessionId, this.state.hostSessionId, process.env.ALLOW_DEBUG_COMMANDS)) {
+      if (!canControlRoom(type, this.state.phase, client.sessionId, this.state.hostSessionId, process.env.ALLOW_DEBUG_COMMANDS, {
+        isAdmin: this.isOwnerAdmin(client.sessionId),
+        nodeEnv: process.env.NODE_ENV,
+      })) {
         client.send(SERVER_MESSAGES.ERROR, { code: "FORBIDDEN", message: "Acción no permitida." });
         return;
       }
@@ -198,6 +227,14 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         });
       }
       const next = sanitizeAppearance(raw, { allowExclusive });
+      const changed =
+        player.modelId !== next.modelId ||
+        player.outfitId !== next.outfitId ||
+        player.clothingColor !== next.clothingColor ||
+        player.bodyType !== next.bodyType ||
+        player.hairstyleId !== next.hairstyleId ||
+        player.skinColor !== next.skinColor ||
+        player.beardId !== next.beardId;
       player.modelId = next.modelId;
       player.outfitId = next.outfitId;
       player.clothingColor = next.clothingColor;
@@ -205,7 +242,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       player.hairstyleId = next.hairstyleId;
       player.skinColor = next.skinColor;
       player.beardId = next.beardId;
-      if (player.userId) {
+      if (changed && player.userId) {
         void userRepository.updateAppearance(player.userId, next, { allowExclusive }).catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
           console.warn(`[${ROOM_NAME}] No se pudo persistir apariencia de ${player.userId}: ${message}`);
@@ -270,6 +307,9 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.listen(CLIENT_MESSAGES.TEAM_MERGE_VOTE, (client, payload: Partial<TeamMergeVotePayload>) => {
       this.handleTeamMergeVote(client, payload);
     });
+    this.listen(CLIENT_MESSAGES.TEAM_LEAVE, (client) => {
+      this.handleTeamLeave(client);
+    });
     this.listen(CLIENT_MESSAGES.REVIVE_TEAMMATE_REQUEST, (client, payload: Partial<ReviveTeammateRequestPayload>) => {
       this.handleReviveTeammateRequest(client, payload);
     });
@@ -320,60 +360,78 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     if (profile.banned) {
       throw new ServerError(403, formatBanMessage(profile.banReason));
     }
-    const gameState = await adminService.getGameState();
-    if (!gameState.gameEnabled && !session?.isAdmin) {
-      throw new ServerError(503, gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE);
-    }
-
-    const duplicate = [...this.state.players.values()].some(
-      (p) => !p.npcModel && p.email === profile.email && p.sessionId !== client.sessionId,
-    );
-    if (duplicate) {
+    const normalizedEmail = normalizeEmail(profile.email);
+    const hasDuplicate = (): boolean =>
+      [...this.state.players.values()].some(
+        (p) => !p.npcModel && normalizeEmail(p.email) === normalizedEmail && p.sessionId !== client.sessionId,
+      );
+    if (this.joiningEmails.has(normalizedEmail) || hasDuplicate()) {
       throw new ServerError(409, "Esta cuenta institucional ya está conectada en la sala.");
     }
+    this.joiningEmails.add(normalizedEmail);
 
-    const requestedDisplayName = typeof options?.displayName === "string" ? sanitizeDisplayName(options.displayName) : "";
-    let activeProfile = profile;
-    if (requestedDisplayName.length >= 2 && requestedDisplayName !== profile.displayName) {
-      const updated = await userRepository.updateDisplayName(profile.email, requestedDisplayName);
-      if (updated) activeProfile = updated;
+    try {
+      const gameState = await adminService.getGameState();
+      if (!gameState.gameEnabled && !session?.isAdmin) {
+        throw new ServerError(503, gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE);
+      }
+      if (this.state.phase !== "LOBBY_BUS") {
+        throw new ServerError(409, "El bus ya partió.");
+      }
+      if (hasDuplicate()) {
+        throw new ServerError(409, "Esta cuenta institucional ya está conectada en la sala.");
+      }
+
+      const requestedDisplayName = typeof options?.displayName === "string" ? sanitizeDisplayName(options.displayName) : "";
+      let activeProfile = profile;
+      if (requestedDisplayName.length >= 2 && requestedDisplayName !== profile.displayName) {
+        const updated = await userRepository.updateDisplayName(profile.email, requestedDisplayName);
+        if (updated) activeProfile = updated;
+      }
+
+      if (this.state.phase !== "LOBBY_BUS") {
+        throw new ServerError(409, "El bus ya partió.");
+      }
+
+      const player = new PlayerState(client.sessionId, activeProfile.displayName);
+      player.userId = activeProfile.userId;
+      player.email = activeProfile.email;
+      player.matricula = activeProfile.matricula;
+      player.displayName = activeProfile.displayName;
+      player.level = activeProfile.level;
+      player.totalXp = activeProfile.totalXp;
+      player.xpIntoCurrentLevel = activeProfile.xpIntoCurrentLevel;
+      player.xpForNextLevel = activeProfile.xpForNextLevel;
+
+      const isAdmin = session?.isAdmin === true;
+      if (isAdmin) this.adminSessionIds.add(client.sessionId);
+      else this.adminSessionIds.delete(client.sessionId);
+
+      const mergedAppearance = sanitizeAppearance({
+        ...activeProfile.appearance,
+        ...(options?.modelId !== undefined ? { modelId: options.modelId as CharacterAppearance["modelId"] } : {}),
+        ...(options?.outfitId !== undefined ? { outfitId: options.outfitId as CharacterAppearance["outfitId"] } : {}),
+        ...(options?.clothingColor !== undefined ? { clothingColor: options.clothingColor as CharacterAppearance["clothingColor"] } : {}),
+      }, { allowExclusive: isAdmin });
+      player.modelId = mergedAppearance.modelId;
+      player.outfitId = mergedAppearance.outfitId;
+      player.clothingColor = mergedAppearance.clothingColor;
+      player.bodyType = mergedAppearance.bodyType;
+      player.hairstyleId = mergedAppearance.hairstyleId;
+      player.skinColor = mergedAppearance.skinColor;
+      player.beardId = mergedAppearance.beardId;
+
+      this.state.players.set(client.sessionId, player);
+      this.latestInputs.set(client.sessionId, sanitizeInput(null));
+      this.inputQueues.delete(client.sessionId);
+      this.syncPlayersCount();
+      this.syncLobbyRankedState();
+      this.reassignSeats();
+
+      void this.sendHeadToHeadSnapshot(client, activeProfile.email);
+    } finally {
+      this.joiningEmails.delete(normalizedEmail);
     }
-
-    const player = new PlayerState(client.sessionId, activeProfile.displayName);
-    player.userId = activeProfile.userId;
-    player.email = activeProfile.email;
-    player.matricula = activeProfile.matricula;
-    player.displayName = activeProfile.displayName;
-    player.level = activeProfile.level;
-    player.totalXp = activeProfile.totalXp;
-    player.xpIntoCurrentLevel = activeProfile.xpIntoCurrentLevel;
-    player.xpForNextLevel = activeProfile.xpForNextLevel;
-
-    const isAdmin = session?.isAdmin === true;
-    if (isAdmin) this.adminSessionIds.add(client.sessionId);
-    else this.adminSessionIds.delete(client.sessionId);
-
-    const mergedAppearance = sanitizeAppearance({
-      ...activeProfile.appearance,
-      ...(options?.modelId !== undefined ? { modelId: options.modelId as CharacterAppearance["modelId"] } : {}),
-      ...(options?.outfitId !== undefined ? { outfitId: options.outfitId as CharacterAppearance["outfitId"] } : {}),
-      ...(options?.clothingColor !== undefined ? { clothingColor: options.clothingColor as CharacterAppearance["clothingColor"] } : {}),
-    }, { allowExclusive: isAdmin });
-    player.modelId = mergedAppearance.modelId;
-    player.outfitId = mergedAppearance.outfitId;
-    player.clothingColor = mergedAppearance.clothingColor;
-    player.bodyType = mergedAppearance.bodyType;
-    player.hairstyleId = mergedAppearance.hairstyleId;
-    player.skinColor = mergedAppearance.skinColor;
-    player.beardId = mergedAppearance.beardId;
-
-    this.state.players.set(client.sessionId, player);
-    this.latestInputs.set(client.sessionId, sanitizeInput(null));
-    this.syncPlayersCount();
-    this.syncLobbyRankedState();
-    this.reassignSeats();
-
-    void this.sendHeadToHeadSnapshot(client, activeProfile.email);
   }
 
   private async sendHeadToHeadSnapshot(client: Client, email: string): Promise<void> {
@@ -400,17 +458,38 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     ) {
       try {
         const reconnected = await this.allowReconnection(client, PLAYER_RECONNECT_TIMEOUT_S);
+        const kickedAfterReconnect =
+          this.kickedSessionIds.delete(client.sessionId) || this.kickedSessionIds.delete(reconnected.sessionId);
         const restored = this.state.players.get(reconnected.sessionId);
-        if (restored) {
-          restored.inputReceivedAt = Date.now();
-          this.latestInputs.set(reconnected.sessionId, {
-            ...sanitizeInput(null),
-            seq: restored.lastProcessedSeq,
-            yaw: restored.rotY,
-          });
-          void this.sendHeadToHeadSnapshot(reconnected, restored.email);
+        if (kickedAfterReconnect) {
+          if (typeof reconnected.leave === "function") {
+            reconnected.leave(ROOM_CLOSE_CODES.KICKED, "Sesión finalizada por administración.");
+          }
+        } else if (restored) {
+          const freshProfile = restored.email ? await userRepository.getUserByEmail(restored.email) : null;
+          if (freshProfile?.banned) {
+            const msg = formatBanMessage(freshProfile.banReason);
+            reconnected.send(SERVER_MESSAGES.ERROR, { code: "BANNED", message: msg });
+            if (typeof reconnected.leave === "function") reconnected.leave(ROOM_CLOSE_CODES.BANNED, msg);
+          } else {
+            const gameState = await adminService.getGameState();
+            if (!gameState.gameEnabled && !this.isOwnerAdmin(reconnected.sessionId)) {
+              const msg = gameState.maintenanceMessage || DEFAULT_MAINTENANCE_MESSAGE;
+              reconnected.send(SERVER_MESSAGES.ERROR, { code: "MAINTENANCE", message: msg });
+              if (typeof reconnected.leave === "function") reconnected.leave(ROOM_CLOSE_CODES.MAINTENANCE, msg);
+            } else {
+              restored.inputReceivedAt = Date.now();
+              this.inputQueues.delete(reconnected.sessionId);
+              this.latestInputs.set(reconnected.sessionId, {
+                ...sanitizeInput(null),
+                seq: restored.lastProcessedSeq,
+                yaw: restored.rotY,
+              });
+              void this.sendHeadToHeadSnapshot(reconnected, restored.email);
+              return;
+            }
+          }
         }
-        return;
       } catch {
         // Expiraron los 30 s sin reconexión: continuar con la limpieza completa.
       }
@@ -419,10 +498,42 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     const leaving = this.state.players.get(client.sessionId);
     if (leaving) {
       this.releasePlayerSeat(leaving);
+      const leftAlive = leaving.isAlive;
       if (this.isGameplayPhase() && leaving.isAlive) {
         const result: AttackResult = { ok: true };
-        killPlayer(this.toCombatPlayer(leaving), (suffix) => this.nextWorldItemId(suffix), result);
+        const victimPlain = this.toCombatPlayer(leaving);
+        killPlayer(victimPlain, (suffix) => this.nextWorldItemId(suffix), result);
+        this.applyCombatPlayer(leaving, victimPlain);
         this.placeRemains(result);
+      }
+      if (!leaving.npcModel && this.isGameplayPhase() && this.state.ranked && leaving.userId) {
+        const allowExclusive = this.isOwnerAdmin(leaving.sessionId);
+        this.leftMatchParticipants.set(leaving.sessionId, {
+          userId: leaving.userId,
+          email: leaving.email,
+          matricula: leaving.matricula,
+          sessionId: leaving.sessionId,
+          username: leaving.displayName,
+          teamId: leaving.teamId,
+          kills: leaving.kills,
+          deaths: leaving.deaths,
+          pointsEarned: leaving.pointsEarned,
+          revivesDone: leaving.revivesDone,
+          teamsFormedCount: leaving.teamsFormedCount,
+          uniqueToolsUsed: Array.from(leaving.uniqueToolsUsed),
+          npcBonusXp: leaving.npcBonusXp,
+          appearance: sanitizeAppearance({
+            modelId: leaving.modelId as CharacterAppearance["modelId"] | undefined,
+            outfitId: leaving.outfitId as CharacterAppearance["outfitId"] | undefined,
+            clothingColor: leaving.clothingColor as CharacterAppearance["clothingColor"] | undefined,
+            bodyType: leaving.bodyType as CharacterAppearance["bodyType"] | undefined,
+            hairstyleId: leaving.hairstyleId as CharacterAppearance["hairstyleId"] | undefined,
+            skinColor: leaving.skinColor as CharacterAppearance["skinColor"] | undefined,
+            beardId: leaving.beardId as CharacterAppearance["beardId"] | undefined,
+          }, { allowExclusive }),
+          allowExclusive,
+          leftAlive,
+        });
       }
       const teams = this.getTeamsMap();
       const players = this.getTeamPlayersMap();
@@ -443,14 +554,18 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.disembarkSpawnIndex.delete(client.sessionId);
     this.adminSessionIds.delete(client.sessionId);
     this.latestInputs.delete(client.sessionId);
+    this.inputQueues.delete(client.sessionId);
     this.syncPlayersCount();
 
     if (this.state.phase === "LOBBY_BUS") {
       this.syncLobbyRankedState();
       this.reassignSeats();
       this.tryStartFromLobby();
-    } else if (this.state.phase === "BUS_TRANSIT" && !evaluateBusStart(this.humanPlayers().map((p) => ({ sessionId: p.sessionId, teamId: p.teamId }))).ok) {
-      this.resetMatchToLobby();
+    } else if (this.state.phase === "BUS_TRANSIT") {
+      const evalBus = evaluateBusStart(this.humanPlayers().map((p) => ({ sessionId: p.sessionId, teamId: p.teamId })));
+      if (!evalBus.ok || (this.state.ranked && !evalBus.ranked)) {
+        this.resetMatchToLobby();
+      }
     }
     if (this.state.phase === "PRE_PURGE" || this.state.phase === "PURGE_ACTIVE" || this.state.phase === "PURGE_PAUSE") {
       this.checkVictoryCondition();
@@ -518,9 +633,12 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   }
 
   disconnectNonAdmins(reason: string, isAdminEmail: (email: string) => boolean): number {
+    const victims = this.humanPlayers().filter((p) => !isAdminEmail(p.email));
+    if (victims.length > 0 && this.state.ranked) {
+      this.state.ranked = false;
+    }
     let count = 0;
-    for (const player of this.humanPlayers()) {
-      if (isAdminEmail(player.email)) continue;
+    for (const player of victims) {
       const client = this.clients.find((c) => c.sessionId === player.sessionId);
       if (client) {
         this.kickedSessionIds.add(player.sessionId);
@@ -594,8 +712,17 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
     const sanitized = sanitizeInput(payload);
     const previous = this.latestInputs.get(client.sessionId);
-    if (!Number.isSafeInteger(sanitized.seq) || sanitized.seq <= (previous?.seq ?? player.lastProcessedSeq)) return;
+    const queue = this.inputQueues.get(client.sessionId) ?? [];
+    const lastQueuedSeq = queue.length > 0 ? queue[queue.length - 1].seq : (previous?.seq ?? player.lastProcessedSeq);
+    if (!Number.isSafeInteger(sanitized.seq) || sanitized.seq <= lastQueuedSeq) return;
     player.inputReceivedAt = Date.now();
+    if (queue.length >= 6) {
+      const mergedJump = Boolean(queue[queue.length - 1].jump || sanitized.jump);
+      queue[queue.length - 1] = { ...sanitized, jump: mergedJump };
+    } else {
+      queue.push(sanitized);
+    }
+    this.inputQueues.set(client.sessionId, queue);
     this.latestInputs.set(client.sessionId, { ...sanitized, jump: sanitized.jump || !!previous?.jump });
   }
 
@@ -718,6 +845,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     }
 
     // Limpia movimiento residual para que pulsar E al frenar no levante al instante en el siguiente tick.
+    this.inputQueues.delete(client.sessionId);
     const prevInput = this.latestInputs.get(client.sessionId);
     this.latestInputs.set(client.sessionId, {
       ...sanitizeInput(null),
@@ -733,6 +861,8 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.firstReadyAt = 0;
     this.occupiedCampusSeats.clear();
     this.disembarkSpawnIndex.clear();
+    this.leftMatchParticipants.clear();
+    this.persistedMatchId = "";
 
     // Plan de desembarque secuencial uno a uno EXCLUSIVO para jugadores humanos (docentes nunca viajan en el bus).
     const humans = this.humanPlayers();
@@ -762,6 +892,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     }
 
     // Congelar inputs de movimiento residuales.
+    this.inputQueues.clear();
     for (const key of this.latestInputs.keys()) {
       this.latestInputs.set(key, sanitizeInput(null));
     }
@@ -775,6 +906,8 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.clearPhaseTimer();
     this.state.busTransitStartedAt = 0;
     this.occupiedCampusSeats.clear();
+    this.leftMatchParticipants.clear();
+    this.persistedMatchId = "";
     this.setPhase("PRE_PURGE", PRE_PURGE_MS);
 
     // Desplegar únicamente jugadores humanos en sus posiciones de inicio siguiendo el orden de desembarque.
@@ -867,7 +1000,11 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       if (!result.ok) continue;
       this.applyCombatPlayer(npc, attackerPlain);
       npc.animState = "attack";
-      if (result.dodged) continue;
+      if (result.dodged) {
+        const dodgedClient = this.clients.find((c) => c.sessionId === target.sessionId);
+        this.feedback(dodgedClient, "pickup", 0, "¡Esquivado!");
+        continue;
+      }
       const wasHealing = target.healingUntil > 0;
       this.applyCombatPlayer(target, targetPlain);
       const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
@@ -889,6 +1026,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       target.animState = "dead";
       this.placeRemains(result);
       this.latestInputs.delete(target.sessionId);
+      this.inputQueues.delete(target.sessionId);
       this.broadcast(SERVER_MESSAGES.KILL_FEED, {
         kind: "kill", actor: npc.displayName, target: target.displayName, itemId: npc.handItemId, at: now,
       } as KillFeedPayload);
@@ -918,12 +1056,22 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       player.dead = !player.isAlive;
       if (!player.isAlive) continue;
       const isNpc = !!player.npcModel;
+      const queue = !isNpc ? this.inputQueues.get(player.sessionId) : undefined;
+      const queued = queue?.shift();
       const last = this.latestInputs.get(player.sessionId);
       const input = isNpc
         ? (last ?? { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY })
-        : (last && now - player.inputReceivedAt <= INPUT_TIMEOUT_MS
-          ? last : { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY });
-      if (!isNpc && last?.jump) this.latestInputs.set(player.sessionId, { ...last, jump: false });
+        : queued
+          ? queued
+          : (last && now - player.inputReceivedAt <= INPUT_TIMEOUT_MS
+            ? last : { ...sanitizeInput(null), seq: player.lastProcessedSeq, yaw: player.rotY });
+      if (!isNpc) {
+        if (queued) {
+          this.latestInputs.set(player.sessionId, { ...queued, jump: false });
+        } else if (last?.jump) {
+          this.latestInputs.set(player.sessionId, { ...last, jump: false });
+        }
+      }
 
       const dodging = !isNpc && player.dodgeUntil > now;
       player.dodge = dodging;
@@ -935,6 +1083,8 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         const wantsToMove = !isNpc && (Math.abs(input.moveX) > 0 || Math.abs(input.moveZ) > 0 || input.jump);
         if (wantsToMove || dodging) {
           this.releasePlayerSeat(player, true);
+          player.lastProcessedSeq = input.seq;
+          continue;
         } else {
           player.crouch = false;
           player.wasMoving = false;
@@ -960,6 +1110,20 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         );
         const bounded = clampToMapBounds(resolved.x, resolved.z);
         stepDist = Math.hypot(bounded.x - player.x, bounded.z - player.z);
+        const floorY = resolveWalkableGroundY(bounded.x, player.y, bounded.z);
+        const nextVelY = player.y > floorY + 0.02 || !player.grounded
+          ? player.velocityY - GRAVITY_MPS2 * MOVEMENT_TICK_S
+          : 0;
+        const rawNextY = player.y + nextVelY * MOVEMENT_TICK_S;
+        if (rawNextY <= floorY + 0.02) {
+          player.y = floorY;
+          player.velocityY = 0;
+          player.grounded = true;
+        } else {
+          player.y = rawNextY;
+          player.velocityY = nextVelY;
+          player.grounded = false;
+        }
         player.x = bounded.x;
         player.z = bounded.z;
         player.crouch = false;
@@ -1205,6 +1369,10 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     if (!this.isGameplayPhase()) return;
     const player = this.state.players.get(client.sessionId);
     if (!player || !player.isAlive) return;
+    if (!player.grounded) {
+      client.send(SERVER_MESSAGES.ERROR, { code: "DODGE_REJECTED", message: "Debes estar en el suelo para esquivar." });
+      return;
+    }
     const now = Date.now();
     if (player.healingUntil > 0) {
       client.send(SERVER_MESSAGES.ERROR, { code: "DODGE_REJECTED", message: "Cancela la curación para esquivar." });
@@ -1308,6 +1476,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         }).catch(() => {});
       }
       this.latestInputs.delete(target.sessionId);
+      this.inputQueues.delete(target.sessionId);
       this.broadcast(SERVER_MESSAGES.KILL_FEED, {
         kind: "kill", actor: attacker.displayName, target: target.displayName, itemId: "", at: now,
       } satisfies KillFeedPayload);
@@ -1402,6 +1571,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       });
     }
     this.latestInputs.delete(target.sessionId);
+    this.inputQueues.delete(target.sessionId);
     this.broadcast(SERVER_MESSAGES.KILL_FEED, {
       kind: "kill", actor: attacker.displayName, target: target.displayName, itemId, at: now,
     } satisfies KillFeedPayload);
@@ -1420,6 +1590,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       client.send(SERVER_MESSAGES.ERROR, { code: "MEDKIT_START_REJECTED", message: result.reason ?? "No se pudo usar botiquín." });
       return;
     }
+    this.inputQueues.delete(client.sessionId);
     const prevInput = this.latestInputs.get(client.sessionId);
     // Limpia movimiento residual en caché para que pulsar H justo al frenar no cancele la curación en el primer tick.
     this.latestInputs.set(client.sessionId, {
@@ -1583,7 +1754,9 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       isAlive: player.isAlive,
       healingUntil: player.healingUntil,
       healingStartX: player.healingStartX,
+      healingStartY: player.healingStartY,
       healingStartZ: player.healingStartZ,
+      grounded: player.grounded,
       handItemId: player.handItemId,
       pocketItemId: player.pocketItemId,
       hasBackpack: player.hasBackpack,
@@ -1597,6 +1770,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     player.isAlive = plain.isAlive;
     player.healingUntil = plain.healingUntil;
     player.healingStartX = plain.healingStartX;
+    player.healingStartY = plain.healingStartY ?? player.healingStartY;
     player.healingStartZ = plain.healingStartZ;
     player.handItemId = plain.handItemId;
     player.pocketItemId = plain.pocketItemId;
@@ -1610,13 +1784,17 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
 
   private groupFreeNpcsForPurge(): void {
     const players = this.getTeamPlayersMap();
+    const teams = this.getTeamsMap();
     const stale: string[] = [];
     this.state.mergeProposals.forEach((prop, id) => {
       if (proposalHasNpc(prop, players)) stale.push(id);
     });
     for (const id of stale) this.state.mergeProposals.delete(id);
 
-    const teams = this.getTeamsMap();
+    if (stale.length > 0) {
+      const remainingProposals = this.getMergeProposalsMap();
+      pruneIncompleteTeams(teams, players, remainingProposals);
+    }
     groupFreeNpcsIntoTeam(teams, players);
     this.syncTeamsToSchema(teams, players);
   }
@@ -1650,6 +1828,8 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.state.purgeCycleCount = 0;
     this.occupiedCampusSeats.clear();
     this.disembarkSpawnIndex.clear();
+    this.leftMatchParticipants.clear();
+    this.persistedMatchId = "";
     this.state.winnerType = "";
     this.state.winnerId = "";
     this.state.winnerName = "";
@@ -1662,6 +1842,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     this.matchStartedAt = 0;
     this.matchId = "";
     this.firstReadyAt = 0;
+    this.inputQueues.clear();
     this.npcAi.clear();
     // Remove NPCs
     for (const [id, p] of this.state.players.entries()) {
@@ -1671,10 +1852,10 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       }
     }
     for (const p of this.state.players.values()) {
-      p.animState = "seated"; p.zoneId = "AUDIO_ZONE_BUS"; p.inInfirmary = false;
+      p.animState = "seated"; p.attackStyle = "melee"; p.zoneId = "AUDIO_ZONE_BUS"; p.inInfirmary = false;
       p.lastProcessedSeq = 0; p.attackReadyAt = 0; p.inputReceivedAt = 0;
       p.hp = BASE_HEALTH; p.maxHp = BASE_HEALTH; p.isAlive = true; p.dead = false; p.diedMoving = false;
-      p.kills = 0; p.deaths = 0; p.healingUntil = 0; p.lastAttackAt = 0;
+      p.kills = 0; p.deaths = 0; p.healingUntil = 0; p.healingStartX = 0; p.healingStartY = 0; p.healingStartZ = 0; p.lastAttackAt = 0;
       p.crouch = false; p.dodge = false; p.dodgeUntil = 0; p.dodgeReadyAt = 0;
       p.hit = false; p.lastHitAt = 0; p.heavyHit = false; p.hitUntil = 0;
       p.pickup = false; p.lastPickupAt = 0; p.pickupUntil = 0;
@@ -1786,6 +1967,53 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       this.syncTeamsToSchema(teams, players);
       if (this.state.phase === "LOBBY_BUS") this.reassignSeats();
     }
+  }
+
+  private handleTeamLeave(client: Client): void {
+    const proposals = this.getMergeProposalsMap();
+    const teams = this.getTeamsMap();
+    const players = this.getTeamPlayersMap();
+    const result = leaveTeamInLobby({
+      teams,
+      players,
+      proposals,
+      sessionId: client.sessionId,
+      phase: this.state.phase as any,
+    });
+    if (!result.ok || !result.value) {
+      client.send(SERVER_MESSAGES.ERROR, {
+        code: "TEAM_LEAVE_REJECTED",
+        message: result.reason ?? "No se pudo salir del equipo.",
+      });
+      return;
+    }
+
+    // Sincronizar propuestas limpias, equipos y asientos en LOBBY_BUS
+    for (const id of [...this.state.mergeProposals.keys()]) {
+      const updated = proposals.get(id);
+      if (!updated) {
+        this.state.mergeProposals.delete(id);
+      } else {
+        const s = this.state.mergeProposals.get(id);
+        if (s) {
+          s.pendingVoterIds = new ArraySchema<string>(...updated.pendingVoterIds);
+          s.acceptedIds = new ArraySchema<string>(...updated.acceptedIds);
+          s.rejectedIds = new ArraySchema<string>(...updated.rejectedIds);
+        }
+      }
+    }
+    this.syncTeamsToSchema(teams, players);
+    for (const readyId of result.value.readyProposalIds) {
+      this.resolveMergeProposalById(readyId);
+    }
+    this.syncLobbyRankedState();
+    this.reassignSeats();
+    client.send(SERVER_MESSAGES.NOTIFICATION, {
+      code: "TEAM_LEFT",
+      message: "Saliste de tu equipo y ahora juegas en solitario.",
+    });
+    this.tryStartFromLobby();
+  }
     this.applyMergeProposalPlainToState(propState, p);
 
     // En reclutamiento NPC, resuelve de inmediato en cuanto haya mayoría o ya sea imposible alcanzarla.
@@ -2038,7 +2266,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   }
 
   private toRevivePlayer(p: PlayerState) {
-    return { sessionId: p.sessionId, teamId: p.teamId, x: p.x, y: p.y, z: p.z, hp: p.hp, maxHp: p.maxHp, isAlive: p.isAlive, revivesDone: p.revivesDone, handItemId: p.handItemId, pocketItemId: p.pocketItemId, hasBackpack: p.hasBackpack, backpackWeapons: Array.from(p.backpackWeapons), backpackMedkits: p.backpackMedkits };
+    return { sessionId: p.sessionId, npcModel: p.npcModel, teamId: p.teamId, x: p.x, y: p.y, z: p.z, hp: p.hp, maxHp: p.maxHp, isAlive: p.isAlive, revivesDone: p.revivesDone, handItemId: p.handItemId, pocketItemId: p.pocketItemId, hasBackpack: p.hasBackpack, backpackWeapons: Array.from(p.backpackWeapons), backpackMedkits: p.backpackMedkits };
   }
   private applyRevivePlayer(p: PlayerState, plain: ReturnType<PurgeRoom["toRevivePlayer"]>): void {
     p.x = plain.x; p.y = plain.y; p.z = plain.z; p.hp = plain.hp; p.maxHp = plain.maxHp; p.isAlive = plain.isAlive; p.revivesDone = plain.revivesDone;
@@ -2060,8 +2288,9 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   }
 
   private syncPlayersCount(): void {
-    this.state.playersCount = this.state.players.size;
-    this.state.hostSessionId = this.state.players.keys().next().value ?? "";
+    const humans = this.humanPlayers();
+    this.state.playersCount = humans.length;
+    this.state.hostSessionId = humans[0]?.sessionId ?? "";
   }
 
   private clearPhaseTimer(): void {
@@ -2074,15 +2303,41 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   private async persistMatchEnd(): Promise<void> {
     if (!this.state.ranked) return;
     const endedAt = Date.now();
-    const matchId = this.matchId || `match_${endedAt.toString(36)}`;
+    const matchId = this.matchId || `match_${endedAt.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    if (!this.matchId) this.matchId = matchId;
+    if (this.persistedMatchId === matchId) return;
+    this.persistedMatchId = matchId;
+
     const startedAt = this.matchStartedAt || endedAt;
-    const players = this.humanPlayers();
+    const humans = this.humanPlayers();
     const winnerType = this.state.winnerType;
     const winnerId = this.state.winnerId;
 
-    const playerStats = players.map((p) => {
-      const won = (winnerType === "TEAM" && p.teamId !== "" && p.teamId === winnerId) || (winnerType === "SOLO" && p.sessionId === winnerId);
-      return {
+    const activeIds = new Set(humans.map((p) => p.sessionId));
+    const records: Array<{
+      readonly userId: string;
+      readonly email: string;
+      readonly matricula: string;
+      readonly sessionId: string;
+      readonly username: string;
+      readonly teamId: string;
+      readonly kills: number;
+      readonly deaths: number;
+      readonly pointsEarned: number;
+      readonly revivesDone: number;
+      readonly teamsFormedCount: number;
+      readonly uniqueToolsUsed: string[];
+      readonly xpGained: number;
+      readonly won: boolean;
+      readonly appearance: CharacterAppearance;
+      readonly allowExclusive: boolean;
+    }> = [];
+
+    for (const p of humans) {
+      const won =
+        (winnerType === "TEAM" && p.teamId !== "" && p.teamId === winnerId) ||
+        (winnerType === "SOLO" && p.sessionId === winnerId);
+      records.push({
         userId: p.userId,
         email: p.email,
         matricula: p.matricula,
@@ -2097,8 +2352,56 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         uniqueToolsUsed: Array.from(p.uniqueToolsUsed),
         xpGained: p.xpGained,
         won,
-      };
-    });
+        allowExclusive: this.isOwnerAdmin(p.sessionId),
+        appearance: sanitizeAppearance({
+          modelId: p.modelId as CharacterAppearance["modelId"] | undefined,
+          outfitId: p.outfitId as CharacterAppearance["outfitId"] | undefined,
+          clothingColor: p.clothingColor as CharacterAppearance["clothingColor"] | undefined,
+          bodyType: p.bodyType as CharacterAppearance["bodyType"] | undefined,
+          hairstyleId: p.hairstyleId as CharacterAppearance["hairstyleId"] | undefined,
+          skinColor: p.skinColor as CharacterAppearance["skinColor"] | undefined,
+          beardId: p.beardId as CharacterAppearance["beardId"] | undefined,
+        }, { allowExclusive: this.isOwnerAdmin(p.sessionId) }),
+      });
+    }
+
+    for (const left of this.leftMatchParticipants.values()) {
+      if (activeIds.has(left.sessionId)) continue;
+      const won =
+        !left.leftAlive &&
+        ((winnerType === "TEAM" && left.teamId !== "" && left.teamId === winnerId) ||
+          (winnerType === "SOLO" && left.sessionId === winnerId));
+      const xpGained = calculateMatchXp(
+        {
+          kills: left.kills,
+          uniqueToolsUsed: left.uniqueToolsUsed,
+          teamsFormedCount: left.teamsFormedCount,
+          revivesDone: left.revivesDone,
+          npcBonusXp: left.npcBonusXp,
+        },
+        won,
+      );
+      records.push({
+        userId: left.userId,
+        email: left.email,
+        matricula: left.matricula,
+        sessionId: left.sessionId,
+        username: left.username,
+        teamId: left.teamId,
+        kills: left.kills,
+        deaths: left.deaths,
+        pointsEarned: left.pointsEarned,
+        revivesDone: left.revivesDone,
+        teamsFormedCount: left.teamsFormedCount,
+        uniqueToolsUsed: left.uniqueToolsUsed,
+        xpGained,
+        won,
+        allowExclusive: left.allowExclusive,
+        appearance: left.appearance,
+      });
+    }
+
+    const playerStats = records.map(({ appearance: _a, allowExclusive: _e, ...rest }) => rest);
 
     await matchRepository.saveMatch({
       matchId,
@@ -2107,14 +2410,14 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       winnerType,
       winnerId,
       winnerName: this.state.winnerName,
-      totalPlayers: players.length,
+      totalPlayers: playerStats.length,
       players: playerStats,
     });
 
-    for (const p of playerStats) {
+    for (const p of records) {
       if (!p.userId) continue;
-      const src = players.find((pp) => pp.sessionId === p.sessionId);
       await userRepository.applyMatchResult({
+        matchId,
         userId: p.userId,
         email: p.email,
         displayName: p.username,
@@ -2127,16 +2430,8 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
         teamsFormedCount: p.teamsFormedCount,
         uniqueToolsUsed: p.uniqueToolsUsed,
         won: p.won,
-        allowExclusive: this.isOwnerAdmin(p.sessionId),
-        appearance: sanitizeAppearance({
-          modelId: src?.modelId as CharacterAppearance["modelId"] | undefined,
-          outfitId: src?.outfitId as CharacterAppearance["outfitId"] | undefined,
-          clothingColor: src?.clothingColor as CharacterAppearance["clothingColor"] | undefined,
-          bodyType: src?.bodyType as CharacterAppearance["bodyType"] | undefined,
-          hairstyleId: src?.hairstyleId as CharacterAppearance["hairstyleId"] | undefined,
-          skinColor: src?.skinColor as CharacterAppearance["skinColor"] | undefined,
-          beardId: src?.beardId as CharacterAppearance["beardId"] | undefined,
-        }, { allowExclusive: this.isOwnerAdmin(p.sessionId) }),
+        allowExclusive: p.allowExclusive,
+        appearance: p.appearance,
       });
     }
   }

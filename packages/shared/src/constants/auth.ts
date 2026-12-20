@@ -20,7 +20,10 @@ export const DEFAULT_MAINTENANCE_MESSAGE =
   "El servidor está en mantenimiento temporalmente. Vuelve a intentarlo en unos minutos.";
 export const ADMIN_ANNOUNCEMENT_DURATION_MS = 8_000;
 
-const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
+const SAFE_EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+=?^_`{|}~-]+$/;
+const SAFE_EMAIL_DOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+const EMAIL_FORMAT_RE = /^[^\s@\\/]+@[^\s@\\/]+\.[^\s@\\/]+$/;
 
 /** Normaliza un correo electrónico (trim + minúsculas). */
 export function normalizeEmail(raw: string): string {
@@ -31,7 +34,41 @@ export function normalizeEmail(raw: string): string {
 export function isValidEmailFormat(raw: string): boolean {
   const email = normalizeEmail(raw);
   if (email.length === 0 || email.length > 254) return false;
-  return EMAIL_FORMAT_RE.test(email);
+  if (
+    CONTROL_AND_BIDI_RE.test(email) ||
+    email.includes("/") ||
+    email.includes("\\") ||
+    !EMAIL_FORMAT_RE.test(email)
+  ) {
+    CONTROL_AND_BIDI_RE.lastIndex = 0;
+    return false;
+  }
+  CONTROL_AND_BIDI_RE.lastIndex = 0;
+
+  const atIdx = email.indexOf("@");
+  if (atIdx <= 0 || atIdx !== email.lastIndexOf("@")) return false;
+  const local = email.slice(0, atIdx);
+  const domain = email.slice(atIdx + 1);
+  if (local.length === 0 || local.length > 64 || domain.length === 0 || domain.length > 253) {
+    return false;
+  }
+  if (
+    local.startsWith(".") ||
+    local.endsWith(".") ||
+    local.includes("..") ||
+    local === "__proto__" ||
+    (local.startsWith("__") && local.endsWith("__")) ||
+    !SAFE_EMAIL_LOCAL_RE.test(local)
+  ) {
+    return false;
+  }
+  if (domain.includes("..") || !SAFE_EMAIL_DOMAIN_RE.test(domain)) {
+    return false;
+  }
+  const labels = domain.split(".");
+  return labels.every(
+    (label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-"),
+  );
 }
 
 /** Extrae la matrícula/prefijo antes del `@` (ej. `20200001@itla.edu.do` -> `20200001`). */
@@ -99,9 +136,13 @@ export function isAdminAccount(
 
 /** Limpia y acota el nombre visible del jugador. */
 export function sanitizeDisplayName(raw: string, fallback = ""): string {
-  const clean = raw.trim().replace(/\s+/g, " ").slice(0, DISPLAY_NAME_MAX_LENGTH);
-  if (clean.length > 0) return clean;
-  return fallback.trim().replace(/\s+/g, " ").slice(0, DISPLAY_NAME_MAX_LENGTH);
+  const cleanRaw = typeof raw === "string"
+    ? raw.replace(CONTROL_AND_BIDI_RE, "").trim().replace(/\s+/g, " ").slice(0, DISPLAY_NAME_MAX_LENGTH)
+    : "";
+  if (cleanRaw.length > 0) return cleanRaw;
+  return typeof fallback === "string"
+    ? fallback.replace(CONTROL_AND_BIDI_RE, "").trim().replace(/\s+/g, " ").slice(0, DISPLAY_NAME_MAX_LENGTH)
+    : "";
 }
 
 /** Abrevia un correo largo para pantallas compactas conservando la matrícula. */

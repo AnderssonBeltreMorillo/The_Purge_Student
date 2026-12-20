@@ -1,5 +1,5 @@
 import { useFrame, useThree } from "@react-three/fiber";
-import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
   Box3,
   CatmullRomCurve3,
@@ -15,9 +15,11 @@ import {
   BUS_DISEMBARK_WALK_MS,
   BUS_DOOR_OPEN_DURATION_MS,
   BUS_DRIVE_DURATION_MS,
+  BUS_INTERIOR_FLOOR_Y,
   BUS_ROUTE,
   BUS_SEATS,
   ITLA_BUS_MODEL_URL,
+  getSpawnPoint,
   type BusSeatDefinition,
 } from "@purge/shared";
 import { useGameStore } from "../../store/useGameStore";
@@ -28,11 +30,10 @@ import { CampusModels } from "./CampusScene";
 import { setShadowTargetXZ } from "./campusPhysics";
 import { MixamoAvatar, preloadMixamoAssets, type MixamoAnimState } from "./MixamoAvatar";
 
-const BUS_INTERIOR_FLOOR_Y = 0.77;
 const BUS_SEAT_PAD_Y = 1.225;
 const BUS_WHEEL_RADIUS = 0.495;
 /** Coordenadas exactas de `Door_Front` en `itla_bus.glb` (lado derecho delantero +X, delante de Wheel_FR en z=-3.45). */
-const DEFAULT_DOOR_X = 1.24;
+const DEFAULT_DOOR_X = 1.2245;
 const DEFAULT_DOOR_Z = -4.52;
 const WHEEL_NAMES = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"] as const;
 
@@ -46,8 +47,10 @@ interface BusRigParts {
 
 const ItlaBusModel = memo(function ItlaBusModel({
   partsRef,
+  onPartsReady,
 }: {
   readonly partsRef: MutableRefObject<BusRigParts>;
+  readonly onPartsReady?: () => void;
 }) {
   const gltf = useDracoGLTF(ITLA_BUS_MODEL_URL);
   const scene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
@@ -86,8 +89,11 @@ const ItlaBusModel = memo(function ItlaBusModel({
       const box = new Box3().setFromObject(foundDoor);
       if (Number.isFinite(box.min.x) && Number.isFinite(box.max.z)) {
         const center = box.getCenter(new Vector3());
-        doorCenterX = center.x;
-        doorCenterZ = center.z;
+        scene.worldToLocal(center);
+        if (Number.isFinite(center.x) && Number.isFinite(center.z)) {
+          doorCenterX = center.x;
+          doorCenterZ = center.z;
+        }
       }
     }
     partsRef.current = {
@@ -97,7 +103,8 @@ const ItlaBusModel = memo(function ItlaBusModel({
       doorCenterX,
       doorCenterZ,
     };
-  }, [scene, partsRef]);
+    onPartsReady?.();
+  }, [scene, partsRef, onPartsReady]);
 
   return <primitive object={scene} name="ITLA_BUS_GLB" dispose={null} />;
 });
@@ -156,6 +163,8 @@ const DisembarkingPassenger = memo(function DisembarkingPassenger({
   fallbackOrder,
   elapsedMsRef,
   partsRef,
+  partsVersion,
+  stopBusPos,
   stopBusYaw,
 }: {
   readonly player: PlayerSnapshot;
@@ -165,6 +174,8 @@ const DisembarkingPassenger = memo(function DisembarkingPassenger({
   readonly fallbackOrder: number;
   readonly elapsedMsRef: MutableRefObject<number>;
   readonly partsRef: MutableRefObject<BusRigParts>;
+  readonly partsVersion: number;
+  readonly stopBusPos: Vector3;
   readonly stopBusYaw: number;
 }) {
   const groupRef = useRef<Group>(null);
@@ -176,19 +187,20 @@ const DisembarkingPassenger = memo(function DisembarkingPassenger({
   const finishOffsetMs = startOffsetMs + BUS_DISEMBARK_WALK_MS;
 
   // Polilínea fija en espacio local de `itla_bus.glb`:
-  // 1) Asiento -> 2) Pasillo central (x=0) -> 3) Frente frente a Door_Front (x=0, z=doorZ)
-  // -> 4) Escalón exterior derecho atravesando Door_Front (+X) -> 5) Explanada Bus_Stop_Plaza (+X >= 3.2, z <= doorZ)
-  // Nunca cruza el costado izquierdo (-X) ni retrocede sobre las ruedas (Wheel_FR está en z=-3.45).
+  // 1) Asiento -> 2) Pasillo central (x=0) -> 3) Frente a Door_Front (x=0, z=doorZ)
+  // -> 4) Escalón exterior derecho atravesando Door_Front (+X) -> 5) Punto exacto de spawn en Bus_Stop_Plaza
+  // transformado al espacio local del bus detenido (sin teletransporte brusco al entrar a PRE_PURGE).
   const exitPath = useMemo(() => {
     const doorX = Math.max(DEFAULT_DOOR_X, partsRef.current.doorCenterX);
     const doorZ = partsRef.current.doorCenterZ || DEFAULT_DOOR_Z;
-    const stepOutX = doorX + 0.72; // +1.96 m: libre del marco de Door_Front (+1.29 m) y delante de Wheel_FR
-    const row = Math.floor(order / 4);
-    const col = order % 4;
-    // Se distribuyen hacia Bus_Stop_Plaza / Bus_Stop_Pad_Blue (+X derecha, +Z a lo largo del andén),
-    // evitando las bancas en Z <= 124 y sin cruzar nunca por el costado izquierdo ni sobre las ruedas.
-    const plazaX = stepOutX + 1.05 + row * 1.15;
-    const plazaZ = doorZ + 0.35 + col * 1.25;
+    const stepOutX = doorX + 0.72; // +1.94 m: libre del marco de Door_Front (+1.29 m) y delante de Wheel_FR
+    const sp = getSpawnPoint(order);
+    const dx = sp.x - stopBusPos.x;
+    const dz = sp.z - stopBusPos.z;
+    const cos = Math.cos(stopBusYaw);
+    const sin = Math.sin(stopBusYaw);
+    const plazaX = dx * cos - dz * sin;
+    const plazaZ = dx * sin + dz * cos;
 
     return [
       new Vector3(seat.position.x, BUS_INTERIOR_FLOOR_Y, seat.position.z - 0.06),
@@ -198,7 +210,7 @@ const DisembarkingPassenger = memo(function DisembarkingPassenger({
       new Vector3(stepOutX, 0.06, doorZ),
       new Vector3(plazaX, 0.06, plazaZ),
     ];
-  }, [order, partsRef, seat.position.x, seat.position.z]);
+  }, [order, partsRef, partsVersion, seat.position.x, seat.position.z, stopBusPos, stopBusYaw]);
 
   useFrame(() => {
     const grp = groupRef.current;
@@ -257,6 +269,10 @@ export function BusLobbyScene(): React.JSX.Element {
   const players = useGameStore((s) => s.players);
   const sessionId = useGameStore((s) => s.sessionId);
   const transit = useGameStore((s) => s.phase === "BUS_TRANSIT");
+  const busTransitStartedAt = useGameStore((s) => s.busTransitStartedAt);
+  const clockOffsetMs = useGameStore((s) => s.clockOffsetMs);
+  const [partsVersion, setPartsVersion] = useState(0);
+  const handlePartsReady = useCallback(() => setPartsVersion((v) => v + 1), []);
 
   // Únicamente jugadores humanos viajan y desembarcan del bus (nunca NPCs).
   const humanPlayers = useMemo(() => players.filter((p) => !p.npcModel), [players]);
@@ -284,6 +300,7 @@ export function BusLobbyScene(): React.JSX.Element {
   const curveStartPos = useMemo(() => curve.getPointAt(0), [curve]);
   const curveStartTan = useMemo(() => curve.getTangentAt(0).normalize(), [curve]);
   const startYaw = useMemo(() => Math.atan2(-curveStartTan.x, -curveStartTan.z), [curveStartTan]);
+  const curveStopPos = useMemo(() => curve.getPointAt(1), [curve]);
   const curveStopTan = useMemo(() => curve.getTangentAt(0.999).normalize(), [curve]);
   const stopYaw = useMemo(() => Math.atan2(-curveStopTan.x, -curveStopTan.z), [curveStopTan]);
   const smoothedYawRef = useRef(startYaw);
@@ -342,13 +359,23 @@ export function BusLobbyScene(): React.JSX.Element {
       return;
     }
 
-    // Temporizador local independiente del reloj de red para garantizar la animación de bajada siempre visible.
+    // Sincronizar tiempo transcurrido con `busTransitStartedAt + clockOffsetMs` del servidor,
+    // avanzando suavemente por frame para no saltar ni desfasarse al cambiar a PRE_PURGE.
     if (!wasTransitRef.current) {
       wasTransitRef.current = true;
-      elapsedMsRef.current = 0;
+      elapsedMsRef.current = busTransitStartedAt > 0
+        ? Math.max(0, Date.now() + clockOffsetMs - busTransitStartedAt)
+        : 0;
       smoothedYawRef.current = startYaw;
     } else {
       elapsedMsRef.current += Math.min(delta, 0.1) * 1000;
+      if (busTransitStartedAt > 0) {
+        const serverElapsed = Math.max(0, Date.now() + clockOffsetMs - busTransitStartedAt);
+        const drift = serverElapsed - elapsedMsRef.current;
+        if (Math.abs(drift) > 120) {
+          elapsedMsRef.current += drift * Math.min(1, 1 - Math.exp(-8 * dt));
+        }
+      }
     }
     const elapsedMs = elapsedMsRef.current;
 
@@ -422,7 +449,7 @@ export function BusLobbyScene(): React.JSX.Element {
 
       <group ref={busGroupRef} name="ITLA_BUS_ROOT">
         <Suspense fallback={null}>
-          <ItlaBusModel partsRef={partsRef} />
+          <ItlaBusModel partsRef={partsRef} onPartsReady={handlePartsReady} />
         </Suspense>
         <pointLight position={[0, 2.55, -2.1]} intensity={4.6} distance={8} color="#ffefdb" />
         <pointLight position={[0, 2.55, 1.4]} intensity={3.8} distance={8} color="#ffefdb" />
@@ -465,6 +492,8 @@ export function BusLobbyScene(): React.JSX.Element {
                   fallbackOrder={seatIdx}
                   elapsedMsRef={elapsedMsRef}
                   partsRef={partsRef}
+                  partsVersion={partsVersion}
+                  stopBusPos={curveStopPos}
                   stopBusYaw={stopYaw}
                 />
               )}

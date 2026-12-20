@@ -2,6 +2,7 @@ import { BASE_HEALTH, XP_KILL } from "./balance.js";
 import { ITEM_IDS, ITEMS_CATALOG, type ItemId } from "./items.catalog.js";
 import {
   ALL_ORIENTED_COLLIDERS,
+  BUS_ROUTE,
   CAMPUS_COLLIDERS,
   SPAWN_BACKPACK_POINTS,
   SPAWN_LOOT_POINTS,
@@ -129,7 +130,7 @@ export const NPC_CATALOG = {
   francisco_genao: entry("Francisco Genao", "coordinator", -23, 110, "BROOM", "francisco_genao"),
   werner_olmos: entry("Werner Olmos", "coordinator", -3, 90, "MOP", "werner_olmos"),
   virginia_mercedes_rymer: entry("Virginia Mercedes Rymer", "coordinator", -70, 101, "BROOM", "virginia_mercedes_rymer"),
-  chofer: entry("Chofer", "driver", -56, 132, "KEYBOARD", "chofer"),
+  chofer: entry("Chofer", "driver", -51.5, 129.8, "KEYBOARD", "chofer"),
   // 5 choferes adicionales con atuendos distintos reemplazando la camisa habitual
   chofer_ruta_2: entry("Ramón Peguero", "driver", -42, 58, "KEYBOARD", "chofer", "chofer_polo_navy"),
   chofer_ruta_3: entry("Dionisio Vargas", "driver", -38, 18, "KEYBOARD", "chofer", "chofer_sport_black"),
@@ -246,10 +247,40 @@ export function isNpcForbiddenItem(itemKey: string): boolean {
   return itemKey === "BACKPACK" || itemKey === "MEDKIT";
 }
 
-/** Armas elegibles para rotación aleatoria de NPCs entre partidas (nunca BACKPACK ni MEDKIT). */
+/** Armas elegibles para rotación aleatoria de NPCs entre partidas (calibradas <= 25 daño, nunca BACKPACK ni MEDKIT). */
 export const NPC_ROTATABLE_WEAPONS: readonly ItemId[] = Object.freeze(
-  ITEM_IDS.filter((id) => ITEMS_CATALOG[id].kind === "WEAPON" && !isNpcForbiddenItem(id)),
+  ITEM_IDS.filter(
+    (id) =>
+      ITEMS_CATALOG[id].kind === "WEAPON" &&
+      !isNpcForbiddenItem(id) &&
+      ITEMS_CATALOG[id].damage <= 25,
+  ),
 );
+
+/** Tiempo mínimo garantizado (ms) para eliminar 1v1 a un estudiante con 100 HP por un NPC hostil. */
+export const NPC_MIN_HOSTILE_TTK_MS = 10_000;
+
+/**
+ * Calcula el cooldown real de ataque de un NPC aplicando su multiplicador de rol y garantizando
+ * un TTK 1v1 >= `NPC_MIN_HOSTILE_TTK_MS` (10 s) contra `BASE_HEALTH` cuando actúa como hostil.
+ */
+export function getNpcWeaponCooldownMs(
+  model: NpcModel,
+  teamId: string,
+  weaponId: ItemId,
+  leaderLevel = 1,
+): number {
+  const item = ITEMS_CATALOG[weaponId];
+  const stats = npcStats(model, teamId, leaderLevel);
+  const baseCooldown = Math.max(1, Math.round(item.cooldownMs * stats.attackCooldownMultiplier));
+  if (isNpcRecruited(teamId)) return baseCooldown;
+
+  const hitDamage = Math.max(1, Math.round(item.damage * stats.damageMultiplier));
+  const hitsToKill = Math.max(1, Math.ceil(BASE_HEALTH / hitDamage));
+  const intervalsToKill = Math.max(1, hitsToKill - 1);
+  const minCooldownForTtk = Math.ceil(NPC_MIN_HOSTILE_TTK_MS / intervalsToKill);
+  return Math.max(baseCooldown, minCooldownForTtk);
+}
 
 /** Devuelve el rol jerárquico asignado a un NPC del catálogo. */
 export function getNpcRole(model: NpcModel): NpcRole {
@@ -289,7 +320,7 @@ export const NPC_AI = {
   allyLeashM: 12, followM: 2.4, allyCatchupDistanceM: 3.5, allySprintSpeed: 1, maxPursuers: 3,
   separationM: 1.1, leaderSeparationM: 1.1, formationMinM: 1.85, formationMaxM: 2.15,
   spawnMinSeparationM: 1.5,
-  driverExit: { x: -56, y: 0, z: 129.8 }, disembarkMs: 1100,
+  driverExit: BUS_ROUTE.driverExit, disembarkMs: 1100,
 } as const;
 
 const NPC_SPAWN_CLEARANCE_M = 0.45;
@@ -325,7 +356,7 @@ function buildNpcSpawnPool(): Vec3[] {
 const VALID_NPC_SPAWN_POOL: readonly Vec3[] = Object.freeze(buildNpcSpawnPool());
 
 /**
- * Selecciona aleatoriamente las posiciones iniciales de los 13 NPCs rotando respecto a la partida anterior,
+ * Selecciona aleatoriamente las posiciones iniciales de los 20 NPCs rotando respecto a la partida anterior,
  * garantizando separación mínima de `1.5 m` entre NPCs y 0 colisiones con muros.
  */
 export function selectDynamicNpcSpawns(

@@ -24,6 +24,9 @@ const corsOrigins = (process.env.CORS_ORIGIN ?? process.env.CLIENT_ORIGIN ?? "")
   .split(",")
   .map((origin) => origin.trim())
   .filter((origin) => origin.length > 0);
+if (process.env.NODE_ENV === "production" && corsOrigins.length === 0) {
+  corsOrigins.push("https://the-purge-student.onrender.com");
+}
 
 const firebase = initFirebase();
 const app = createHttpApp({

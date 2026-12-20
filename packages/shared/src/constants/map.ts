@@ -9,6 +9,7 @@ import layoutJson from "./campus-layout.json" with { type: "json" };
 import interactablesJson from "./campus-interactables.json" with { type: "json" };
 import {
   SEAT_ANFI_BLEACHER_HEIGHT_M,
+  SEAT_AUDITORIO4_HEIGHT_M,
   SEAT_CANCHA_BLEACHER_HEIGHT_M,
   SEAT_CUSHION_HEIGHT_M,
   SEAT_INTERACT_MAX_DISTANCE_M,
@@ -221,9 +222,11 @@ export const BUS_SEATS: readonly BusSeatDefinition[] = buildBusSeats();
 export const BUS_SEAT_COUNT = BUS_SEATS.length;
 
 /** Mapa por id para lookup O(1). */
-export const BUS_SEATS_BY_ID: Readonly<Record<string, BusSeatDefinition>> = Object.freeze(
-  Object.fromEntries(BUS_SEATS.map((s) => [s.id, s])),
-);
+const busSeatsLookup = Object.create(null) as Record<string, BusSeatDefinition>;
+for (const seat of BUS_SEATS) {
+  busSeatsLookup[seat.id] = seat;
+}
+export const BUS_SEATS_BY_ID: Readonly<Record<string, BusSeatDefinition>> = Object.freeze(busSeatsLookup);
 
 /** Orden de asignación de asientos: por fila, luego lado L/R, luego slot interior->ventana. */
 export const BUS_SEAT_ASSIGNMENT_ORDER: readonly string[] = Object.freeze(
@@ -254,12 +257,15 @@ export const WALL_COLLIDERS: readonly OrientedBox[] = Object.freeze(layout.wallC
 export const CAMPUS_INTERACTABLES: CampusInteractables = Object.freeze(interactables);
 export const FURNITURE_COLLIDERS: readonly FurnitureCollider[] = Object.freeze(interactables.furnitureColliders);
 export const SEAT_POINTS: readonly SeatPoint[] = Object.freeze(interactables.seatPoints);
-export const SEAT_POINTS_BY_ID: Readonly<Record<string, SeatPoint>> = Object.freeze(
-  Object.fromEntries(SEAT_POINTS.map((s) => [s.id, s])),
-);
+const seatPointsLookup = Object.create(null) as Record<string, SeatPoint>;
+for (const seat of SEAT_POINTS) {
+  seatPointsLookup[seat.id] = seat;
+}
+export const SEAT_POINTS_BY_ID: Readonly<Record<string, SeatPoint>> = Object.freeze(seatPointsLookup);
 
 /** Calcula la altura de asiento respecto al escalón o piso inferior según la zona. */
 export function getSeatHeightOffsetM(seat: Pick<SeatPoint, "y"> & { readonly zone?: string }): number {
+  if (seat.zone === "E4_Auditorio_4") return SEAT_AUDITORIO4_HEIGHT_M;
   if (seat.zone === "Anfiteatro_Gradas") return SEAT_ANFI_BLEACHER_HEIGHT_M;
   if (seat.zone === "Cancha_ITLA_Gradas") return SEAT_CANCHA_BLEACHER_HEIGHT_M;
   return SEAT_CUSHION_HEIGHT_M;
@@ -268,6 +274,17 @@ export function getSeatHeightOffsetM(seat: Pick<SeatPoint, "y"> & { readonly zon
 /** Calcula la altura de suelo base (raíz del avatar) para un punto de asiento del campus. */
 export function getSeatFloorY(seat: Pick<SeatPoint, "y"> & { readonly zone?: string }): number {
   return Number((seat.y - getSeatHeightOffsetM(seat)).toFixed(3));
+}
+
+/** Verifica línea de visión libre de muros entre el jugador y el asiento (altura de torso). */
+export function hasSeatLineOfSight(
+  x: number,
+  seatFloorY: number,
+  z: number,
+  seat: Pick<SeatPoint, "x" | "z">,
+): boolean {
+  const rayY = seatFloorY + 1.15;
+  return campusWallSegmentFraction({ x, y: rayY, z }, { x: seat.x, y: rayY, z: seat.z }) === 1;
 }
 
 /**
@@ -291,7 +308,7 @@ export function findNearestSeatPoint(
     const dx = seat.x - x;
     const dz = seat.z - z;
     const dSq = dx * dx + dz * dz;
-    if (dSq <= bestSq) {
+    if (dSq <= bestSq && hasSeatLineOfSight(x, seatFloorY, z, seat)) {
       bestSq = dSq;
       bestSeat = seat;
     }
@@ -317,7 +334,7 @@ const DEFAULT_BUS_ROUTE: BusRouteDefinition = {
     { x: -67.009, y: 0.03, z: 137.0 },
     { x: -149.427, y: 0.03, z: 104.683 },
   ],
-  driverExit: { x: -50.0, y: 0.0, z: 129.8 },
+  driverExit: { x: -50.45, y: 0.0, z: 127.93 },
 };
 
 export const BUS_ROUTE: BusRouteDefinition = Object.freeze(layout.busRoute ?? DEFAULT_BUS_ROUTE);
@@ -399,6 +416,7 @@ export function getCampusLocationLabel(x: number, y: number, z: number): string 
 
 interface PreparedOBB {
   readonly box: OrientedBox;
+  readonly isFurniture: boolean;
   readonly cos: number;
   readonly sin: number;
   readonly halfW: number;
@@ -408,12 +426,15 @@ interface PreparedOBB {
   readonly boundR: number;
 }
 
+const FURNITURE_ID_SET = new Set(FURNITURE_COLLIDERS.map((box) => box.id));
+
 function prepareOBB(box: OrientedBox): PreparedOBB {
   const halfW = box.width * 0.5;
   const halfD = box.depth * 0.5;
   const halfH = box.height * 0.5;
   return {
     box,
+    isFurniture: FURNITURE_ID_SET.has(box.id),
     cos: Math.cos(box.rotationY),
     sin: Math.sin(box.rotationY),
     halfW,
@@ -425,6 +446,30 @@ function prepareOBB(box: OrientedBox): PreparedOBB {
 }
 
 const PREPARED_ORIENTED: readonly PreparedOBB[] = ALL_ORIENTED_COLLIDERS.map(prepareOBB);
+
+interface PreparedFloorSlab {
+  readonly surfaceId: string;
+  readonly slabTopY: number;
+  readonly obb: PreparedOBB;
+}
+
+const PREPARED_FLOOR_SLABS: readonly PreparedFloorSlab[] = WALKABLE_SURFACES
+  .filter((s) => s.kind === "slab" && (s.id.includes("_F2_SLAB_") || s.id.includes("_F3_SLAB_")))
+  .map((s) => ({
+    surfaceId: s.id,
+    slabTopY: s.yStart,
+    obb: prepareOBB({
+      id: `SLAB_${s.id}`,
+      building: s.id.split("_")[0],
+      x: s.x,
+      y: s.yStart - 0.28,
+      z: s.z,
+      width: s.width,
+      depth: s.depth,
+      height: 0.24,
+      rotationY: s.rotationY,
+    }),
+  }));
 
 // Índice espacial 2D (celdas de 10 m) para que la resolución de ~1,300 OBBs tome < 0.01 ms por tick.
 const OBB_GRID_CELL = 10;
@@ -570,8 +615,12 @@ export function segmentOBBFraction(from: Vec3, to: Vec3, obb: OrientedBox, paddi
   return enter;
 }
 
-/** Fracción libre del segmento antes del primer sólido (AABBs + muros OBB + muebles OBB). */
-export function campusSegmentFraction(from: Vec3, to: Vec3, padding = 0): number {
+function computeCampusSegmentFraction(
+  from: Vec3,
+  to: Vec3,
+  padding: number,
+  includeFurniture: boolean,
+): number {
   let nearest = 1;
   boxes: for (const box of CAMPUS_COLLIDERS) {
     let enter = 0, exit = nearest;
@@ -590,7 +639,7 @@ export function campusSegmentFraction(from: Vec3, to: Vec3, padding = 0): number
     nearest = enter;
   }
 
-  // Broadphase en XZ + Y sobre los OBBs (muros y 394 muebles).
+  // Broadphase en XZ + Y sobre los OBBs (muros y opcionalmente muebles).
   const segMinX = Math.min(from.x, to.x) - padding;
   const segMaxX = Math.max(from.x, to.x) + padding;
   const segMinZ = Math.min(from.z, to.z) - padding;
@@ -613,6 +662,7 @@ export function campusSegmentFraction(from: Vec3, to: Vec3, padding = 0): number
       const bucket = OBB_SPATIAL_GRID[rowBase + c];
       for (let i = 0; i < bucket.length; i += 1) {
         const item = bucket[i];
+        if (!includeFurniture && item.isFurniture) continue;
         if (visited) {
           if (visited.has(item)) continue;
           visited.add(item);
@@ -631,7 +681,41 @@ export function campusSegmentFraction(from: Vec3, to: Vec3, padding = 0): number
       }
     }
   }
+
+  // Bloqueo vertical por losas entre pisos (evita disparos/visión entre Piso 1, 2 y 3 fuera de escaleras).
+  for (let i = 0; i < PREPARED_FLOOR_SLABS.length; i += 1) {
+    const slab = PREPARED_FLOOR_SLABS[i];
+    const o = slab.obb;
+    if (o.maxY < segMinY || o.minY > segMaxY) continue;
+    if (
+      o.box.x + o.boundR < segMinX ||
+      o.box.x - o.boundR > segMaxX ||
+      o.box.z + o.boundR < segMinZ ||
+      o.box.z - o.boundR > segMaxZ
+    ) {
+      continue;
+    }
+    const frac = segmentOBBFraction(from, to, o.box, padding);
+    if (frac < nearest) {
+      const hx = from.x + (to.x - from.x) * frac;
+      const hz = from.z + (to.z - from.z) * frac;
+      if (!isPointInsideStairCutout(hx, hz, slab.surfaceId, slab.slabTopY)) {
+        nearest = frac;
+      }
+    }
+  }
+
   return nearest;
+}
+
+/** Fracción libre del segmento antes del primer sólido (AABBs + muros OBB + muebles OBB + losas). */
+export function campusSegmentFraction(from: Vec3, to: Vec3, padding = 0): number {
+  return computeCampusSegmentFraction(from, to, padding, true);
+}
+
+/** Fracción libre del segmento antes del primer muro/losa estructural (excluye muebles bajos). */
+export function campusWallSegmentFraction(from: Vec3, to: Vec3, padding = 0): number {
+  return computeCampusSegmentFraction(from, to, padding, false);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -896,6 +980,23 @@ function pointInsidePreparedWalkable(x: number, z: number, item: PreparedWalkabl
   return 0;
 }
 
+function isPointInsideStairCutout(x: number, z: number, surfaceId: string, slabTopY: number): boolean {
+  if (!surfaceId.includes("_F2_SLAB_") && !surfaceId.includes("_F3_SLAB_")) return false;
+  const slabPrefix = surfaceId.split("_")[0];
+  for (let k = 0; k < STAIR_SHAFTS.length; k += 1) {
+    const shaft = STAIR_SHAFTS[k];
+    if (shaft.prefix !== slabPrefix || Math.abs(shaft.upperY - slabTopY) > 0.15) continue;
+    const hiT = pointInsidePreparedWalkable(x, z, shaft.hi);
+    if (hiT !== null && hiT < 0.86) return true;
+    if (shaft.land && pointInsidePreparedWalkable(x, z, shaft.land) !== null) return true;
+    if (shaft.lo) {
+      const loT = pointInsidePreparedWalkable(x, z, shaft.lo);
+      if (loT !== null && loT > 0.14) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Calcula la elevación caminable Y alcanzable desde `currentY` en (x, z),
  * soportando pisos 1/2/3, escaleras, escalones de `CANCHA_Bleachers` y `ANFI_Bleachers`,
@@ -922,30 +1023,8 @@ export function resolveWalkableGroundY(
 
     // Si una losa de Piso 2/3 (`*_F2_SLAB_*` / `*_F3_SLAB_*`) cubre por error el hueco real
     // de la escalera de ese mismo piso, ignorarla dentro del hueco para permitir bajar sin trabarse.
-    if (currentY <= s.yStart + 0.25 && (s.id.includes("_F2_SLAB_") || s.id.includes("_F3_SLAB_"))) {
-      const slabPrefix = s.id.split("_")[0];
-      let insideStairCutout = false;
-      for (let k = 0; k < STAIR_SHAFTS.length; k += 1) {
-        const shaft = STAIR_SHAFTS[k];
-        if (shaft.prefix !== slabPrefix || Math.abs(shaft.upperY - s.yStart) > 0.15) continue;
-        const hiT = pointInsidePreparedWalkable(x, z, shaft.hi);
-        if (hiT !== null && hiT < 0.86) {
-          insideStairCutout = true;
-          break;
-        }
-        if (shaft.land && pointInsidePreparedWalkable(x, z, shaft.land) !== null) {
-          insideStairCutout = true;
-          break;
-        }
-        if (shaft.lo) {
-          const loT = pointInsidePreparedWalkable(x, z, shaft.lo);
-          if (loT !== null && loT > 0.14) {
-            insideStairCutout = true;
-            break;
-          }
-        }
-      }
-      if (insideStairCutout) continue;
+    if (currentY <= s.yStart + 0.25 && isPointInsideStairCutout(x, z, s.id, s.yStart)) {
+      continue;
     }
 
     let surfY = s.yStart;

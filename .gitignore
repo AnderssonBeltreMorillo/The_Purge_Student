@@ -43,7 +43,13 @@ service-account*.json
 .firebase/
 firebase-debug.log
 
-assets-src/
+assets-src/*
+!assets-src/blender/
+assets-src/blender/*
+!assets-src/blender/itla_campus_metrics.json
+!assets-src/blender/itla_campus_work.blend
+!assets-src/blender/exports/
+
 
 blosm_*.zip
 blosm_cache/

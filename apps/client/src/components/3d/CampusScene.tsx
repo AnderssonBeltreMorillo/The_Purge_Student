@@ -22,13 +22,13 @@ const rawFoliage = campusFoliageData as {
   readonly palms: readonly RawFoliageItem[];
 };
 
-// Escalas calibradas a las alturas nativas de tree.glb (~2.62 m) y palm.glb (~4.94 m)
+// Escalas calibradas a las alturas nativas de tree.glb (~4.54 m) y palm.glb (~4.96 m)
 // para conservar la proporción natural del campus ITLA.
 const CAMPUS_TREES: readonly FoliagePlacement[] = rawFoliage.trees.map((t, i) => ({
   x: t.x,
   y: t.y,
   z: t.z,
-  scale: Number(Math.max(1.35, Math.min(2.35, (t.trunkH * 1.95) / 2.62)).toFixed(2)),
+  scale: Number(Math.max(0.95, Math.min(1.65, (t.trunkH * 1.95) / 4.54)).toFixed(2)),
   yaw: (i * 2.39996) % (Math.PI * 2),
 }));
 
@@ -36,7 +36,7 @@ const CAMPUS_PALMS: readonly FoliagePlacement[] = rawFoliage.palms.map((p, i) =>
   x: p.x,
   y: p.y,
   z: p.z,
-  scale: Number(Math.max(1.25, Math.min(2.2, (p.trunkH * 1.15) / 4.94)).toFixed(2)),
+  scale: Number(Math.max(1.1, Math.min(1.9, (p.trunkH * 1.15) / 4.96)).toFixed(2)),
   yaw: (i * 1.9182) % (Math.PI * 2),
 }));
 
@@ -99,6 +99,8 @@ export const CampusModels = memo(function CampusModels({
 
   return (
     <group name="ITLA_CAMPUS_GLBS" position={[0, 0, 0]}>
+      {/* Iluminación de rebote suave en interiores de aulas y pasillos */}
+      <ambientLight intensity={0.28} color="#eef4fc" />
       <Suspense fallback={null}>
         <CampusGlbLayer
           url={CAMPUS_MODEL_URLS.ground}

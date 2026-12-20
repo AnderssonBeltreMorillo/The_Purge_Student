@@ -21,6 +21,25 @@ interface GeneratedPbrSet {
 }
 
 const generatedCache = new Map<string, GeneratedPbrSet>();
+let cleanPlasterAlbedo: CanvasTexture | null = null;
+
+function getCleanWhitePlasterMap(): CanvasTexture {
+  if (cleanPlasterAlbedo) return cleanPlasterAlbedo;
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size);
+  ctx.fillStyle = "#f6f8fb";
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y += 4) {
+    for (let x = 0; x < size; x += 4) {
+      const h = ((x * 73856093) ^ (y * 19349663)) & 255;
+      const v = 244 + (h % 10);
+      ctx.fillStyle = `rgb(${v},${Math.min(255, v + 2)},${Math.min(255, v + 5)})`;
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+  cleanPlasterAlbedo = finalizeTexture(canvas, true);
+  return cleanPlasterAlbedo;
+}
 
 function makeCanvas(size: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const canvas = document.createElement("canvas");
@@ -53,13 +72,13 @@ function getAcousticCeilingPbr(dark: boolean): GeneratedPbrSet {
   const frame = 6;
 
   const alb = makeCanvas(size);
-  alb.ctx.fillStyle = dark ? "#3b424c" : "#aeb5be";
+  alb.ctx.fillStyle = dark ? "#3b424c" : "#dfe5ed";
   alb.ctx.fillRect(0, 0, size, size);
   for (let ty = 0; ty < cells; ty += 1) {
     for (let tx = 0; tx < cells; tx += 1) {
-      alb.ctx.fillStyle = dark ? "#4a525e" : "#d8dde3";
+      alb.ctx.fillStyle = dark ? "#4a525e" : "#f2f5f9";
       alb.ctx.fillRect(tx * step + frame / 2, ty * step + frame / 2, step - frame, step - frame);
-      alb.ctx.fillStyle = dark ? "rgba(18,22,28,0.28)" : "rgba(95,102,112,0.22)";
+      alb.ctx.fillStyle = dark ? "rgba(18,22,28,0.28)" : "rgba(130,145,165,0.14)";
       for (let py = frame + 4; py < step - frame; py += 8) {
         for (let px = frame + 4; px < step - frame; px += 8) {
           alb.ctx.fillRect(tx * step + px, ty * step + py, 2, 2);
@@ -100,6 +119,7 @@ function getAcousticCeilingPbr(dark: boolean): GeneratedPbrSet {
 
 interface MaterialRule {
   readonly pbr?: PbrMaterialName;
+  readonly cleanWhitePlaster?: boolean;
   readonly ceiling?: "light" | "dark";
   /** Lado en metros de un tile de textura (UVs cúbicas en espacio mundial). */
   readonly tileMeters: number;
@@ -108,6 +128,8 @@ interface MaterialRule {
   readonly envMapIntensity: number;
   readonly normalScale: number;
   readonly aoIntensity?: number;
+  readonly emissive?: string;
+  readonly emissiveIntensity?: number;
   /** Color multiplicador del albedo; `null` conserva el color base del GLB mezclado hacia blanco. */
   readonly tint: string | null;
 }
@@ -147,10 +169,32 @@ function resolveMaterialRule(matName: string, objName: string): MaterialRule | n
     m === "MAT_ITLA_Panel_OffWhite" || m === "MAT_ITLA_Tower_White" || m === "MAT_ITLA_Panel_Joint" ||
     m === "MAT_ENV_Corp_Concrete" || m === "MAT_ITLA_Interior_White"
   ) {
-    return { pbr: "facade_plaster", tileMeters: 3.2, roughness: 0.82, metalness: 0.02, envMapIntensity: 0.75, normalScale: 0.6, aoIntensity: 0.9, tint: null };
+    return {
+      pbr: "facade_plaster",
+      cleanWhitePlaster: true,
+      tileMeters: 3.2,
+      roughness: 0.78,
+      metalness: 0.02,
+      envMapIntensity: 0.82,
+      normalScale: 0.24,
+      aoIntensity: 0.18,
+      tint: "#f5f8fc",
+      emissive: "#f2f5f9",
+      emissiveIntensity: 0.06,
+    };
   }
   if (m === "MAT_RES_Facade_Gray") {
-    return { pbr: "facade_plaster", tileMeters: 3.2, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.7, normalScale: 0.6, aoIntensity: 0.9, tint: "#aeb3ba" };
+    return {
+      pbr: "facade_plaster",
+      cleanWhitePlaster: true,
+      tileMeters: 3.2,
+      roughness: 0.8,
+      metalness: 0.02,
+      envMapIntensity: 0.75,
+      normalScale: 0.26,
+      aoIntensity: 0.22,
+      tint: "#cfd6df",
+    };
   }
   if (m === "MAT_ITLA_Natural_Stone" || m === "MAT_ITLA_Stone_Cap" || m === "MAT_ITLA_Accent_Stone") {
     return { pbr: "stone", tileMeters: 2.4, roughness: 0.9, metalness: 0.01, envMapIntensity: 0.6, normalScale: 1.0, tint: "#d8d2c8" };
@@ -169,7 +213,17 @@ function resolveMaterialRule(matName: string, objName: string): MaterialRule | n
     return { pbr: "wood", tileMeters: 1.6, roughness: 0.72, metalness: 0.02, envMapIntensity: 0.6, normalScale: 0.8, tint: dark ? "#6b4a33" : "#c49a6c" };
   }
   if (m === "MAT_ITLA_Ceiling_Dark" || m === "MAT_ITLA_Ceiling_Slat") {
-    return { ceiling: m === "MAT_ITLA_Ceiling_Dark" ? "dark" : "light", tileMeters: 1.25, roughness: 0.86, metalness: 0.05, envMapIntensity: 0.52, normalScale: 0.65, tint: "#ffffff" };
+    return {
+      ceiling: "light",
+      tileMeters: 1.25,
+      roughness: 0.82,
+      metalness: 0.04,
+      envMapIntensity: 0.65,
+      normalScale: 0.45,
+      tint: "#eef2f6",
+      emissive: "#dbe4f0",
+      emissiveIntensity: 0.14,
+    };
   }
   return null;
 }
@@ -188,9 +242,27 @@ export function isGlassMaterialName(name: string): boolean {
   return /glass/i.test(name);
 }
 
-function tuneFallbackMaterial(mat: MeshStandardMaterial): void {
+function tuneFallbackMaterial(mat: MeshStandardMaterial, objName: string): void {
   const m = mat.name || "";
-  if (m.includes("Metal") || m.includes("Aluminum") || m.includes("Pole") || m.includes("HVAC") || m.includes("Mullion")) {
+  const isInterior = /(_Floor\d+|_Props|_Stairs)/i.test(objName);
+
+  if (m === "MAT_ITLA_Blue" || m === "MAT_ITLA_Banner_Blue" || m === "MAT_E4_Library_Blue") {
+    mat.color = new Color("#1d4ed8");
+    mat.roughness = 0.42;
+    mat.metalness = 0.12;
+    registerEnvMaterial(mat, 0.95);
+  } else if (m === "MAT_E4_Seat_RoyalBlue") {
+    mat.color = new Color("#2563eb");
+    mat.roughness = 0.52;
+    mat.metalness = 0.05;
+    registerEnvMaterial(mat, 0.8);
+  } else if (m === "MAT_ITLA_Metal_Rail" || (isInterior && m === "MAT_ITLA_Aluminum_Dark")) {
+    // Detalles, zócalos y marcos interiores / barandales en azul institucional ITLA
+    mat.color = new Color("#1d4ed8");
+    mat.roughness = 0.36;
+    mat.metalness = 0.45;
+    registerEnvMaterial(mat, 1.05);
+  } else if (m.includes("Metal") || m.includes("Aluminum") || m.includes("Pole") || m.includes("HVAC") || m.includes("Mullion")) {
     mat.roughness = 0.34;
     mat.metalness = 0.72;
     registerEnvMaterial(mat, 1.15);
@@ -270,13 +342,13 @@ export function enhanceCampusScene(root: Object3D): void {
 
       const rule = resolveMaterialRule(name, objName);
       if (!rule) {
-        tuneFallbackMaterial(cloned);
+        tuneFallbackMaterial(cloned, objName);
         return cloned;
       }
 
       if (rule.pbr) {
         const set = getPbrTextureSet(rule.pbr, 1, 1);
-        cloned.map = set.map;
+        cloned.map = rule.cleanWhitePlaster ? getCleanWhitePlasterMap() : set.map;
         cloned.normalMap = set.normalMap;
         cloned.roughnessMap = set.roughnessMap;
         if (set.aoMap) {
@@ -292,6 +364,11 @@ export function enhanceCampusScene(root: Object3D): void {
 
       if (rule.tint) cloned.color = new Color(rule.tint);
       else cloned.color.lerp(new Color("#ffffff"), 0.3);
+
+      if (rule.emissive) {
+        cloned.emissive = new Color(rule.emissive);
+        cloned.emissiveIntensity = rule.emissiveIntensity ?? 0.08;
+      }
 
       cloned.roughness = rule.roughness;
       cloned.metalness = rule.metalness;

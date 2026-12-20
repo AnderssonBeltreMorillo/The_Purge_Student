@@ -1,5 +1,5 @@
 import { BASE_HEALTH, XP_KILL } from "./balance.js";
-import type { ItemId } from "./items.catalog.js";
+import { ITEM_IDS, ITEMS_CATALOG, type ItemId } from "./items.catalog.js";
 import {
   ALL_ORIENTED_COLLIDERS,
   CAMPUS_COLLIDERS,
@@ -12,6 +12,9 @@ import {
   spawnPointKey,
   type Vec3,
 } from "./map.js";
+
+/** Categoría jerárquica de rol para cada NPC del campus. */
+export type NpcRole = "rosy" | "service" | "coordinator" | "teacher" | "rector" | "driver";
 
 /** Configuración de combate. killXp es la recompensa TOTAL, no un plus sobre XP_KILL. */
 export interface NpcStats {
@@ -27,29 +30,51 @@ export interface NpcStats {
 }
 
 /**
- * Velocidades normalizadas respecto a SPRINT_SPEED_MPS (5.4 m/s).
- * Con el equipo unificado de NPCs libres ("Difícil jugable"), el tope estricto es 0.785 (~4.24 m/s <= 4.25 m/s)
- * y el TTK 1v1 contra un jugador de 100 HP permanece >= 10 s incluso tras el rebalance de cadencia por peso.
+ * Jerarquía exacta por rol y balance jugable ("Difícil jugable"):
+ * - Rosy Navarro (Transportación): máxima vida (220 HP), daño normal (1.00x).
+ * - Personal de servicio / mayordomía: vida alta (170 HP), golpes débiles (0.75x).
+ * - Encargados de carrera: vida alta (150 HP), golpes fuertes (1.20x).
+ * - Maestros: vida media-baja (105 HP, más fáciles de matar que los encargados), golpes fuertes (1.20x).
+ * - Rector Jimmy: vida igual a maestros (105 HP), daño +25% sobre el nivel Fuerte (1.50x).
+ * - Chofer(es): vida baja (85 HP), golpes medios (1.00x).
+ * Velocidad tope <= 4.25 m/s (0.785 × 5.4 m/s) y TTK 1v1 contra 100 HP >= 10 s.
  */
-const normal: NpcStats = {
+const alliedBase: NpcStats = {
   difficulty: "normal", hp: BASE_HEALTH, killXp: XP_KILL, damageMultiplier: 0.5, attackCooldownMultiplier: 2.6,
   reactionMs: 650, detectionM: 10, speed: 0.58, evade: 0.22,
 };
-const coordinator: NpcStats = {
-  difficulty: "ultra", hp: 200, killXp: 125, damageMultiplier: 0.55, attackCooldownMultiplier: 2.2,
-  reactionMs: 320, detectionM: 15, speed: 0.72, evade: 0.45,
-};
 const rosy: NpcStats = {
-  ...coordinator, hp: 300, killXp: 180, damageMultiplier: 0.68, attackCooldownMultiplier: 2.2,
+  difficulty: "ultra", hp: 220, killXp: 180, damageMultiplier: 1.0, attackCooldownMultiplier: 3.3,
   reactionMs: 240, detectionM: 16, speed: 0.77, evade: 0.55,
 };
+const service: NpcStats = {
+  difficulty: "ultra", hp: 170, killXp: 110, damageMultiplier: 0.75, attackCooldownMultiplier: 2.8,
+  reactionMs: 420, detectionM: 13, speed: 0.66, evade: 0.35,
+};
+const coordinator: NpcStats = {
+  difficulty: "ultra", hp: 150, killXp: 150, damageMultiplier: 1.2, attackCooldownMultiplier: 4.25,
+  reactionMs: 320, detectionM: 15, speed: 0.72, evade: 0.45,
+};
+const teacher: NpcStats = {
+  difficulty: "normal", hp: 105, killXp: 85, damageMultiplier: 1.2, attackCooldownMultiplier: 4.25,
+  reactionMs: 580, detectionM: 11, speed: 0.62, evade: 0.25,
+};
 const rector: NpcStats = {
-  ...coordinator, hp: 250, killXp: 250, damageMultiplier: 0.64, attackCooldownMultiplier: 2.15,
-  reactionMs: 280, detectionM: 16, speed: 0.75, evade: 0.5,
+  difficulty: "ultra", hp: 105, killXp: 250, damageMultiplier: 1.5, attackCooldownMultiplier: 4.25,
+  reactionMs: 260, detectionM: 16, speed: 0.75, evade: 0.5,
 };
 const driver: NpcStats = {
-  ...coordinator, hp: 155, killXp: 85, damageMultiplier: 0.55, attackCooldownMultiplier: 2.3,
+  difficulty: "ultra", hp: 85, killXp: 75, damageMultiplier: 1.0, attackCooldownMultiplier: 3.45,
   reactionMs: 380, detectionM: 13, speed: 0.68, evade: 0.35,
+};
+
+const STATS_BY_ROLE: Readonly<Record<NpcRole, NpcStats>> = {
+  rosy,
+  service,
+  coordinator,
+  teacher,
+  rector,
+  driver,
 };
 
 /** Identificadores de variante visual aplicada en cliente sobre un modelo GLB base. */
@@ -64,6 +89,7 @@ export type NpcVisualVariant =
 
 export interface NpcCatalogEntry {
   readonly displayName: string;
+  readonly role: NpcRole;
   readonly spawn: Vec3;
   readonly weapon: ItemId;
   readonly hostile: NpcStats;
@@ -76,19 +102,21 @@ export interface NpcCatalogEntry {
 
 function entry(
   displayName: string,
+  role: NpcRole,
   x: number,
   z: number,
   weapon: ItemId,
-  hostile: NpcStats = normal,
   baseModel?: string,
   variant?: NpcVisualVariant,
 ): NpcCatalogEntry {
+  const hostile = STATS_BY_ROLE[role];
   return {
     displayName,
+    role,
     spawn: { x, y: 0, z } satisfies Vec3,
     weapon,
     hostile,
-    allied: normal,
+    allied: { ...alliedBase, hp: hostile.hp, killXp: hostile.killXp },
     baseModel: baseModel ?? "",
     ...(variant ? { variant } : {}),
   };
@@ -96,29 +124,29 @@ function entry(
 
 /** Catálogo completo de 20 NPCs del campus real del ITLA (13 base + 7 variantes). */
 export const NPC_CATALOG = {
-  rosy_navarro: entry("Rosy Navarro", -3, 32, "BROOM", rosy, "rosy_navarro"),
-  rector_jimmy: entry("Rector Jimmy Rosario", -57, 8, "MOP", rector, "rector_jimmy"),
-  francisco_genao: entry("Francisco Genao", -23, 110, "BROOM", coordinator, "francisco_genao"),
-  werner_olmos: entry("Werner Olmos", -3, 90, "MOP", coordinator, "werner_olmos"),
-  virginia_mercedes_rymer: entry("Virginia Mercedes Rymer", -70, 101, "BROOM", coordinator, "virginia_mercedes_rymer"),
-  chofer: entry("Chofer", -56, 132, "KEYBOARD", driver, "chofer"),
+  rosy_navarro: entry("Rosy Navarro", "rosy", -3, 32, "BROOM", "rosy_navarro"),
+  rector_jimmy: entry("Rector Jimmy Rosario", "rector", -57, 8, "MOP", "rector_jimmy"),
+  francisco_genao: entry("Francisco Genao", "coordinator", -23, 110, "BROOM", "francisco_genao"),
+  werner_olmos: entry("Werner Olmos", "coordinator", -3, 90, "MOP", "werner_olmos"),
+  virginia_mercedes_rymer: entry("Virginia Mercedes Rymer", "coordinator", -70, 101, "BROOM", "virginia_mercedes_rymer"),
+  chofer: entry("Chofer", "driver", -56, 132, "KEYBOARD", "chofer"),
   // 5 choferes adicionales con atuendos distintos reemplazando la camisa habitual
-  chofer_ruta_2: entry("Ramón Peguero", -42, 58, "KEYBOARD", driver, "chofer", "chofer_polo_navy"),
-  chofer_ruta_3: entry("Dionisio Vargas", -38, 18, "KEYBOARD", driver, "chofer", "chofer_sport_black"),
-  chofer_ruta_4: entry("Kelvin Santana", 0, 126, "KEYBOARD", driver, "chofer", "chofer_shirt_gray"),
-  chofer_ruta_5: entry("Eusebio Mejía", -18, -18, "KEYBOARD", driver, "chofer", "chofer_sweater_green"),
-  chofer_ruta_6: entry("Héctor Polanco", 28, 20, "KEYBOARD", driver, "chofer", "chofer_shirt_wine"),
-  // Variantes de Rosy Navarro y Francisco Genao
-  variante_rosy: entry("Camila Almonte", 11, 8, "BROOM", coordinator, "rosy_navarro", "rosy_alt"),
-  variante_genao: entry("Roberto Alcántara", 40, 76, "BROOM", coordinator, "francisco_genao", "genao_bald"),
-  // 7 docentes genéricos
-  alex: entry("Docente Alex", -58, 63, "KEYBOARD", normal, "alex"),
-  james: entry("Docente James", 36, 102, "ETHERNET_CABLE", normal, "james"),
-  jody: entry("Docente Jody", -35, -14, "PHOTO_CAMERA", normal, "jody"),
-  leonard: entry("Docente Leonard", 33, 131, "KEYBOARD", normal, "leonard"),
-  louise: entry("Docente Louise", 64, -1, "PHOTO_CAMERA", normal, "louise"),
-  megan: entry("Docente Megan", 78, -13, "ETHERNET_CABLE", normal, "megan"),
-  roth: entry("Docente Roth", -26, 18, "KEYBOARD", normal, "roth"),
+  chofer_ruta_2: entry("Ramón Peguero", "driver", -42, 58, "KEYBOARD", "chofer", "chofer_polo_navy"),
+  chofer_ruta_3: entry("Dionisio Vargas", "driver", -38, 18, "KEYBOARD", "chofer", "chofer_sport_black"),
+  chofer_ruta_4: entry("Kelvin Santana", "driver", 0, 126, "KEYBOARD", "chofer", "chofer_shirt_gray"),
+  chofer_ruta_5: entry("Eusebio Mejía", "driver", -18, -18, "KEYBOARD", "chofer", "chofer_sweater_green"),
+  chofer_ruta_6: entry("Héctor Polanco", "driver", 28, 20, "KEYBOARD", "chofer", "chofer_shirt_wine"),
+  // Personal de servicio / mayordomía (variantes)
+  variante_rosy: entry("Camila Almonte", "service", 11, 8, "BROOM", "rosy_navarro", "rosy_alt"),
+  variante_genao: entry("Roberto Alcántara", "service", 40, 76, "BROOM", "francisco_genao", "genao_bald"),
+  // 7 maestros
+  alex: entry("Docente Alex", "teacher", -58, 63, "KEYBOARD", "alex"),
+  james: entry("Docente James", "teacher", 36, 102, "ETHERNET_CABLE", "james"),
+  jody: entry("Docente Jody", "teacher", -35, -14, "PHOTO_CAMERA", "jody"),
+  leonard: entry("Docente Leonard", "teacher", 33, 131, "KEYBOARD", "leonard"),
+  louise: entry("Docente Louise", "teacher", 64, -1, "PHOTO_CAMERA", "louise"),
+  megan: entry("Docente Megan", "teacher", 78, -13, "ETHERNET_CABLE", "megan"),
+  roth: entry("Docente Roth", "teacher", -26, 18, "KEYBOARD", "roth"),
 } as const satisfies Record<string, NpcCatalogEntry>;
 
 export type NpcModel = keyof typeof NPC_CATALOG;
@@ -216,6 +244,44 @@ export const NPC_FORBIDDEN_ITEMS: ReadonlySet<ItemId> = new Set<ItemId>(["BACKPA
 /** True si un objeto está prohibido para docentes/NPCs (mochilas y botiquines). */
 export function isNpcForbiddenItem(itemKey: string): boolean {
   return itemKey === "BACKPACK" || itemKey === "MEDKIT";
+}
+
+/** Armas elegibles para rotación aleatoria de NPCs entre partidas (nunca BACKPACK ni MEDKIT). */
+export const NPC_ROTATABLE_WEAPONS: readonly ItemId[] = Object.freeze(
+  ITEM_IDS.filter((id) => ITEMS_CATALOG[id].kind === "WEAPON" && !isNpcForbiddenItem(id)),
+);
+
+/** Devuelve el rol jerárquico asignado a un NPC del catálogo. */
+export function getNpcRole(model: NpcModel): NpcRole {
+  return NPC_CATALOG[model].role;
+}
+
+/**
+ * Rota aleatoriamente el arma equipada inicial de cada NPC entre partidas,
+ * evitando repetir el arma previa del mismo NPC y excluyendo siempre BACKPACK y MEDKIT.
+ */
+export function selectRotatedNpcWeapons(
+  previousByModel?: ReadonlyMap<NpcModel, ItemId>,
+  rng: () => number = Math.random,
+): Map<NpcModel, ItemId> {
+  const result = new Map<NpcModel, ItemId>();
+  const pool = shuffleFisherYates(NPC_ROTATABLE_WEAPONS, rng);
+  let cursor = 0;
+
+  for (const model of NPC_MODELS) {
+    const prev = previousByModel?.get(model);
+    let picked = pool[cursor % pool.length];
+    if (prev && picked === prev && pool.length > 1) {
+      picked = pool[(cursor + 1) % pool.length];
+    }
+    if (prev && picked === prev && pool.length > 2) {
+      const alt = pool.find((w) => w !== prev && !isNpcForbiddenItem(w));
+      if (alt) picked = alt;
+    }
+    result.set(model, isNpcForbiddenItem(picked) ? NPC_CATALOG[model].weapon : picked);
+    cursor += 1;
+  }
+  return result;
 }
 
 export const NPC_AI = {

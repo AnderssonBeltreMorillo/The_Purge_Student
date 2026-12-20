@@ -839,6 +839,54 @@ export function resolveCampusCollisions(
   return { x: rx, z: rz, collided };
 }
 
+interface StairShaftCutout {
+  readonly prefix: string;
+  readonly upperY: number;
+  readonly lo?: PreparedWalkable;
+  readonly land?: PreparedWalkable;
+  readonly hi: PreparedWalkable;
+}
+
+const STAIR_SHAFTS: readonly StairShaftCutout[] = (() => {
+  const byFlight = new Map<string, { prefix: string; lo?: PreparedWalkable; land?: PreparedWalkable; hi?: PreparedWalkable }>();
+  for (const item of PREPARED_WALKABLE) {
+    const m = /^([A-Z0-9]+)_Stairs_(S\d+)_(LO|LAND|HI)$/.exec(item.surface.id);
+    if (!m) continue;
+    const key = `${m[1]}_${m[2]}`;
+    const entry = byFlight.get(key) ?? { prefix: m[1] };
+    if (m[3] === "LO") entry.lo = item;
+    else if (m[3] === "LAND") entry.land = item;
+    else entry.hi = item;
+    byFlight.set(key, entry);
+  }
+  const list: StairShaftCutout[] = [];
+  for (const entry of byFlight.values()) {
+    if (!entry.hi) continue;
+    list.push({
+      prefix: entry.prefix,
+      upperY: entry.hi.surface.yEnd,
+      lo: entry.lo,
+      land: entry.land,
+      hi: entry.hi,
+    });
+  }
+  return list;
+})();
+
+function pointInsidePreparedWalkable(x: number, z: number, item: PreparedWalkable): number | null {
+  const s = item.surface;
+  const dx = x - s.x;
+  const dz = z - s.z;
+  if (dx * dx + dz * dz > item.boundR * item.boundR) return null;
+  const lx = dx * item.cos - dz * item.sin;
+  const lz = dx * item.sin + dz * item.cos;
+  if (Math.abs(lx) > item.halfW || Math.abs(lz) > item.halfD) return null;
+  if (s.kind === "ramp") {
+    return clamp((lx + item.halfW) / Math.max(1e-4, s.width), 0, 1);
+  }
+  return 0;
+}
+
 /**
  * Calcula la elevación caminable Y alcanzable desde `currentY` en (x, z),
  * soportando pisos 1/2/3, escaleras, escalones de `CANCHA_Bleachers` y `ANFI_Bleachers`,
@@ -862,6 +910,34 @@ export function resolveWalkableGroundY(
     const lx = dx * item.cos - dz * item.sin;
     const lz = dx * item.sin + dz * item.cos;
     if (Math.abs(lx) > item.halfW || Math.abs(lz) > item.halfD) continue;
+
+    // Si una losa de Piso 2/3 (`*_F2_SLAB_*` / `*_F3_SLAB_*`) cubre por error el hueco real
+    // de la escalera de ese mismo piso, ignorarla dentro del hueco para permitir bajar sin trabarse.
+    if (currentY <= s.yStart + 0.25 && (s.id.includes("_F2_SLAB_") || s.id.includes("_F3_SLAB_"))) {
+      const slabPrefix = s.id.split("_")[0];
+      let insideStairCutout = false;
+      for (let k = 0; k < STAIR_SHAFTS.length; k += 1) {
+        const shaft = STAIR_SHAFTS[k];
+        if (shaft.prefix !== slabPrefix || Math.abs(shaft.upperY - s.yStart) > 0.15) continue;
+        const hiT = pointInsidePreparedWalkable(x, z, shaft.hi);
+        if (hiT !== null && hiT < 0.86) {
+          insideStairCutout = true;
+          break;
+        }
+        if (shaft.land && pointInsidePreparedWalkable(x, z, shaft.land) !== null) {
+          insideStairCutout = true;
+          break;
+        }
+        if (shaft.lo) {
+          const loT = pointInsidePreparedWalkable(x, z, shaft.lo);
+          if (loT !== null && loT > 0.14) {
+            insideStairCutout = true;
+            break;
+          }
+        }
+      }
+      if (insideStairCutout) continue;
+    }
 
     let surfY = s.yStart;
     if (s.kind === "ramp") {

@@ -432,7 +432,7 @@ export function CharacterController(): React.JSX.Element {
       let visualY = predicted.y;
       if (predicted.grounded && !isSeatedQuiet) {
         const sampled = sampleWalkableHeight(predicted.x, predicted.y, predicted.z, WALKABLE_MAX_STEP_UP_M);
-        if (sampled !== null && sampled <= predicted.y + WALKABLE_MAX_STEP_UP_M + 0.15 && Math.abs(sampled - predicted.y) <= 1.2) {
+        if (sampled !== null && sampled <= predicted.y + WALKABLE_MAX_STEP_UP_M + 0.04 && Math.abs(sampled - predicted.y) <= 1.2) {
           visualY = sampled;
         }
       }

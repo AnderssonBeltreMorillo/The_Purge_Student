@@ -17,7 +17,6 @@ import {
   PLAYER_RADIUS,
   getItemDefinition,
   isItemId,
-  isNpcRecruited,
   POINTS_PER_INDIVIDUAL_KILL,
   POINTS_PER_TEAM_KILL,
   POINTS_PER_SOLO_KILL,
@@ -137,29 +136,6 @@ export function getWeaponFromHand(handItemId: string): ItemDefinition | null {
   return item.kind === "WEAPON" ? item : null;
 }
 
-const NPC_DAMAGE_MITIGATION: Record<NpcModel, number> = {
-  rosy_navarro: 0.45,
-  rector_jimmy: 0.55,
-  francisco_genao: 0.7,
-  werner_olmos: 0.7,
-  virginia_mercedes_rymer: 0.7,
-  chofer: 0.82,
-  chofer_ruta_2: 0.82,
-  chofer_ruta_3: 0.82,
-  chofer_ruta_4: 0.82,
-  chofer_ruta_5: 0.82,
-  chofer_ruta_6: 0.82,
-  variante_rosy: 0.65,
-  variante_genao: 0.7,
-  alex: 1,
-  james: 1,
-  jody: 1,
-  leonard: 1,
-  louise: 1,
-  megan: 1,
-  roth: 1,
-};
-
 export function getNpcDamageMultiplier(attacker: Pick<CombatPlayerLike, "npcModel" | "teamId" | "leaderLevel">): number {
   if (!attacker.npcModel) return 1;
   return npcStats(attacker.npcModel, attacker.teamId, attacker.leaderLevel ?? 1).damageMultiplier;
@@ -170,11 +146,11 @@ export function getNpcAttackCooldownMultiplier(attacker: Pick<CombatPlayerLike, 
   return npcStats(attacker.npcModel, attacker.teamId, attacker.leaderLevel ?? 1).attackCooldownMultiplier;
 }
 
+// Sin mitigación oculta: la resistencia real de cada rol corresponde exactamente a su `maxHp`
+// (Rosy 220 > Servicio 170 > Encargados 150 > Maestros 105 == Rector Jimmy 105 > Choferes 85).
 export function getNpcIncomingDamageMultiplier(target: Pick<CombatPlayerLike, "npcModel" | "teamId">): number {
-  if (!target.npcModel) return 1;
-  // Aliado reclutado por humanos: sin mitigación de jefe; `team_npcs` conserva su mitigación hostil.
-  if (isNpcRecruited(target.teamId)) return 1;
-  return NPC_DAMAGE_MITIGATION[target.npcModel];
+  void target;
+  return 1;
 }
 
 export function getNpcKillXp(target: Pick<CombatPlayerLike, "npcModel">): number {

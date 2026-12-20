@@ -9,6 +9,7 @@ import {
   MAP_BOUNDS,
   NPC_CATALOG,
   NPC_MODELS,
+  PLAYER_HEIGHT,
   PLAYER_RADIUS,
   SEAT_POINTS,
   SPAWN_BACKPACK_POINTS,
@@ -19,6 +20,7 @@ import {
   ZONE_INFIRMARY_ED2,
   circleIntersectsAABB,
   circleIntersectsOBB,
+  resolveCampusCollisions,
   resolveWalkableGroundY,
 } from "@purge/shared";
 import {
@@ -200,6 +202,62 @@ describe("MovementService", () => {
       anfiY = nextY;
     }
     expect(anfiY).toBeGreaterThanOrEqual(0);
+  });
+
+  it("permite subir y luego bajar completamente las escaleras de E1–E7 y Residencia ITLA sin bloqueo en boca superior", () => {
+    const worldPointOnSurface = (
+      s: { x: number; z: number; rotationY: number },
+      lx: number,
+      lz: number,
+    ) => {
+      const c = Math.cos(s.rotationY);
+      const sn = Math.sin(s.rotationY);
+      return { x: s.x + lx * c + lz * sn, z: s.z - lx * sn + lz * c };
+    };
+
+    const flights: Array<readonly [string, string, number, number]> = [
+      ["E1", "S1", 0.08, 4.28],
+      ["E2", "S1", 0.08, 4.28],
+      ["E3", "S1", 0.08, 4.28],
+      ["E4", "S1", 0.08, 4.28],
+      ["E5", "S1", 0.08, 4.28],
+      ["E6", "S1", 0.08, 4.28],
+      ["E7", "S1", 0.08, 4.28],
+      ["RES", "S1", 0.08, 3.58],
+      ["RES", "S2", 3.58, 7.08],
+    ];
+
+    for (const [prefix, seg, baseY, topY] of flights) {
+      const lo = WALKABLE_SURFACES.find((w) => w.id === `${prefix}_Stairs_${seg}_LO`)!;
+      const land = WALKABLE_SURFACES.find((w) => w.id === `${prefix}_Stairs_${seg}_LAND`)!;
+      const hi = WALKABLE_SURFACES.find((w) => w.id === `${prefix}_Stairs_${seg}_HI`)!;
+      expect(lo && land && hi).toBeTruthy();
+
+      const waypoints: Array<{ x: number; z: number }> = [];
+      for (let t = -0.9; t <= 1.01; t += 0.2) waypoints.push(worldPointOnSurface(lo, t * (lo.width * 0.5), 0));
+      waypoints.push({ x: land.x, z: land.z });
+      for (let t = -1.0; t <= 1.25; t += 0.2) waypoints.push(worldPointOnSurface(hi, t * (hi.width * 0.5), 0));
+
+      // Subir completo sin colisión ni caída
+      let yUp = baseY;
+      for (const pt of waypoints) {
+        const col = resolveCampusCollisions(pt.x, yUp, pt.z, PLAYER_RADIUS, PLAYER_HEIGHT);
+        expect(Math.hypot(col.x - pt.x, col.z - pt.z)).toBeLessThan(0.05);
+        yUp = resolveWalkableGroundY(pt.x, yUp, pt.z);
+      }
+      expect(yUp).toBeCloseTo(topY, 1);
+
+      // Bajar completo desde la boca superior (Piso 2 / Piso 3) hasta el nivel inferior sin quedar trabado arriba
+      let yDown = topY;
+      for (const pt of [...waypoints].reverse()) {
+        const col = resolveCampusCollisions(pt.x, yDown, pt.z, PLAYER_RADIUS, PLAYER_HEIGHT);
+        expect(Math.hypot(col.x - pt.x, col.z - pt.z)).toBeLessThan(0.05);
+        const nextY = resolveWalkableGroundY(pt.x, yDown, pt.z);
+        expect(nextY).toBeLessThanOrEqual(yDown + 0.05);
+        yDown = nextY;
+      }
+      expect(yDown).toBeLessThanOrEqual(baseY + 0.25);
+    }
   });
 
   it("todos los spawns (jugadores, NPCs, mochilas y loot) están dentro del mapa y libres de muros y muebles", () => {

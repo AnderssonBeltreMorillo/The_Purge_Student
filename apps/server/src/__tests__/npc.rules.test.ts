@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { NEW_NPC_MODELS, NPC_CATALOG, NPC_MODELS, XP_KILL, getNpcVisualVariant, npcModelUrl, npcStats } from "@purge/shared";
+import {
+  NEW_NPC_MODELS,
+  NPC_CATALOG,
+  NPC_MODELS,
+  NPC_ROTATABLE_WEAPONS,
+  XP_KILL,
+  getNpcRole,
+  getNpcVisualVariant,
+  isNpcForbiddenItem,
+  npcModelUrl,
+  npcStats,
+  selectRotatedNpcWeapons,
+} from "@purge/shared";
 import { performAttack } from "../services/CombatService.js";
 import { calculateMatchXp } from "../services/XpService.js";
 import { createMergeProposal, type TeamLike, type TeamPlayerLike } from "../services/TeamService.js";
@@ -55,30 +67,63 @@ describe("NPC server rules", () => {
     expect(result.reason).toMatch(/Pre-Purga/i);
   });
 
-  it("respeta orden de resistencia sin equipo: Rosy > Jimmy > 3 encargados iguales > Chofer > genericos", () => {
-    const rosy = hitDamage("rosy_navarro").res.damage ?? 0;
-    const jimmy = hitDamage("rector_jimmy").res.damage ?? 0;
-    const francisco = hitDamage("francisco_genao").res.damage ?? 0;
-    const werner = hitDamage("werner_olmos").res.damage ?? 0;
-    const virginia = hitDamage("virginia_mercedes_rymer").res.damage ?? 0;
-    const chofer = hitDamage("chofer").res.damage ?? 0;
-    const generic = hitDamage("alex").res.damage ?? 0;
+  it("respeta la jerarquía exacta de HP y multiplicadores de daño para los 6 roles sin dejar NPCs sin categoría", () => {
+    // 1. Todos los 20 NPCs tienen una de las 6 categorías jerárquicas válidas
+    for (const model of NPC_MODELS) {
+      expect(["rosy", "service", "coordinator", "teacher", "rector", "driver"]).toContain(getNpcRole(model));
+    }
 
-    // Menor daño recibido = más resistente.
-    expect(rosy).toBeLessThan(jimmy);
-    expect(jimmy).toBeLessThan(francisco);
-    expect(francisco).toBe(werner);
-    expect(werner).toBe(virginia);
-    expect(virginia).toBeLessThan(chofer);
-    expect(chofer).toBeLessThan(generic);
+    // 2. HP exactos por rol: Rosy (220) > Servicio (170) > Encargados (150) > Maestros (105) == Rector (105) > Choferes (85)
+    expect(npcStats("rosy_navarro", false).hp).toBe(220);
+    expect(npcStats("variante_rosy", false).hp).toBe(170);
+    expect(npcStats("variante_genao", false).hp).toBe(170);
+    for (const enc of ["francisco_genao", "werner_olmos", "virginia_mercedes_rymer"] as const) {
+      expect(npcStats(enc, false).hp).toBe(150);
+    }
+    for (const teacher of ["alex", "james", "jody", "leonard", "louise", "megan", "roth"] as const) {
+      expect(npcStats(teacher, false).hp).toBe(105);
+    }
+    expect(npcStats("rector_jimmy", false).hp).toBe(105);
+    for (const drv of ["chofer", "chofer_ruta_2", "chofer_ruta_3", "chofer_ruta_4", "chofer_ruta_5", "chofer_ruta_6"] as const) {
+      expect(npcStats(drv, false).hp).toBe(85);
+    }
 
-    // HP también sigue el orden pedido.
-    expect(npcStats("rosy_navarro", false).hp).toBeGreaterThan(npcStats("rector_jimmy", false).hp);
-    expect(npcStats("rector_jimmy", false).hp).toBeGreaterThan(npcStats("francisco_genao", false).hp);
-    expect(npcStats("francisco_genao", false).hp).toBe(npcStats("werner_olmos", false).hp);
-    expect(npcStats("werner_olmos", false).hp).toBe(npcStats("virginia_mercedes_rymer", false).hp);
-    expect(npcStats("virginia_mercedes_rymer", false).hp).toBeGreaterThan(npcStats("chofer", false).hp);
-    expect(npcStats("chofer", false).hp).toBeGreaterThan(npcStats("alex", false).hp);
+    // 3. Multiplicadores de daño exactos por rol (Rector +25% sobre nivel Fuerte 1.20x => 1.50x)
+    expect(npcStats("rosy_navarro", false).damageMultiplier).toBe(1.0);
+    expect(npcStats("variante_rosy", false).damageMultiplier).toBe(0.75);
+    expect(npcStats("francisco_genao", false).damageMultiplier).toBe(1.2);
+    expect(npcStats("alex", false).damageMultiplier).toBe(1.2);
+    expect(npcStats("rector_jimmy", false).damageMultiplier).toBeCloseTo(1.2 * 1.25, 5);
+    expect(npcStats("chofer", false).damageMultiplier).toBe(1.0);
+
+    // 4. La resistencia al daño entrante refleja exactamente la jerarquía de vida
+    const dmgRosy = hitDamage("rosy_navarro").res.damage ?? 0;
+    const dmgTeacher = hitDamage("alex").res.damage ?? 0;
+    const dmgRector = hitDamage("rector_jimmy").res.damage ?? 0;
+    expect(dmgRosy).toBe(dmgTeacher);
+    expect(dmgTeacher).toBe(dmgRector);
+  });
+
+  it("rota obligatoriamente las armas iniciales de todos los NPCs entre partidas excluyendo BACKPACK y MEDKIT", () => {
+    expect(NPC_ROTATABLE_WEAPONS.length).toBeGreaterThanOrEqual(8);
+    for (const w of NPC_ROTATABLE_WEAPONS) {
+      expect(isNpcForbiddenItem(w)).toBe(false);
+    }
+
+    const match1 = selectRotatedNpcWeapons(undefined, () => 0.17);
+    const match2 = selectRotatedNpcWeapons(match1, () => 0.63);
+    expect(match1.size).toBe(NPC_MODELS.length);
+    expect(match2.size).toBe(NPC_MODELS.length);
+
+    let rotatedCount = 0;
+    for (const model of NPC_MODELS) {
+      const w1 = match1.get(model)!;
+      const w2 = match2.get(model)!;
+      expect(isNpcForbiddenItem(w1)).toBe(false);
+      expect(isNpcForbiddenItem(w2)).toBe(false);
+      if (w2 !== w1) rotatedCount += 1;
+    }
+    expect(rotatedCount).toBe(NPC_MODELS.length);
   });
 
   it("da la mayor recompensa de XP al derrotar al Rector Jimmy", () => {

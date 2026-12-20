@@ -24,11 +24,13 @@ import {
   isNpcRecruited,
   npcStats,
   selectDynamicNpcSpawns,
+  selectRotatedNpcWeapons,
   spawnPointKey,
   type AdminAnnouncementPayload,
   type AdminConnectedPlayer,
   type CharacterAppearance,
   type HeadToHeadSyncPayload,
+  type ItemId,
   type NpcModel,
   type PlayerInputPayload,
   type SelectSeatPayload,
@@ -113,6 +115,7 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
   /** Historial de spawns de la partida anterior para rotar ubicaciones entre partidas consecutivas. */
   private previousMatchSpawns = new Map<string, string>();
   private previousNpcSpawns = new Map<NpcModel, string>();
+  private previousNpcWeapons = new Map<NpcModel, ItemId>();
   /** Epoch ms en que el primer jugador marcó Listo en el bus (para cuenta regresiva de 25 s -> 10 s). */
   private firstReadyAt = 0;
   /** Sesiones expulsadas/baneadas/desconectadas por mantenimiento (nunca entran en ventana de reconexión). */
@@ -1024,11 +1027,15 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
     if ([...this.state.players.values()].some((p) => !!p.npcModel)) return;
     this.npcAi.clear();
     const dynamicSpawns = selectDynamicNpcSpawns(this.previousNpcSpawns);
+    const rotatedWeapons = selectRotatedNpcWeapons(this.previousNpcWeapons);
     const nextNpcSpawns = new Map<NpcModel, string>();
+    const nextNpcWeapons = new Map<NpcModel, ItemId>();
     for (const model of NPC_MODELS) {
       const def = NPC_CATALOG[model];
       const stats = npcStats(model, false);
       const spawn = dynamicSpawns.get(model) ?? def.spawn;
+      const pickedWeapon = rotatedWeapons.get(model) ?? def.weapon;
+      const weaponId = isNpcForbiddenItem(pickedWeapon) ? def.weapon : pickedWeapon;
       const npc = new PlayerState(`npc:${model}`, def.displayName);
       npc.npcModel = model;
       npc.displayName = def.displayName;
@@ -1041,15 +1048,17 @@ export class PurgeRoom extends Room<GameState> implements ManagedRoom {
       npc.hp = stats.hp;
       npc.maxHp = stats.hp;
       npc.isAlive = true;
-      npc.handItemId = def.weapon;
+      npc.handItemId = weaponId;
       npc.npcBonusXp = 0;
       nextNpcSpawns.set(model, spawnPointKey(spawn));
+      nextNpcWeapons.set(model, weaponId);
       // NPCs no cuentan en lobby/ready; aparecen desplegados en campus.
       this.state.players.set(npc.sessionId, npc);
       this.latestInputs.set(npc.sessionId, sanitizeInput(null));
       this.refreshPlayerZone(npc);
     }
     this.previousNpcSpawns = nextNpcSpawns;
+    this.previousNpcWeapons = nextNpcWeapons;
     this.syncPlayersCount();
   }
 

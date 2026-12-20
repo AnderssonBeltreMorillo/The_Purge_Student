@@ -1,0 +1,2840 @@
+{
+  "source_blend": "C:\\Users\\ander\\Escritorio\\The_Purge_Student\\assets-src\\blender\\itla_campus_base.blend\\itla_campus_base.blend",
+  "work_blend": "C:\\Users\\ander\\Escritorio\\The_Purge_Student\\assets-src\\blender\\itla_campus_work.blend",
+  "units": "meters (Blender unit_scale=1.0, Z-up world coordinates)",
+  "buildings": [
+    {
+      "name": "Edificio_1",
+      "width_x_m": 42.059,
+      "length_y_m": 66.269,
+      "height_z_m": 17.905,
+      "center_xy": [
+        27.132,
+        12.251
+      ],
+      "min_xy": [
+        6.102,
+        -20.883
+      ],
+      "max_xy": [
+        48.161,
+        45.385
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 17.905
+    },
+    {
+      "name": "Edificio_2",
+      "width_x_m": 32.439,
+      "length_y_m": 72.792,
+      "height_z_m": 16.219,
+      "center_xy": [
+        -26.359,
+        26.132
+      ],
+      "min_xy": [
+        -42.578,
+        -10.264
+      ],
+      "max_xy": [
+        -10.139,
+        62.528
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 16.219
+    },
+    {
+      "name": "Edificio_3",
+      "width_x_m": 45.459,
+      "length_y_m": 64.855,
+      "height_z_m": 16.786,
+      "center_xy": [
+        -6.67,
+        119.312
+      ],
+      "min_xy": [
+        -29.4,
+        86.885
+      ],
+      "max_xy": [
+        16.06,
+        151.74
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 16.786
+    },
+    {
+      "name": "Edificio_4",
+      "width_x_m": 34.836,
+      "length_y_m": 72.502,
+      "height_z_m": 17.839,
+      "center_xy": [
+        41.123,
+        98.067
+      ],
+      "min_xy": [
+        23.705,
+        61.816
+      ],
+      "max_xy": [
+        58.541,
+        134.318
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 17.839
+    },
+    {
+      "name": "Edificio_5",
+      "width_x_m": 38.722,
+      "length_y_m": 13.102,
+      "height_z_m": 13.898,
+      "center_xy": [
+        87.713,
+        22.726
+      ],
+      "min_xy": [
+        68.351,
+        16.175
+      ],
+      "max_xy": [
+        107.074,
+        29.277
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 13.898
+    },
+    {
+      "name": "Edificio_6",
+      "width_x_m": 37.36,
+      "length_y_m": 12.768,
+      "height_z_m": 18.833,
+      "center_xy": [
+        81.055,
+        -4.959
+      ],
+      "min_xy": [
+        62.375,
+        -11.343
+      ],
+      "max_xy": [
+        99.735,
+        1.425
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 18.833
+    },
+    {
+      "name": "Edificio_7",
+      "width_x_m": 40.539,
+      "length_y_m": 16.954,
+      "height_z_m": 15.802,
+      "center_xy": [
+        80.986,
+        -34.481
+      ],
+      "min_xy": [
+        60.717,
+        -42.958
+      ],
+      "max_xy": [
+        101.256,
+        -26.004
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 15.802
+    },
+    {
+      "name": "Residencia_ITLA",
+      "width_x_m": 31.373,
+      "length_y_m": 75.13,
+      "height_z_m": 19.596,
+      "center_xy": [
+        107.786,
+        81.959
+      ],
+      "min_xy": [
+        92.1,
+        44.395
+      ],
+      "max_xy": [
+        123.472,
+        119.524
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 19.596
+    },
+    {
+      "name": "NAP_Caribe",
+      "width_x_m": 84.761,
+      "length_y_m": 87.953,
+      "height_z_m": 16.059,
+      "center_xy": [
+        120.277,
+        205.101
+      ],
+      "min_xy": [
+        77.897,
+        161.124
+      ],
+      "max_xy": [
+        162.658,
+        249.078
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 16.059
+    },
+    {
+      "name": "Airlink_Dominican_Republic",
+      "width_x_m": 85.142,
+      "length_y_m": 87.631,
+      "height_z_m": 17.082,
+      "center_xy": [
+        45.304,
+        227.437
+      ],
+      "min_xy": [
+        2.733,
+        183.622
+      ],
+      "max_xy": [
+        87.875,
+        271.252
+      ],
+      "min_z_m": 0.0,
+      "max_z_m": 17.082
+    }
+  ],
+  "roads_and_paths": {
+    "haiti-and-domrep.osm.pbf_roads_service": [
+      {
+        "name": "Calle ITLA",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 6,
+        "width_x_m": 83.802,
+        "length_y_m": 36.067,
+        "center_xy": [
+          -77.557,
+          -20.277
+        ],
+        "min_xy": [
+          -119.388,
+          -38.284
+        ],
+        "max_xy": [
+          -35.586,
+          -2.217
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 88.557,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -36.348,
+            -36.435
+          ],
+          [
+            -85.239,
+            -16.286
+          ],
+          [
+            -87.837,
+            -15.262
+          ],
+          [
+            -103.962,
+            -9.261
+          ],
+          [
+            -108.101,
+            -7.603
+          ],
+          [
+            -118.766,
+            -4.118
+          ]
+        ]
+      },
+      {
+        "name": "Calle ITLA.001",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 6,
+        "width_x_m": 84.522,
+        "length_y_m": 34.15,
+        "center_xy": [
+          -81.665,
+          -33.14
+        ],
+        "min_xy": [
+          -123.818,
+          -50.18
+        ],
+        "max_xy": [
+          -39.296,
+          -16.03
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 88.724,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -123.318,
+            -17.966
+          ],
+          [
+            -112.072,
+            -20.872
+          ],
+          [
+            -108.365,
+            -22.286
+          ],
+          [
+            -92.198,
+            -28.241
+          ],
+          [
+            -89.273,
+            -29.421
+          ],
+          [
+            -40.012,
+            -48.313
+          ]
+        ]
+      },
+      {
+        "name": "Calle ITLA.002",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 2,
+        "width_x_m": 59.847,
+        "length_y_m": 22.567,
+        "center_xy": [
+          20.432,
+          -55.454
+        ],
+        "min_xy": [
+          -9.492,
+          -66.737
+        ],
+        "max_xy": [
+          50.355,
+          -44.17
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 61.555,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            49.745,
+            -64.832
+          ],
+          [
+            -8.882,
+            -46.075
+          ]
+        ]
+      },
+      {
+        "name": "Calle ITLA.003",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 2,
+        "width_x_m": 59.164,
+        "length_y_m": 23.784,
+        "center_xy": [
+          15.864,
+          -67.242
+        ],
+        "min_xy": [
+          -13.717,
+          -79.135
+        ],
+        "max_xy": [
+          45.446,
+          -55.35
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 61.217,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -13.064,
+            -57.24
+          ],
+          [
+            44.793,
+            -77.244
+          ]
+        ]
+      },
+      {
+        "name": "Calle PCSD",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 7,
+        "width_x_m": 180.054,
+        "length_y_m": 62.885,
+        "center_xy": [
+          35.014,
+          165.443
+        ],
+        "min_xy": [
+          -55.037,
+          133.992
+        ],
+        "max_xy": [
+          125.017,
+          196.877
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 188.266,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            124.38,
+            135.888
+          ],
+          [
+            32.649,
+            166.701
+          ],
+          [
+            -18.565,
+            183.366
+          ],
+          [
+            -25.081,
+            185.303
+          ],
+          [
+            -32.419,
+            187.518
+          ],
+          [
+            -44.067,
+            191.247
+          ],
+          [
+            -54.352,
+            194.999
+          ]
+        ]
+      },
+      {
+        "name": "Calle PCSD.001",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 8,
+        "width_x_m": 179.577,
+        "length_y_m": 62.724,
+        "center_xy": [
+          31.82,
+          153.838
+        ],
+        "min_xy": [
+          -57.852,
+          122.513
+        ],
+        "max_xy": [
+          121.725,
+          185.238
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 187.907,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -57.361,
+            183.299
+          ],
+          [
+            -46.538,
+            180.56
+          ],
+          [
+            -37.097,
+            177.466
+          ],
+          [
+            -28.132,
+            174.683
+          ],
+          [
+            -24.384,
+            173.258
+          ],
+          [
+            28.763,
+            155.892
+          ],
+          [
+            100.083,
+            132.504
+          ],
+          [
+            121.001,
+            124.378
+          ]
+        ]
+      },
+      {
+        "name": "Primera Rotonda de ITLA",
+        "cyclic": true,
+        "is_roundabout": true,
+        "point_count": 21,
+        "width_x_m": 35.158,
+        "length_y_m": 35.647,
+        "center_xy": [
+          -24.447,
+          -46.409
+        ],
+        "min_xy": [
+          -42.019,
+          -64.213
+        ],
+        "max_xy": [
+          -6.862,
+          -28.567
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 97.893,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": 31.294,
+        "roundabout_diameter_outer_m": 35.294,
+        "roundabout_diameter_inner_m": 27.294,
+        "points_xy": [
+          [
+            -20.625,
+            -61.715
+          ],
+          [
+            -16.527,
+            -60.023
+          ],
+          [
+            -13.064,
+            -57.24
+          ],
+          [
+            -10.709,
+            -53.923
+          ],
+          [
+            -9.284,
+            -50.116
+          ],
+          [
+            -8.882,
+            -46.075
+          ],
+          [
+            -9.97,
+            -40.854
+          ],
+          [
+            -12.737,
+            -36.312
+          ],
+          [
+            -16.887,
+            -32.962
+          ],
+          [
+            -23.898,
+            -30.624
+          ],
+          [
+            -28.935,
+            -31.503
+          ],
+          [
+            -32.24,
+            -33.04
+          ],
+          [
+            -36.348,
+            -36.435
+          ],
+          [
+            -38.65,
+            -40.008
+          ],
+          [
+            -39.896,
+            -44.071
+          ],
+          [
+            -40.012,
+            -48.313
+          ],
+          [
+            -38.893,
+            -52.609
+          ],
+          [
+            -36.623,
+            -56.417
+          ],
+          [
+            -33.37,
+            -59.433
+          ],
+          [
+            -29.4,
+            -61.415
+          ],
+          [
+            -25.028,
+            -62.194
+          ]
+        ]
+      },
+      {
+        "name": "Rotonda de PCSD",
+        "cyclic": true,
+        "is_roundabout": true,
+        "point_count": 20,
+        "width_x_m": 35.279,
+        "length_y_m": 35.234,
+        "center_xy": [
+          136.624,
+          126.12
+        ],
+        "min_xy": [
+          118.994,
+          108.509
+        ],
+        "max_xy": [
+          154.273,
+          143.743
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 98.058,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": 31.343,
+        "roundabout_diameter_outer_m": 35.343,
+        "roundabout_diameter_inner_m": 27.343,
+        "points_xy": [
+          [
+            125.352,
+            115.127
+          ],
+          [
+            129.534,
+            112.055
+          ],
+          [
+            134.486,
+            110.519
+          ],
+          [
+            139.671,
+            110.686
+          ],
+          [
+            144.507,
+            112.534
+          ],
+          [
+            148.488,
+            115.851
+          ],
+          [
+            151.16,
+            120.293
+          ],
+          [
+            152.247,
+            125.369
+          ],
+          [
+            151.614,
+            130.512
+          ],
+          [
+            149.333,
+            135.165
+          ],
+          [
+            145.668,
+            138.827
+          ],
+          [
+            141.001,
+            141.087
+          ],
+          [
+            136.45,
+            141.721
+          ],
+          [
+            131.899,
+            141.009
+          ],
+          [
+            127.759,
+            139.005
+          ],
+          [
+            124.38,
+            135.888
+          ],
+          [
+            122.258,
+            132.393
+          ],
+          [
+            121.107,
+            128.463
+          ],
+          [
+            121.001,
+            124.378
+          ],
+          [
+            122.406,
+            119.391
+          ]
+        ]
+      },
+      {
+        "name": "Segunda Rotonda de ITLA",
+        "cyclic": true,
+        "is_roundabout": true,
+        "point_count": 20,
+        "width_x_m": 36.158,
+        "length_y_m": 36.079,
+        "center_xy": [
+          60.854,
+          -76.515
+        ],
+        "min_xy": [
+          42.773,
+          -94.56
+        ],
+        "max_xy": [
+          78.931,
+          -58.481
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 100.806,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": 32.22,
+        "roundabout_diameter_outer_m": 36.22,
+        "roundabout_diameter_inner_m": 28.22,
+        "points_xy": [
+          [
+            62.069,
+            -92.54
+          ],
+          [
+            67.053,
+            -91.36
+          ],
+          [
+            71.403,
+            -88.677
+          ],
+          [
+            74.709,
+            -84.747
+          ],
+          [
+            76.609,
+            -79.994
+          ],
+          [
+            76.916,
+            -74.884
+          ],
+          [
+            75.606,
+            -69.931
+          ],
+          [
+            72.808,
+            -65.645
+          ],
+          [
+            68.806,
+            -62.439
+          ],
+          [
+            64.001,
+            -60.669
+          ],
+          [
+            58.88,
+            -60.491
+          ],
+          [
+            53.969,
+            -61.927
+          ],
+          [
+            49.745,
+            -64.832
+          ],
+          [
+            46.926,
+            -68.428
+          ],
+          [
+            45.226,
+            -72.68
+          ],
+          [
+            44.793,
+            -77.244
+          ],
+          [
+            45.849,
+            -82.254
+          ],
+          [
+            48.425,
+            -86.684
+          ],
+          [
+            52.259,
+            -90.08
+          ],
+          [
+            56.958,
+            -92.094
+          ]
+        ]
+      },
+      {
+        "name": "element.012",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 14,
+        "width_x_m": 77.087,
+        "length_y_m": 155.222,
+        "center_xy": [
+          146.57,
+          217.363
+        ],
+        "min_xy": [
+          108.052,
+          140.468
+        ],
+        "max_xy": [
+          185.14,
+          295.69
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 296.228,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            141.001,
+            141.087
+          ],
+          [
+            172.7,
+            238.458
+          ],
+          [
+            178.772,
+            257.104
+          ],
+          [
+            183.048,
+            270.251
+          ],
+          [
+            182.024,
+            273.814
+          ],
+          [
+            179.194,
+            275.094
+          ],
+          [
+            117.315,
+            293.639
+          ],
+          [
+            114.052,
+            293.071
+          ],
+          [
+            112.5,
+            291.234
+          ],
+          [
+            110.092,
+            284.722
+          ],
+          [
+            110.515,
+            280.893
+          ],
+          [
+            113.63,
+            278.767
+          ],
+          [
+            119.723,
+            275.939
+          ],
+          [
+            178.772,
+            257.104
+          ]
+        ]
+      },
+      {
+        "name": "element.018",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 4,
+        "width_x_m": 68.687,
+        "length_y_m": 203.934,
+        "center_xy": [
+          -56.828,
+          71.918
+        ],
+        "min_xy": [
+          -91.185,
+          -30.009
+        ],
+        "max_xy": [
+          -22.498,
+          173.925
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 212.891,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -89.273,
+            -29.421
+          ],
+          [
+            -85.239,
+            -16.286
+          ],
+          [
+            -55.387,
+            85.683
+          ],
+          [
+            -24.384,
+            173.258
+          ]
+        ]
+      },
+      {
+        "name": "element.021",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 2,
+        "width_x_m": 36.443,
+        "length_y_m": 101.46,
+        "center_xy": [
+          -2.245,
+          233.476
+        ],
+        "min_xy": [
+          -20.467,
+          182.746
+        ],
+        "max_xy": [
+          15.976,
+          284.206
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 105.402,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -18.565,
+            183.366
+          ],
+          [
+            14.074,
+            283.586
+          ]
+        ]
+      },
+      {
+        "name": "element.024",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 2,
+        "width_x_m": 26.3,
+        "length_y_m": 10.333,
+        "center_xy": [
+          -139.553,
+          -26.505
+        ],
+        "min_xy": [
+          -152.704,
+          -31.671
+        ],
+        "max_xy": [
+          -126.403,
+          -21.338
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 26.122,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -152.209,
+            -23.276
+          ],
+          [
+            -126.898,
+            -29.733
+          ]
+        ]
+      },
+      {
+        "name": "element.025",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 2,
+        "width_x_m": 9.441,
+        "length_y_m": 19.998,
+        "center_xy": [
+          -188.55,
+          -14.682
+        ],
+        "min_xy": [
+          -193.271,
+          -24.681
+        ],
+        "max_xy": [
+          -183.83,
+          -4.683
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 19.674,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -185.747,
+            -5.253
+          ],
+          [
+            -191.354,
+            -24.111
+          ]
+        ]
+      },
+      {
+        "name": "element.026",
+        "cyclic": true,
+        "is_roundabout": true,
+        "point_count": 9,
+        "width_x_m": 81.497,
+        "length_y_m": 45.964,
+        "center_xy": [
+          -188.302,
+          -14.871
+        ],
+        "min_xy": [
+          -229.052,
+          -37.871
+        ],
+        "max_xy": [
+          -147.555,
+          8.092
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 188.089,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": 63.267,
+        "roundabout_diameter_outer_m": 67.267,
+        "roundabout_diameter_inner_m": 59.267,
+        "points_xy": [
+          [
+            -191.354,
+            -24.111
+          ],
+          [
+            -155.166,
+            -35.332
+          ],
+          [
+            -152.209,
+            -23.276
+          ],
+          [
+            -150.583,
+            -18.033
+          ],
+          [
+            -150.055,
+            -16.319
+          ],
+          [
+            -152.04,
+            -15.706
+          ],
+          [
+            -185.747,
+            -5.253
+          ],
+          [
+            -220.72,
+            5.59
+          ],
+          [
+            -226.549,
+            -13.201
+          ]
+        ]
+      },
+      {
+        "name": "element.027",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 9,
+        "width_x_m": 30.377,
+        "length_y_m": 53.527,
+        "center_xy": [
+          -169.147,
+          -61.036
+        ],
+        "min_xy": [
+          -183.55,
+          -88.694
+        ],
+        "max_xy": [
+          -153.173,
+          -35.167
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 64.469,
+        "road_width_m": 4.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -155.166,
+            -35.332
+          ],
+          [
+            -155.863,
+            -43.759
+          ],
+          [
+            -156.011,
+            -52.253
+          ],
+          [
+            -157.141,
+            -60.257
+          ],
+          [
+            -160.678,
+            -68.683
+          ],
+          [
+            -163.941,
+            -73.637
+          ],
+          [
+            -169.538,
+            -81.14
+          ],
+          [
+            -174.913,
+            -84.969
+          ],
+          [
+            -183.129,
+            -86.739
+          ]
+        ]
+      }
+    ],
+    "haiti-and-domrep.osm.pbf_roads_tertiary": [
+      {
+        "name": "Avenida Las Américas",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 21,
+        "width_x_m": 1064.719,
+        "length_y_m": 124.137,
+        "center_xy": [
+          391.89,
+          -172.768
+        ],
+        "min_xy": [
+          -140.035,
+          -234.874
+        ],
+        "max_xy": [
+          924.683,
+          -110.738
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 1076.304,
+        "road_width_m": 7.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -139.464,
+            -114.191
+          ],
+          [
+            -108.503,
+            -119.312
+          ],
+          [
+            -80.636,
+            -125.201
+          ],
+          [
+            -59.136,
+            -132.047
+          ],
+          [
+            -43.159,
+            -138.415
+          ],
+          [
+            -8.566,
+            -155.346
+          ],
+          [
+            15.585,
+            -164.241
+          ],
+          [
+            36.366,
+            -169.885
+          ],
+          [
+            58.943,
+            -174.682
+          ],
+          [
+            96.061,
+            -178.289
+          ],
+          [
+            220.529,
+            -187.06
+          ],
+          [
+            261.987,
+            -190.087
+          ],
+          [
+            347.025,
+            -196.81
+          ],
+          [
+            482.254,
+            -204.321
+          ],
+          [
+            521.949,
+            -207.348
+          ],
+          [
+            582.7,
+            -211.008
+          ],
+          [
+            705.458,
+            -218.095
+          ],
+          [
+            830.064,
+            -226.306
+          ],
+          [
+            896.454,
+            -231.345
+          ],
+          [
+            910.836,
+            -228.172
+          ],
+          [
+            923.244,
+            -222.572
+          ]
+        ]
+      },
+      {
+        "name": "Avenida Las Américas.001",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 13,
+        "width_x_m": 188.083,
+        "length_y_m": 45.241,
+        "center_xy": [
+          -233.114,
+          -130.07
+        ],
+        "min_xy": [
+          -326.835,
+          -152.69
+        ],
+        "max_xy": [
+          -138.752,
+          -107.449
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 195.022,
+        "road_width_m": 7.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -326.763,
+            -148.687
+          ],
+          [
+            -302.296,
+            -149.188
+          ],
+          [
+            -288.421,
+            -148.342
+          ],
+          [
+            -271.99,
+            -143.244
+          ],
+          [
+            -250.184,
+            -133.615
+          ],
+          [
+            -231.493,
+            -122.851
+          ],
+          [
+            -216.688,
+            -116.94
+          ],
+          [
+            -203.161,
+            -113.033
+          ],
+          [
+            -189.57,
+            -111.229
+          ],
+          [
+            -175.98,
+            -110.951
+          ],
+          [
+            -152.02,
+            -112.243
+          ],
+          [
+            -145.145,
+            -113.011
+          ],
+          [
+            -139.464,
+            -114.191
+          ]
+        ]
+      },
+      {
+        "name": "Avenida Panamericana",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 27,
+        "width_x_m": 619.141,
+        "length_y_m": 1158.984,
+        "center_xy": [
+          167.826,
+          463.165
+        ],
+        "min_xy": [
+          -142.823,
+          -115.177
+        ],
+        "max_xy": [
+          476.319,
+          1043.807
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 1397.773,
+        "road_width_m": 7.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -139.464,
+            -114.191
+          ],
+          [
+            -112.072,
+            -20.872
+          ],
+          [
+            -108.101,
+            -7.603
+          ],
+          [
+            -64.479,
+            125.279
+          ],
+          [
+            -46.538,
+            180.56
+          ],
+          [
+            -44.067,
+            191.247
+          ],
+          [
+            -12.546,
+            279.624
+          ],
+          [
+            4.064,
+            320.389
+          ],
+          [
+            16.904,
+            351.903
+          ],
+          [
+            55.256,
+            440.068
+          ],
+          [
+            77.135,
+            495.75
+          ],
+          [
+            88.212,
+            531.05
+          ],
+          [
+            95.698,
+            562.542
+          ],
+          [
+            101.368,
+            600.547
+          ],
+          [
+            106.088,
+            635.367
+          ],
+          [
+            111.41,
+            673.984
+          ],
+          [
+            123.68,
+            710.998
+          ],
+          [
+            170.034,
+            856.003
+          ],
+          [
+            182.525,
+            894.041
+          ],
+          [
+            195.238,
+            913.411
+          ],
+          [
+            211.488,
+            932.491
+          ],
+          [
+            222.406,
+            943.011
+          ],
+          [
+            252.7,
+            967.468
+          ],
+          [
+            290.988,
+            984.2
+          ],
+          [
+            444.168,
+            1030.635
+          ],
+          [
+            460.049,
+            1035.01
+          ],
+          [
+            475.117,
+            1040.52
+          ]
+        ]
+      },
+      {
+        "name": "Avenida Panamericana.001",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 48,
+        "width_x_m": 1083.582,
+        "length_y_m": 1991.756,
+        "center_xy": [
+          386.358,
+          882.925
+        ],
+        "min_xy": [
+          -155.368,
+          -113.262
+        ],
+        "max_xy": [
+          928.213,
+          1878.494
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 2417.391,
+        "road_width_m": 7.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            924.736,
+            1878.094
+          ],
+          [
+            916.62,
+            1807.661
+          ],
+          [
+            912.441,
+            1770.469
+          ],
+          [
+            904.21,
+            1673.153
+          ],
+          [
+            899.273,
+            1576.55
+          ],
+          [
+            895.073,
+            1518.597
+          ],
+          [
+            889.922,
+            1486.86
+          ],
+          [
+            878.488,
+            1459.363
+          ],
+          [
+            857.668,
+            1411.606
+          ],
+          [
+            827.598,
+            1371.452
+          ],
+          [
+            780.169,
+            1318.016
+          ],
+          [
+            689.07,
+            1224.995
+          ],
+          [
+            673.147,
+            1210.01
+          ],
+          [
+            617.883,
+            1165.191
+          ],
+          [
+            591.433,
+            1141.691
+          ],
+          [
+            571.604,
+            1125.204
+          ],
+          [
+            548.532,
+            1106.034
+          ],
+          [
+            491.757,
+            1059.657
+          ],
+          [
+            469.985,
+            1049.949
+          ],
+          [
+            452.33,
+            1044.639
+          ],
+          [
+            445.741,
+            1043.069
+          ],
+          [
+            436.777,
+            1040.43
+          ],
+          [
+            265.023,
+            987.818
+          ],
+          [
+            241.075,
+            974.57
+          ],
+          [
+            238.963,
+            972.522
+          ],
+          [
+            215.775,
+            950.002
+          ],
+          [
+            205.892,
+            939.972
+          ],
+          [
+            183.633,
+            919.344
+          ],
+          [
+            170.984,
+            898.204
+          ],
+          [
+            157.426,
+            857.239
+          ],
+          [
+            114.387,
+            719.024
+          ],
+          [
+            110.174,
+            706.289
+          ],
+          [
+            96.785,
+            657.709
+          ],
+          [
+            86.67,
+            588.78
+          ],
+          [
+            84.315,
+            564.635
+          ],
+          [
+            78.655,
+            537.428
+          ],
+          [
+            69.743,
+            505.034
+          ],
+          [
+            45.626,
+            444.477
+          ],
+          [
+            6.651,
+            355.577
+          ],
+          [
+            -12.874,
+            308.088
+          ],
+          [
+            -54.352,
+            194.999
+          ],
+          [
+            -57.361,
+            183.299
+          ],
+          [
+            -118.766,
+            -4.118
+          ],
+          [
+            -123.318,
+            -17.966
+          ],
+          [
+            -124.754,
+            -22.686
+          ],
+          [
+            -126.898,
+            -29.733
+          ],
+          [
+            -127.848,
+            -32.839
+          ],
+          [
+            -152.02,
+            -112.243
+          ]
+        ]
+      }
+    ],
+    "haiti-and-domrep.osm.pbf_roads_motorway": [
+      {
+        "name": "Autopista Las Américas",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 29,
+        "width_x_m": 3304.627,
+        "length_y_m": 228.461,
+        "center_xy": [
+          -730.053,
+          -156.107
+        ],
+        "min_xy": [
+          -2382.532,
+          -270.353
+        ],
+        "max_xy": [
+          922.094,
+          -41.893
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 3311.729,
+        "road_width_m": 10.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -2381.885,
+            -46.851
+          ],
+          [
+            -2365.686,
+            -48.968
+          ],
+          [
+            -2156.174,
+            -76.355
+          ],
+          [
+            -2003.988,
+            -84.186
+          ],
+          [
+            -1949.732,
+            -87.197
+          ],
+          [
+            -1947.609,
+            -87.32
+          ],
+          [
+            -1892.963,
+            -90.03
+          ],
+          [
+            -1850.714,
+            -91.337
+          ],
+          [
+            -1829.214,
+            -92.007
+          ],
+          [
+            -1728.031,
+            -98.206
+          ],
+          [
+            -1580.449,
+            -107.625
+          ],
+          [
+            -1354.629,
+            -113.197
+          ],
+          [
+            -1256.624,
+            -117.189
+          ],
+          [
+            -1219.855,
+            -118.461
+          ],
+          [
+            -1115.081,
+            -123.254
+          ],
+          [
+            -1025.292,
+            -128.635
+          ],
+          [
+            -986.58,
+            -131.699
+          ],
+          [
+            -806.927,
+            -145.578
+          ],
+          [
+            -656.271,
+            -157.495
+          ],
+          [
+            -465.562,
+            -169.823
+          ],
+          [
+            -401.158,
+            -174.111
+          ],
+          [
+            -330.84,
+            -178.787
+          ],
+          [
+            -173.584,
+            -189.242
+          ],
+          [
+            -165.526,
+            -189.732
+          ],
+          [
+            -157.849,
+            -190.5
+          ],
+          [
+            119.293,
+            -210.427
+          ],
+          [
+            478.834,
+            -236.926
+          ],
+          [
+            512.045,
+            -239.374
+          ],
+          [
+            921.778,
+            -265.363
+          ]
+        ]
+      },
+      {
+        "name": "Autopista Las Américas.001",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 30,
+        "width_x_m": 3184.876,
+        "length_y_m": 232.553,
+        "center_xy": [
+          -669.556,
+          -144.537
+        ],
+        "min_xy": [
+          -2261.964,
+          -260.812
+        ],
+        "max_xy": [
+          922.912,
+          -28.259
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 3192.299,
+        "road_width_m": 10.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            922.569,
+            -255.823
+          ],
+          [
+            521.622,
+            -228.309
+          ],
+          [
+            497.208,
+            -224.313
+          ],
+          [
+            484.789,
+            -222.867
+          ],
+          [
+            348.293,
+            -212.094
+          ],
+          [
+            260.9,
+            -205.193
+          ],
+          [
+            218.798,
+            -201.921
+          ],
+          [
+            115.164,
+            -193.862
+          ],
+          [
+            12.575,
+            -188.698
+          ],
+          [
+            -154.502,
+            -176.563
+          ],
+          [
+            -169.887,
+            -175.483
+          ],
+          [
+            -207.744,
+            -172.221
+          ],
+          [
+            -332.698,
+            -163.303
+          ],
+          [
+            -407.567,
+            -158.537
+          ],
+          [
+            -508.054,
+            -151.544
+          ],
+          [
+            -631.064,
+            -142.712
+          ],
+          [
+            -655.742,
+            -140.184
+          ],
+          [
+            -1131.638,
+            -108.781
+          ],
+          [
+            -1257.911,
+            -98.999
+          ],
+          [
+            -1306.549,
+            -96.926
+          ],
+          [
+            -1472.125,
+            -85.592
+          ],
+          [
+            -1577.204,
+            -78.371
+          ],
+          [
+            -1660.298,
+            -72.653
+          ],
+          [
+            -1826.845,
+            -58.11
+          ],
+          [
+            -1891.808,
+            -53.596
+          ],
+          [
+            -1912.738,
+            -52.336
+          ],
+          [
+            -1926.349,
+            -51.7
+          ],
+          [
+            -1937.035,
+            -50.574
+          ],
+          [
+            -2204.216,
+            -36.508
+          ],
+          [
+            -2261.681,
+            -33.251
+          ]
+        ]
+      },
+      {
+        "name": "element.013",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 11,
+        "width_x_m": 167.569,
+        "length_y_m": 80.208,
+        "center_xy": [
+          -67.457,
+          -151.444
+        ],
+        "min_xy": [
+          -152.568,
+          -193.07
+        ],
+        "max_xy": [
+          15.001,
+          -112.862
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 207.104,
+        "road_width_m": 10.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            12.575,
+            -188.698
+          ],
+          [
+            -11.765,
+            -175.195
+          ],
+          [
+            -30.023,
+            -170.809
+          ],
+          [
+            -62.368,
+            -166.222
+          ],
+          [
+            -118.493,
+            -165.209
+          ],
+          [
+            -134.322,
+            -162.259
+          ],
+          [
+            -142.031,
+            -158.719
+          ],
+          [
+            -146.117,
+            -153.587
+          ],
+          [
+            -147.49,
+            -145.349
+          ],
+          [
+            -146.254,
+            -138.815
+          ],
+          [
+            -139.464,
+            -114.191
+          ]
+        ]
+      },
+      {
+        "name": "element.014",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 8,
+        "width_x_m": 61.388,
+        "length_y_m": 66.404,
+        "center_xy": [
+          -179.882,
+          -142.232
+        ],
+        "min_xy": [
+          -208.64,
+          -177.14
+        ],
+        "max_xy": [
+          -147.252,
+          -110.737
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 90.24,
+        "road_width_m": 10.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -152.02,
+            -112.243
+          ],
+          [
+            -159.38,
+            -135.542
+          ],
+          [
+            -160.637,
+            -139.549
+          ],
+          [
+            -167.617,
+            -151.46
+          ],
+          [
+            -170.574,
+            -157.349
+          ],
+          [
+            -176.54,
+            -163.45
+          ],
+          [
+            -186.963,
+            -168.437
+          ],
+          [
+            -207.744,
+            -172.221
+          ]
+        ]
+      }
+    ],
+    "haiti-and-domrep.osm.pbf_paths_footway": [
+      {
+        "name": "element.016",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 6,
+        "width_x_m": 88.062,
+        "length_y_m": 40.322,
+        "center_xy": [
+          -96.08,
+          -133.628
+        ],
+        "min_xy": [
+          -140.29,
+          -153.948
+        ],
+        "max_xy": [
+          -52.228,
+          -113.627
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 99.872,
+        "road_width_m": 2.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -52.695,
+            -153.064
+          ],
+          [
+            -64.015,
+            -147.086
+          ],
+          [
+            -69.221,
+            -140.051
+          ],
+          [
+            -73.508,
+            -136.366
+          ],
+          [
+            -132.252,
+            -124.744
+          ],
+          [
+            -139.464,
+            -114.191
+          ]
+        ]
+      },
+      {
+        "name": "element.017",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 2,
+        "width_x_m": 4.448,
+        "length_y_m": 62.084,
+        "center_xy": [
+          -54.226,
+          -189.265
+        ],
+        "min_xy": [
+          -56.45,
+          -220.307
+        ],
+        "max_xy": [
+          -52.002,
+          -158.223
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 62.053,
+        "road_width_m": 2.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -55.451,
+            -220.268
+          ],
+          [
+            -53.001,
+            -158.263
+          ]
+        ]
+      },
+      {
+        "name": "element.019",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 3,
+        "width_x_m": 142.554,
+        "length_y_m": 46.171,
+        "center_xy": [
+          15.595,
+          63.553
+        ],
+        "min_xy": [
+          -55.665,
+          40.472
+        ],
+        "max_xy": [
+          86.889,
+          86.643
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 148.727,
+        "road_width_m": 2.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -55.387,
+            85.683
+          ],
+          [
+            3.916,
+            68.539
+          ],
+          [
+            86.577,
+            41.422
+          ]
+        ]
+      },
+      {
+        "name": "element.020",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 6,
+        "width_x_m": 65.619,
+        "length_y_m": 225.77,
+        "center_xy": [
+          7.76,
+          81.659
+        ],
+        "min_xy": [
+          -24.861,
+          -30.894
+        ],
+        "max_xy": [
+          40.758,
+          194.876
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 255.542,
+        "road_width_m": 2.0,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            8.129,
+            193.941
+          ],
+          [
+            39.417,
+            182.052
+          ],
+          [
+            32.649,
+            166.701
+          ],
+          [
+            28.763,
+            155.892
+          ],
+          [
+            3.916,
+            68.539
+          ],
+          [
+            -23.898,
+            -30.624
+          ]
+        ]
+      }
+    ],
+    "haiti-and-domrep.osm.pbf_paths_steps": [
+      {
+        "name": "element.015",
+        "cyclic": false,
+        "is_roundabout": false,
+        "point_count": 4,
+        "width_x_m": 30.292,
+        "length_y_m": 8.684,
+        "center_xy": [
+          -38.302,
+          -156.582
+        ],
+        "min_xy": [
+          -53.051,
+          -160.949
+        ],
+        "max_xy": [
+          -22.759,
+          -152.265
+        ],
+        "z_range_m": [
+          0.3,
+          0.3
+        ],
+        "path_length_m": 63.801,
+        "road_width_m": 1.6,
+        "roundabout_diameter_centerline_m": null,
+        "roundabout_diameter_outer_m": null,
+        "roundabout_diameter_inner_m": null,
+        "points_xy": [
+          [
+            -53.001,
+            -158.263
+          ],
+          [
+            -23.909,
+            -160.1
+          ],
+          [
+            -23.603,
+            -154.589
+          ],
+          [
+            -52.695,
+            -153.064
+          ]
+        ]
+      }
+    ]
+  },
+  "bus_route_and_stop_zone": {
+    "access_and_roundabout_curves": {
+      "Calle ITLA.001": {
+        "cyclic": false,
+        "road_width_m": 4.0,
+        "path_length_m": 88.724,
+        "center_xy": [
+          -81.665,
+          -33.14
+        ],
+        "points_xy": [
+          [
+            -123.318,
+            -17.966
+          ],
+          [
+            -112.072,
+            -20.872
+          ],
+          [
+            -108.365,
+            -22.286
+          ],
+          [
+            -92.198,
+            -28.241
+          ],
+          [
+            -89.273,
+            -29.421
+          ],
+          [
+            -40.012,
+            -48.313
+          ]
+        ]
+      },
+      "Calle ITLA": {
+        "cyclic": false,
+        "road_width_m": 4.0,
+        "path_length_m": 88.557,
+        "center_xy": [
+          -77.557,
+          -20.277
+        ],
+        "points_xy": [
+          [
+            -36.348,
+            -36.435
+          ],
+          [
+            -85.239,
+            -16.286
+          ],
+          [
+            -87.837,
+            -15.262
+          ],
+          [
+            -103.962,
+            -9.261
+          ],
+          [
+            -108.101,
+            -7.603
+          ],
+          [
+            -118.766,
+            -4.118
+          ]
+        ]
+      },
+      "Calle ITLA.002": {
+        "cyclic": false,
+        "road_width_m": 4.0,
+        "path_length_m": 61.555,
+        "center_xy": [
+          20.432,
+          -55.454
+        ],
+        "points_xy": [
+          [
+            49.745,
+            -64.832
+          ],
+          [
+            -8.882,
+            -46.075
+          ]
+        ]
+      },
+      "Calle ITLA.003": {
+        "cyclic": false,
+        "road_width_m": 4.0,
+        "path_length_m": 61.217,
+        "center_xy": [
+          15.864,
+          -67.242
+        ],
+        "points_xy": [
+          [
+            -13.064,
+            -57.24
+          ],
+          [
+            44.793,
+            -77.244
+          ]
+        ]
+      },
+      "Primera Rotonda de ITLA": {
+        "cyclic": true,
+        "road_width_m": 4.0,
+        "path_length_m": 97.893,
+        "center_xy": [
+          -24.447,
+          -46.409
+        ],
+        "points_xy": [
+          [
+            -20.625,
+            -61.715
+          ],
+          [
+            -16.527,
+            -60.023
+          ],
+          [
+            -13.064,
+            -57.24
+          ],
+          [
+            -10.709,
+            -53.923
+          ],
+          [
+            -9.284,
+            -50.116
+          ],
+          [
+            -8.882,
+            -46.075
+          ],
+          [
+            -9.97,
+            -40.854
+          ],
+          [
+            -12.737,
+            -36.312
+          ],
+          [
+            -16.887,
+            -32.962
+          ],
+          [
+            -23.898,
+            -30.624
+          ],
+          [
+            -28.935,
+            -31.503
+          ],
+          [
+            -32.24,
+            -33.04
+          ],
+          [
+            -36.348,
+            -36.435
+          ],
+          [
+            -38.65,
+            -40.008
+          ],
+          [
+            -39.896,
+            -44.071
+          ],
+          [
+            -40.012,
+            -48.313
+          ],
+          [
+            -38.893,
+            -52.609
+          ],
+          [
+            -36.623,
+            -56.417
+          ],
+          [
+            -33.37,
+            -59.433
+          ],
+          [
+            -29.4,
+            -61.415
+          ],
+          [
+            -25.028,
+            -62.194
+          ]
+        ]
+      }
+    },
+    "stop_zone_between_rotonda1_ed1_ed2": {
+      "forecourt_free_box": {
+        "description": "Rectángulo libre principal justo al norte de Primera Rotonda de ITLA, entre la punta sur de Edificio_2 (X=-33.93, Y=-10.26) y el borde oeste de Edificio_1 (X=6.10)",
+        "min_xy": [
+          -33.93,
+          -28.567
+        ],
+        "max_xy": [
+          6.102,
+          -10.264
+        ],
+        "width_x_m": 40.032,
+        "length_y_m": 18.303,
+        "center_xy": [
+          -13.914,
+          -19.416
+        ]
+      },
+      "corridor_ed1_ed2_free_box": {
+        "description": "Corredor central continuo libre entre fachada este de Edificio_2 y fachada oeste de Edificio_1 desde el borde norte de Primera Rotonda de ITLA hasta Y=20.0",
+        "min_xy": [
+          -19.347,
+          -28.567
+        ],
+        "max_xy": [
+          6.102,
+          20.0
+        ],
+        "width_x_m": 25.449,
+        "length_y_m": 48.567,
+        "center_xy": [
+          -6.622,
+          -4.284
+        ]
+      },
+      "triangle_center_xy": [
+        -17.133,
+        -20.59
+      ],
+      "clearances_m": {
+        "edificio_1_to_edificio_2_min_euclidean_m": 32.704,
+        "edificio_1_to_edificio_2_closest_pts": [
+          [
+            10.78,
+            4.586
+          ],
+          [
+            -19.347,
+            17.31
+          ]
+        ],
+        "edificio_1_to_edificio_2_aabb_x_gap_m": 16.241,
+        "rotonda1_outer_to_edificio_1_min_euclidean_m": 22.576,
+        "rotonda1_outer_to_edificio_1_closest_pts": [
+          [
+            -11.209,
+            -34.975
+          ],
+          [
+            6.429,
+            -20.883
+          ]
+        ],
+        "rotonda1_outer_to_edificio_2_min_euclidean_m": 19.808,
+        "rotonda1_outer_to_edificio_2_closest_pts": [
+          [
+            -29.539,
+            -29.578
+          ],
+          [
+            -33.93,
+            -10.264
+          ]
+        ]
+      },
+      "pedestrian_entry_axis": {
+        "curve": "element.020 (paths_footway)",
+        "rotonda1_north_apex_xy": [
+          -23.898,
+          -30.624
+        ]
+      }
+    }
+  },
+  "bounding_boxes": {
+    "buildings_only_10": {
+      "min_xy": [
+        -42.578,
+        -42.958
+      ],
+      "max_xy": [
+        162.658,
+        271.252
+      ],
+      "width_x_m": 205.236,
+      "length_y_m": 314.21,
+      "center_xy": [
+        60.04,
+        114.147
+      ]
+    },
+    "campus_core_buildings_plus_internal_roads": {
+      "min_xy": [
+        -123.818,
+        -94.56
+      ],
+      "max_xy": [
+        185.14,
+        295.69
+      ],
+      "width_x_m": 308.958,
+      "length_y_m": 390.25,
+      "center_xy": [
+        30.661,
+        100.565
+      ]
+    },
+    "buildings_plus_all_service_roads": {
+      "min_xy": [
+        -229.052,
+        -94.56
+      ],
+      "max_xy": [
+        185.14,
+        295.69
+      ],
+      "width_x_m": 414.192,
+      "length_y_m": 390.25,
+      "center_xy": [
+        -21.956,
+        100.565
+      ]
+    }
+  },
+  "proposed_threejs_origin": {
+    "origin_x": 30.661,
+    "origin_y": 100.565,
+    "basis": "Centro exacto del bounding box del campus interno (10 edificios + calles/rotondas/caminos internos del campus: Calle ITLA*, Calle PCSD*, Primera/Segunda Rotonda de ITLA, Rotonda de PCSD, element.012/.018/.021/.019/.020).",
+    "threejs_conversion_formula": {
+      "three_x": "blender_x - origin_x",
+      "three_y": "blender_z",
+      "three_z": "-(blender_y - origin_y)"
+    },
+    "centered_campus_core_extents_m": {
+      "half_width_x": 154.479,
+      "half_length_z": 195.125
+    }
+  }
+}
